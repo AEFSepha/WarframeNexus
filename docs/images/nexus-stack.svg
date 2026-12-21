@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="174" viewBox="0 0 1280 174" role="img" aria-labelledby="title desc">
+  <title id="title">Технологии Warframe Nexus</title>
+  <desc id="desc">Четыре слоя: нативный интерфейс Rust и GPUI, синхронизация Tokio и Reqwest, локальная база SQLx и SQLite, оболочка установщика Rust и Win32.</desc>
+  <rect width="1280" height="174" rx="20" fill="#141b24"/>
+  <g fill="#202832" stroke="#e7c887" stroke-opacity=".2">
+    <rect x="16" y="16" width="300" height="142" rx="14"/>
+    <rect x="332" y="16" width="300" height="142" rx="14"/>
+    <rect x="648" y="16" width="300" height="142" rx="14"/>
+    <rect x="964" y="16" width="300" height="142" rx="14"/>
+  </g>
+  <g font-family="Segoe UI,Arial,sans-serif">
+    <g fill="#e7c887" font-size="12" letter-spacing="2">
+      <text x="38" y="49">01 / ИНТЕРФЕЙС</text><text x="354" y="49">02 / СИНХРОНИЗАЦИЯ</text>
+      <text x="670" y="49">03 / ЛОКАЛЬНАЯ БАЗА</text><text x="986" y="49">04 / УСТАНОВЩИК</text>
+    </g>
+    <g fill="#f0f2f4" font-size="26" font-weight="600">
+      <text x="38" y="93">Rust + GPUI</text><text x="354" y="93">Tokio + Reqwest</text>
+      <text x="670" y="93">SQLx + SQLite</text><text x="986" y="93">Rust + Win32</text>
+    </g>
+    <g fill="#a5aebc" font-size="15">
+      <text x="38" y="129">Nexus Glass · Direct3D 11</text><text x="354" y="129">Данные и сетевые запросы</text>
+      <text x="670" y="129">Каталог, коллекция, кеш</text><text x="986" y="129">Оболочка над Inno Setup</text>
+    </g>
+  </g>
+</svg>

@@ -1,1 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="340" viewBox="0 0 1280 340" role="img" aria-labelledby="title desc"><title id="title">Warframe Nexus</title><desc id="desc">Твой Warframe-компаньон. Каталог, билды, реликвии и коллекция.</desc><defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#10151c"/><stop offset="1" stop-color="#222b38"/></linearGradient><radialGradient id="glow"><stop stop-color="#e7c887" stop-opacity=".13"/><stop offset="1" stop-color="#e7c887" stop-opacity="0"/></radialGradient></defs><rect width="1280" height="340" rx="24" fill="url(#bg)"/><circle cx="240" cy="170" r="250" fill="url(#glow)"/><path d="M210 37 343 170 210 303 77 170Z M210 8 372 170 210 332 48 170Z" fill="none" stroke="#e7c887" stroke-opacity=".12"/><path d="M210 89 291 170 210 251 129 170Z" fill="#161d27" stroke="#e7c887" stroke-width="2"/><path d="M180 199V141L240 199V141" fill="none" stroke="#e7c887" stroke-width="4" stroke-linejoin="round"/><g font-family="Segoe UI,Arial,sans-serif"><text x="400" y="112" fill="#e7c887" font-size="14" letter-spacing="5">YOUR NEXT MISSION STARTS HERE</text><text x="396" y="176" fill="#f0f2f4" font-size="55" font-weight="600" letter-spacing="4">WARFRAME NEXUS</text><text x="400" y="218" fill="#b5bfcc" font-size="22">Твой Warframe-компаньон. В одном месте.</text><text x="400" y="270" fill="#e7c887" font-size="14" letter-spacing="2">КАТАЛОГ  ·  БИЛДЫ  ·  РЕЛИКВИИ  ·  КОЛЛЕКЦИЯ</text></g><rect x="1" y="1" width="1278" height="338" rx="23" fill="none" stroke="#e7c887" stroke-opacity=".2"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" role="img" aria-labelledby="title desc">
+  <title id="title">Warframe Nexus · Umbra Glass</title>
+  <desc id="desc">Нативный Warframe-компаньон для Windows. Каталог, билды, реликвии и коллекция. Тёмный фон с золотой эмблемой Nexus.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#10151c"/><stop offset="1" stop-color="#202832"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#e7c887" stop-opacity=".17"/><stop offset="1" stop-color="#e7c887" stop-opacity="0"/></radialGradient>
+    <linearGradient id="glass" x2="1" y2="1"><stop stop-color="#f0f2f4" stop-opacity=".07"/><stop offset="1" stop-color="#f0f2f4" stop-opacity=".01"/></linearGradient>
+  </defs>
+  <rect width="1280" height="360" rx="24" fill="url(#bg)"/>
+  <circle cx="214" cy="180" r="265" fill="url(#glow)"/>
+  <g fill="none" stroke="#e7c887">
+    <path d="M214 12 382 180 214 348 46 180Z" stroke-opacity=".1"/>
+    <path d="M214 48 346 180 214 312 82 180Z" stroke-opacity=".18"/>
+    <path d="M214 94 300 180 214 266 128 180Z" fill="url(#glass)" stroke-opacity=".75" stroke-width="2"/>
+    <path d="M182 212V148L246 212V148" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M430 259H1180" stroke-opacity=".17"/>
+  </g>
+  <g font-family="Segoe UI,Arial,sans-serif">
+    <text x="430" y="89" fill="#e7c887" font-size="13" letter-spacing="4">NATIVE WINDOWS COMPANION</text>
+    <text x="426" y="163" fill="#f0f2f4" font-size="57" font-weight="600" letter-spacing="2">WARFRAME NEXUS</text>
+    <text x="430" y="211" fill="#b5bfcc" font-size="23">Твой арсенал. Твои планы. Одно окно.</text>
+    <text x="430" y="298" fill="#e7c887" font-size="15" letter-spacing="1.5">КАТАЛОГ  ·  БИЛДЫ  ·  РЕЛИКВИИ  ·  КОЛЛЕКЦИЯ</text>
+  </g>
+  <rect x="1" y="1" width="1278" height="358" rx="23" fill="none" stroke="#e7c887" stroke-opacity=".22"/>
+</svg>
