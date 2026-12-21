@@ -1,0 +1,4 @@
+regex-automata 0.4.19
+License: MIT OR Apache-2.0
+Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
+Repository: https://github.com/rust-lang/regex

@@ -1,0 +1,4 @@
+bitstream-io 4.10.0
+License: MIT/Apache-2.0
+Authors: Brian Langenberger <bjl@usa.net>
+Repository: https://github.com/tuffy/bitstream-io

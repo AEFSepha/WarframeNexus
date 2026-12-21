@@ -1,0 +1,4 @@
+sqlx-core 0.9.1
+License: MIT OR Apache-2.0
+Authors: Ryan Leckey <leckey.ryan@gmail.com>, Austin Bonander <austin.bonander@gmail.com>, Chloe Ross <orangesnowfox@gmail.com>, Daniel Akhterov <akhterovd@gmail.com>
+Repository: https://github.com/launchbadge/sqlx

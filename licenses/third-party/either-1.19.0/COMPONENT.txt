@@ -1,0 +1,4 @@
+either 1.19.0
+License: MIT OR Apache-2.0
+Authors: 
+Repository: https://github.com/rayon-rs/either

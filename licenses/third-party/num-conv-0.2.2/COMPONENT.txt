@@ -1,0 +1,4 @@
+num-conv 0.2.2
+License: MIT OR Apache-2.0
+Authors: Jacob Pratt <jacob@jhpratt.dev>
+Repository: https://github.com/jhpratt/num-conv

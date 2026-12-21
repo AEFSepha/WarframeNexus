@@ -1,0 +1,4 @@
+memmap2 0.9.12
+License: MIT OR Apache-2.0
+Authors: Dan Burkert <dan@danburkert.com>, Yevhenii Reizner <razrfalcon@gmail.com>, The Contributors
+Repository: https://github.com/RazrFalcon/memmap2-rs

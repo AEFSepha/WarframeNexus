@@ -1,0 +1,4 @@
+enumn 0.1.14
+License: MIT OR Apache-2.0
+Authors: David Tolnay <dtolnay@gmail.com>
+Repository: https://github.com/dtolnay/enumn

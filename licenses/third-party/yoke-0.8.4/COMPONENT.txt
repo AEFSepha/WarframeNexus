@@ -1,0 +1,4 @@
+yoke 0.8.4
+License: Unicode-3.0
+Authors: Manish Goregaokar <manishsmail@gmail.com>
+Repository: https://github.com/unicode-org/icu4x

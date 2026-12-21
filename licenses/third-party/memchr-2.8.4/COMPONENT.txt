@@ -1,0 +1,4 @@
+memchr 2.8.4
+License: Unlicense OR MIT
+Authors: Andrew Gallant <jamslam@gmail.com>, bluss
+Repository: https://github.com/BurntSushi/memchr

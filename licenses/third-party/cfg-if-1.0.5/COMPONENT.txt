@@ -1,0 +1,4 @@
+cfg-if 1.0.5
+License: MIT OR Apache-2.0
+Authors: Alex Crichton <alex@alexcrichton.com>
+Repository: https://github.com/rust-lang/cfg-if

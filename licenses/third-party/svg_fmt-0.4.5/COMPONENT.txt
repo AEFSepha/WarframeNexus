@@ -1,0 +1,4 @@
+svg_fmt 0.4.5
+License: MIT/Apache-2.0
+Authors: Nicolas Silva <nical@fastmail.com>
+Repository: https://github.com/nical/rust_debug

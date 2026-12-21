@@ -1,0 +1,673 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod acquisition_ui;
+mod app_icon;
+mod builds_mods_ui;
+mod builds_ui;
+mod comparison_ui;
+mod core_ui;
+mod diagnostics;
+mod editor_boosts_ui;
+mod editor_ui;
+mod editor_upgrades_ui;
+mod foundry_ui;
+mod import_ui;
+mod library_ui;
+mod live_ui;
+mod mastery_ui;
+mod media_ui;
+mod navigation;
+mod profile_ui;
+mod relic_economy_ui;
+mod relic_ui;
+mod search_input;
+mod settings_ui;
+mod shell_ui;
+mod startup_ui;
+mod updates;
+mod updates_ui;
+
+use core_ui::CoreState;
+use gpui::{
+    App, Bounds, Context, Entity, Focusable, IntoElement, KeyBinding, QuitMode, Render,
+    Subscription, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    WindowOptions, actions, div, prelude::*, px, rgb, size,
+};
+use nexus_glass::{THEMES, button, panel};
+actions!(
+    nexus,
+    [
+        FocusSearch,
+        GoBack,
+        NavigateBack,
+        NavigateForward,
+        ToggleFullscreen
+    ]
+);
+
+const SECTIONS: [&str; 11] = [
+    "Главная",
+    "Энциклопедия",
+    "Реликвии",
+    "Состояние мира",
+    "Маркет",
+    "Коллекция",
+    "Планировщик",
+    "Билды",
+    "Конструктор",
+    "Cephalon",
+    "Настройки",
+];
+const ICONS: [&str; 11] = [
+    "\u{e80f}", "\u{e8f1}", "\u{e734}", "\u{e774}", "\u{e719}", "\u{e8b7}", "\u{e787}", "\u{e70f}",
+    "\u{e90f}", "\u{e8f2}", "\u{e713}",
+];
+
+struct Nexus {
+    updates: updates_ui::UpdatesState,
+    update_source_input: Entity<search_input::TextInput>,
+    startup: startup_ui::StartupState,
+    navigation: navigation::Navigation,
+    section: usize,
+    theme: usize,
+    players: usize,
+    performance: bool,
+    sidebar_collapsed: bool,
+    compact: bool,
+    core: CoreState,
+    comparison: comparison_ui::ComparisonState,
+    builds: builds_ui::BuildsState,
+    editor: editor_ui::EditorState,
+    editor_item_query: Entity<search_input::TextInput>,
+    editor_mod_query: Entity<search_input::TextInput>,
+    editor_title: Entity<search_input::TextInput>,
+    editor_arcane_query: Entity<search_input::TextInput>,
+    editor_helminth_query: Entity<search_input::TextInput>,
+    editor_riven_fields: Vec<Entity<search_input::TextInput>>,
+    builds_input: Entity<search_input::TextInput>,
+    builds_query: Entity<search_input::TextInput>,
+    live: live_ui::LiveState,
+    profile: profile_ui::ProfileState,
+    profile_query: Entity<search_input::TextInput>,
+    profile_fields: Vec<Entity<search_input::TextInput>>,
+    foundry: foundry_ui::FoundryState,
+    foundry_duration: Entity<search_input::TextInput>,
+    mastery: mastery_ui::MasteryState,
+    mastery_fields: Vec<Entity<search_input::TextInput>>,
+    mastery_query: Entity<search_input::TextInput>,
+    transition: usize,
+    section_scroll: Vec<gpui::ScrollHandle>,
+    market_input: Entity<search_input::TextInput>,
+    relic_input: Entity<search_input::TextInput>,
+    economy: relic_economy_ui::EconomyState,
+    relic_economy_fields: Vec<Entity<search_input::TextInput>>,
+    market_filters: Vec<Entity<search_input::TextInput>>,
+    _live_subscriptions: Vec<Subscription>,
+    search: Entity<search_input::TextInput>,
+    _search_subscription: Subscription,
+    icon: std::sync::Arc<gpui::RenderImage>,
+    icon_theme: Option<usize>,
+    window_icon: Option<app_icon::WindowIcon>,
+}
+
+impl Nexus {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| {
+            let mut input = search_input::TextInput::new(cx);
+            input.clearable = true;
+            input
+        });
+        let market_input = cx.new(|cx| {
+            let mut input = search_input::TextInput::new(cx);
+            input.placeholder = "Поиск предметов Market · RU / EN".into();
+            input.clearable = true;
+            input
+        });
+        let relic_input = cx.new(|cx| {
+            let mut input = search_input::TextInput::new(cx);
+            input.placeholder = "Найти реликвию · например Lith A1".into();
+            input.clearable = true;
+            input
+        });
+        let mut live_subscriptions = vec![
+            cx.subscribe(
+                &market_input,
+                |this, _, event: &search_input::Changed, cx| {
+                    this.market_query_changed(event.0.clone(), cx)
+                },
+            ),
+            cx.subscribe(
+                &relic_input,
+                |this, _, event: &search_input::Changed, cx| {
+                    this.relic_query_changed(event.0.clone(), cx)
+                },
+            ),
+        ];
+        let builds_input = cx.new(|cx| {
+            let mut i = search_input::TextInput::new(cx);
+            i.placeholder = "Найти снаряжение для билдов · RU / EN".into();
+            i.clearable = true;
+            i
+        });
+        live_subscriptions.push(cx.subscribe(
+            &builds_input,
+            |this, _, event: &search_input::Changed, cx| {
+                this.builds_search_changed(event.0.clone(), cx)
+            },
+        ));
+        let builds_query = cx.new(|cx| {
+            let mut input = search_input::TextInput::new(cx);
+            input.placeholder = "Поиск билдов · название, предмет, описание (EN)".into();
+            input.clearable = true;
+            input
+        });
+        live_subscriptions.push(cx.subscribe(
+            &builds_query,
+            |this, _, event: &search_input::Changed, cx| {
+                if event.0.trim().is_empty() && !this.builds.query.search.is_empty() {
+                    this.builds_submit(cx);
+                }
+            },
+        ));
+        live_subscriptions.push(
+            cx.subscribe(&builds_query, |this, _, _: &search_input::Submitted, cx| {
+                this.builds_submit(cx)
+            }),
+        );
+        let editor_item_query = cx.new(|cx| {
+            let mut input = search_input::TextInput::new(cx);
+            input.placeholder = "Новый билд · найти снаряжение RU / EN".into();
+            input.clearable = true;
+            input
+        });
+        live_subscriptions.push(cx.subscribe(
+            &editor_item_query,
+            |this, _, event: &search_input::Changed, cx| {
+                this.editor_search_items(event.0.clone(), cx)
+            },
+        ));
+        let editor_mod_query = cx.new(|cx| {
+            let mut i = search_input::TextInput::new(cx);
+            i.placeholder = "Поиск модов · RU / EN".into();
+            i.clearable = true;
+            i
+        });
+        live_subscriptions.push(cx.subscribe(
+            &editor_mod_query,
+            |this, _, event: &search_input::Changed, cx| {
+                this.editor.query = event.0.clone();
+                cx.notify();
+            },
+        ));
+        let editor_arcane_query = cx.new(|cx| {
+            let mut i = search_input::TextInput::new(cx);
+            i.placeholder = "Поиск мистификаторов · RU / EN".into();
+            i.clearable = true;
+            i
+        });
+        live_subscriptions.push(cx.subscribe(
+            &editor_arcane_query,
+            |this, _, e: &search_input::Changed, cx| {
+                this.editor.arcane_query = e.0.clone();
+                cx.notify();
+            },
+        ));
+        let editor_helminth_query = cx.new(|cx| {
+            let mut input = search_input::TextInput::new(cx);
+            input.placeholder = "Найти способность Гельминта · RU / EN / варфрейм".into();
+            input.clearable = true;
+            input
+        });
+        live_subscriptions.push(cx.subscribe(
+            &editor_helminth_query,
+            |this, _, event: &search_input::Changed, cx| {
+                this.editor.helminth_query = event.0.clone();
+                cx.notify();
+            },
+        ));
+        let editor_riven_fields = (0..4)
+            .map(|_| {
+                cx.new(|cx| {
+                    let mut field = search_input::TextInput::new(cx);
+                    field.placeholder = "Значение".into();
+                    field
+                })
+            })
+            .collect();
+        let editor_title = cx.new(|cx| {
+            let mut i = search_input::TextInput::new(cx);
+            i.placeholder = "Название моего билда".into();
+            i
+        });
+        live_subscriptions.push(cx.subscribe(
+            &editor_title,
+            |this, _, event: &search_input::Changed, cx| {
+                if let Some(d) = &mut this.editor.draft
+                    && d.title != event.0
+                {
+                    d.title = event.0.chars().take(160).collect();
+                    this.editor.dirty = true;
+                    this.editor.epoch += 1;
+                }
+                cx.notify();
+            },
+        ));
+        let profile_query = cx.new(|cx| {
+            let mut input = search_input::TextInput::new(cx);
+            input.placeholder = "Поиск по своей коллекции".into();
+            input.clearable = true;
+            input
+        });
+        let profile_fields = (0..3)
+            .map(|i| {
+                cx.new(|cx| {
+                    let mut input = search_input::TextInput::new(cx);
+                    input.placeholder =
+                        ["Количество · 0", "Ранг · 0", "Необязательная заметка"][i].into();
+                    input
+                })
+            })
+            .collect::<Vec<_>>();
+        live_subscriptions.push(cx.subscribe(
+            &profile_query,
+            |this, _, event: &search_input::Changed, cx| {
+                this.profile.query = event.0.clone();
+                this.profile.offset = 0;
+                cx.notify();
+            },
+        ));
+        let mastery_fields = (0..3)
+            .map(|i| {
+                cx.new(|cx| {
+                    let mut input = search_input::TextInput::new(cx);
+                    input.placeholder = [
+                        "Пройденный MR · 31 = Л1",
+                        "XP вне каталога · 0",
+                        "Высший достигнутый ранг",
+                    ][i]
+                        .into();
+                    input
+                })
+            })
+            .collect();
+        let foundry_duration = cx.new(|cx| {
+            let mut i = search_input::TextInput::new(cx);
+            i.placeholder = "Длительность одной партии, секунды".into();
+            i
+        });
+        let mastery_query = cx.new(|cx| {
+            let mut input = search_input::TextInput::new(cx);
+            input.placeholder = "Поиск мастерства · RU / EN".into();
+            input.clearable = true;
+            input
+        });
+        live_subscriptions.push(cx.subscribe(
+            &mastery_query,
+            |this, _, event: &search_input::Changed, cx| {
+                this.mastery.query = event.0.clone();
+                this.mastery.offset = 0;
+                cx.notify();
+            },
+        ));
+        let relic_economy_fields: Vec<_> = (0..3)
+            .map(|index| {
+                let input = cx.new(|cx| {
+                    let mut input = search_input::TextInput::new(cx);
+                    input.placeholder = ["Укажи стоимость", "0", "Укажи время"][index].into();
+                    input.clearable = true;
+                    if index == 1 {
+                        input.set_text("0".into(), cx);
+                    }
+                    input
+                });
+                live_subscriptions.push(cx.subscribe(
+                    &input,
+                    move |this, _, event: &search_input::Changed, cx| {
+                        if index == 0
+                            && let Some(id) = &this.economy.bound_relic
+                        {
+                            this.economy.costs.insert(id.clone(), event.0.clone());
+                        }
+                        cx.notify();
+                    },
+                ));
+                input
+            })
+            .collect();
+        let market_filters: Vec<_> = (0..4)
+            .map(|i| {
+                let input = cx.new(|cx| {
+                    let mut input = search_input::TextInput::new(cx);
+                    input.placeholder = ["0", "Любая", "1", "Любой"][i].into();
+                    input
+                });
+                live_subscriptions.push(cx.subscribe(
+                    &input,
+                    move |this, _, event: &search_input::Changed, cx| {
+                        this.live.filter_values[i] = event.0.clone();
+                        cx.notify();
+                    },
+                ));
+                input
+            })
+            .collect();
+        let subscription = cx.subscribe(&search, |this, _, event: &search_input::Changed, cx| {
+            this.query_changed(event.0.clone(), cx)
+        });
+        let preferences = settings_ui::Preferences::load();
+        let update_source_input = cx.new(|cx| {
+            let mut input = search_input::TextInput::new(cx);
+            input.placeholder = "Репозиторий GitHub · автор/Nexus".into();
+            input.clearable = true;
+            input.set_text(preferences.update_repository.clone(), cx);
+            input
+        });
+        let mut this = Self {
+            updates: updates_ui::UpdatesState::new(
+                preferences.update_repository.clone(),
+                preferences.auto_check_updates,
+            ),
+            update_source_input,
+            startup: startup_ui::StartupState::default(),
+            navigation: Default::default(),
+            section: 0,
+            theme: preferences.theme,
+            players: 4,
+            performance: preferences.performance,
+            sidebar_collapsed: preferences.sidebar_collapsed,
+            compact: false,
+            core: CoreState::new(),
+            comparison: comparison_ui::ComparisonState::default(),
+            builds: builds_ui::BuildsState::default(),
+            editor: editor_ui::EditorState::default(),
+            editor_item_query,
+            editor_mod_query,
+            editor_title,
+            editor_arcane_query,
+            editor_helminth_query,
+            editor_riven_fields,
+            builds_input,
+            builds_query,
+            live: live_ui::LiveState::default(),
+            profile: profile_ui::ProfileState::default(),
+            profile_query,
+            profile_fields,
+            foundry: foundry_ui::FoundryState::default(),
+            foundry_duration,
+            mastery: mastery_ui::MasteryState::default(),
+            mastery_fields,
+            mastery_query,
+            transition: 0,
+            section_scroll: (0..SECTIONS.len())
+                .map(|_| gpui::ScrollHandle::new())
+                .collect(),
+            market_input,
+            relic_input,
+            economy: relic_economy_ui::EconomyState::default(),
+            relic_economy_fields,
+            market_filters,
+            _live_subscriptions: live_subscriptions,
+            search,
+            _search_subscription: subscription,
+            icon: app_icon::render(THEMES[0]),
+            icon_theme: None,
+            window_icon: None,
+        };
+        this.start_core(cx);
+        this
+    }
+}
+
+impl Render for Nexus {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let compact = window.viewport_size().width < px(1100.);
+        if compact && !self.compact {
+            self.sidebar_collapsed = true;
+        }
+        self.compact = compact;
+        if self.navigation.focus_pending {
+            self.navigation.focus_pending = false;
+            // A route may hide the focused picker. Keep shortcuts on a live focus path.
+            window.focus(&self.search.focus_handle(cx), cx);
+        }
+        self.sync_economy_field(cx);
+        self.request_visible_images();
+        let theme = THEMES[self.theme];
+        if self.icon_theme != Some(self.theme) {
+            match app_icon::WindowIcon::apply(window, theme) {
+                Ok(icon) => self.window_icon = Some(icon),
+                Err(error) => self.core.error = Some(format!("Иконка окна: {error:#}")),
+            }
+            self.icon = app_icon::render(theme);
+            self.icon_theme = Some(self.theme);
+            self.search.update(cx, |input, cx| {
+                input.theme = theme;
+                cx.notify();
+            });
+            for input in std::iter::once(&self.market_input)
+                .chain(std::iter::once(&self.relic_input))
+                .chain(self.relic_economy_fields.iter())
+                .chain(self.market_filters.iter())
+                .chain(std::iter::once(&self.profile_query))
+                .chain(self.profile_fields.iter())
+                .chain(self.mastery_fields.iter())
+                .chain(std::iter::once(&self.builds_input))
+                .chain(std::iter::once(&self.builds_query))
+                .chain(std::iter::once(&self.update_source_input))
+                .chain(std::iter::once(&self.editor_item_query))
+                .chain(std::iter::once(&self.editor_mod_query))
+                .chain(std::iter::once(&self.editor_title))
+                .chain(std::iter::once(&self.editor_arcane_query))
+                .chain(std::iter::once(&self.editor_helminth_query))
+                .chain(self.editor_riven_fields.iter())
+                .chain(std::iter::once(&self.foundry_duration))
+                .chain(std::iter::once(&self.mastery_query))
+            {
+                input.update(cx, |input, cx| {
+                    input.theme = theme;
+                    cx.notify();
+                });
+            }
+        }
+        if self.updates.preparing {
+            return self.update_preparation_view().into_any_element();
+        }
+        if self.startup.visible() {
+            return self.startup_view(window, cx).into_any_element();
+        }
+        let mut content = panel(theme).w_full().gap_4();
+        match self.section {
+            0 => {
+                content = content
+                    .child(
+                        div()
+                            .text_color(rgb(theme.accent))
+                            .text_sm()
+                            .child("NEXUS CORE · ТВОЙ ЛОКАЛЬНЫЙ КАТАЛОГ"),
+                    )
+                    .child(div().text_3xl().child("Твоя следующая цель — ближе."))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(theme.muted))
+                            .child(self.startup.status.clone()),
+                    )
+                    .child(div().text_color(rgb(theme.muted)).child(format!(
+                        "{} предметов · {}",
+                        self.core.stats.count, self.core.status
+                    )))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_3()
+                            .child(
+                                button(theme, true)
+                                    .id("open-encyclopedia")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.navigate(1, cx);
+                                        this.search_now(cx);
+                                    }))
+                                    .child("Открыть энциклопедию →"),
+                            )
+                            .child(
+                                button(theme, false)
+                                    .id("home-sync")
+                                    .on_click(cx.listener(|this, _, _, cx| this.sync_catalog(cx)))
+                                    .child(if self.core.syncing {
+                                        "Обновление…"
+                                    } else {
+                                        "Обновить каталог"
+                                    }),
+                            ),
+                    )
+                    .when_some(self.core.error.clone(), |content, error| {
+                        content.child(div().text_sm().text_color(rgb(theme.accent)).child(error))
+                    });
+            }
+            1 => {
+                content = self.catalogue(cx);
+            }
+            2 => {
+                content = self.relic_view(cx);
+            }
+            3 => {
+                content = self.world_view(cx);
+            }
+            4 => {
+                content = self.market_view(cx);
+            }
+            5 => {
+                content = self.collection_view(cx);
+            }
+            6 => {
+                content = self.planner_view(cx);
+            }
+            7 => {
+                content = self.builds_view(cx);
+            }
+            8 => {
+                content = if self.editor.active {
+                    self.editor_view(cx)
+                } else {
+                    self.editor_library_view(cx)
+                };
+            }
+            10 => content = self.settings_view(window, cx),
+            section => {
+                let description = match section {
+                    1 => {
+                        "Каталог WFCD, переводы RU/EN, стабильные идентификаторы и SQLite FTS5 — этап Nexus Core."
+                    }
+                    3 => "Узлы, ресурсы и маршруты фарма — этап Nexus Intelligence.",
+                    4 => {
+                        "Публичный API Warframe Market v2, реальные ордера и кеш — этап Nexus Core."
+                    }
+                    5 => {
+                        "Ручной локальный инвентарь, мастерство и резервирование — этап Nexus Intelligence."
+                    }
+                    6 => "Рецепты, зависимости, цели и таймеры кузницы — этап Nexus Intelligence.",
+                    _ => "Локальный помощник с проверяемыми источниками — этап Nexus Companion.",
+                };
+                content = content.child(div().text_2xl().child(SECTIONS[section]))
+                    .child(div().text_color(rgb(theme.accent)).child("Запланировано · раздел ещё не реализован"))
+                    .child(description)
+                    .child("Статус этого окна: технический прототип. Игровые данные и цены здесь пока не загружаются.");
+            }
+        }
+        if self.core.full_page {
+            content = self.full_item_view(cx);
+        }
+        if self.comparison.open {
+            content = self.comparison_view(cx);
+        }
+        self.shell(content, window, cx).into_any_element()
+    }
+}
+
+fn open_window(cx: &mut App, secondary: bool) {
+    let viewport = cx
+        .primary_display()
+        .map(|d| d.visible_bounds().size)
+        .unwrap_or(size(px(1200.), px(800.)));
+    let desired = size(
+        px(1200.).min((viewport.width - px(32.)).max(px(640.))),
+        px(780.).min((viewport.height - px(32.)).max(px(420.))),
+    );
+    let bounds = Bounds::centered(None, desired, cx);
+    diagnostics::note("Creating main window");
+    let opening = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(720.0), px(480.0))),
+            titlebar: Some(TitlebarOptions {
+                title: Some(
+                    if secondary {
+                        "Nexus · второе окно"
+                    } else {
+                        "Warframe Nexus"
+                    }
+                    .into(),
+                ),
+                appears_transparent: true,
+                ..Default::default()
+            }),
+            window_background: WindowBackgroundAppearance::Blurred,
+            kind: if secondary {
+                WindowKind::PopUp
+            } else {
+                WindowKind::Normal
+            },
+            ..Default::default()
+        },
+        |window, cx| {
+            let view = cx.new(Nexus::new);
+            if view.read(cx).performance {
+                window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+            }
+            window.focus(&view.read(cx).search.focus_handle(cx), cx);
+            view
+        },
+    );
+    cx.spawn(async move |cx| match opening.await {
+        Ok(handle) => {
+            diagnostics::note("Window created and first frame drawn");
+            let _ = handle.update(cx, |_, window, _| window.activate_window());
+        }
+        Err(error) => {
+            diagnostics::fatal(&format!("Ошибка создания окна: {error:#}"));
+            if !secondary {
+                cx.update(|cx| cx.quit());
+            }
+        }
+    })
+    .detach();
+}
+
+fn main() {
+    diagnostics::init();
+    let result = std::panic::catch_unwind(run_application);
+    if result.is_err() {
+        diagnostics::fatal("Ошибка инициализации приложения. Подробности записаны в журнал.");
+        std::process::exit(1);
+    }
+    diagnostics::note("Application exited normally");
+}
+fn run_application() {
+    gpui_platform::application()
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .run(|cx: &mut App| {
+            search_input::bind_keys(cx);
+            cx.bind_keys([
+                KeyBinding::new("f11", ToggleFullscreen, Some("Nexus")),
+                KeyBinding::new("ctrl-k", FocusSearch, Some("Nexus")),
+                KeyBinding::new("alt-left", NavigateBack, Some("Nexus")),
+                KeyBinding::new("alt-right", NavigateForward, Some("Nexus")),
+                KeyBinding::new("escape", GoBack, Some("Nexus")),
+            ]);
+            cx.on_app_quit(|_| async {
+                diagnostics::note("Application quit requested");
+            })
+            .detach();
+            open_window(cx, false);
+        });
+}

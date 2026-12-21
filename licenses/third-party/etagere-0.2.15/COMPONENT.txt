@@ -1,0 +1,4 @@
+etagere 0.2.15
+License: MIT/Apache-2.0
+Authors: Nicolas Silva <nical@fastmail.com>
+Repository: https://github.com/nical/etagere

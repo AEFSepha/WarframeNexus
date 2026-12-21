@@ -1,0 +1,4 @@
+qoi 0.4.1
+License: MIT/Apache-2.0
+Authors: Ivan Smirnov <rust@ivan.smirnov.ie>
+Repository: https://github.com/aldanor/qoi-rust

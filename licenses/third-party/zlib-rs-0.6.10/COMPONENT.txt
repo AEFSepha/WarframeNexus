@@ -1,0 +1,4 @@
+zlib-rs 0.6.10
+License: Zlib
+Authors: 
+Repository: https://github.com/trifectatechfoundation/zlib-rs

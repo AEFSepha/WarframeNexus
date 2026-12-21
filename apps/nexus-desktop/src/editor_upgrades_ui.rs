@@ -1,0 +1,489 @@
+use crate::Nexus;
+use gpui::{Context, Div, div, prelude::*, px};
+use nexus_domain::{editor, editor_upgrades as upgrades};
+use nexus_glass::{THEMES, button};
+use serde_json::{Value, json};
+
+impl Nexus {
+    pub(crate) fn editor_shards_view(&self, c: &Value, cx: &mut Context<Self>) -> Div {
+        let t = THEMES[self.theme];
+        let Some(d) = &self.editor.draft else {
+            return div();
+        };
+        if !upgrades::supported(&d.item) {
+            return div().text_xs().child("Осколки доступны для варфреймов и внешних усилений основного, вторичного и ближнего оружия.");
+        }
+        let key = upgrades::shard_key(&d.item);
+        let slot = self.editor.shard_slot.min(4);
+        let current = &c[key][slot];
+        let color = upgrades::COLORS[self.editor.shard_color.min(5)].0;
+        let mut root=div().flex().flex_col().gap_2().text_xs().child(if editor::category(&d.item)=="warframes" {"Пять осколков варфрейма. Плоские прибавки применяются после модов; Тау усиливает эффект в 1,5 раза."} else {"Внешние осколки варфрейма: на оружие действуют только подходящие бонусы. Это отдельный сценарий, не связанный автоматически с другим билдом."});
+        let mut slots = div().flex().flex_wrap().gap_2();
+        for i in 0..5 {
+            let v = &c[key][i];
+            let label = upgrades::EFFECTS
+                .iter()
+                .find(|(_, id, _)| v["effect"] == *id)
+                .map(|(_, _, label)| *label)
+                .unwrap_or(if v.is_null() {
+                    "Пусто"
+                } else {
+                    "Импорт"
+                });
+            slots = slots.child(
+                button(t, slot == i)
+                    .id(format!("shard-slot-{i}"))
+                    .text_xs()
+                    .child(format!(
+                        "{} · {}{}",
+                        i + 1,
+                        label,
+                        if v["tauforged"] == true {
+                            " · Тау"
+                        } else {
+                            ""
+                        }
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.editor.shard_slot = i;
+                        if let Some(index) = upgrades::COLORS.iter().position(|(id, _)| {
+                            v_color(
+                                &this.editor.draft.as_ref().unwrap().configs[this.editor.index],
+                                key,
+                                i,
+                            ) == *id
+                        }) {
+                            this.editor.shard_color = index;
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        root = root.child(slots);
+        let mut colors = div().flex().flex_wrap().gap_2();
+        for (i, (_, label)) in upgrades::COLORS.iter().enumerate() {
+            colors = colors.child(
+                button(t, self.editor.shard_color == i)
+                    .id(format!("shard-color-{i}"))
+                    .text_xs()
+                    .child(*label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.editor.shard_color = i;
+                        cx.notify();
+                    })),
+            );
+        }
+        root = root.child(colors);
+        let mut effects = div().flex().flex_col().gap_2();
+        for (_, id, label) in upgrades::EFFECTS.iter().filter(|(col, _, _)| *col == color) {
+            effects = effects.child(
+                button(t, current["effect"] == *id && current["color"] == color)
+                    .id(format!("shard-effect-{id}"))
+                    .text_xs()
+                    .child(*label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.editor_change(
+                            |item, c| {
+                                let key = upgrades::shard_key(item);
+                                let mut rows = c[key].as_array().cloned().unwrap_or_default();
+                                rows.resize(5, Value::Null);
+                                let tau = rows[slot]["tauforged"] == true;
+                                rows[slot] = upgrades::shard(color, id);
+                                rows[slot]["tauforged"] = tau.into();
+                                c[key] = rows.into();
+                                Ok(())
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
+        root = root.child(effects);
+        let mut controls = div().flex().gap_2();
+        if current["nexusShard"] == true {
+            controls = controls.child(
+                button(t, current["tauforged"] == true)
+                    .id("shard-tau")
+                    .text_xs()
+                    .child("Тау-кованый ×1,5")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.editor_change(
+                            |_, c| {
+                                c[key][slot]["tauforged"] =
+                                    (!c[key][slot]["tauforged"].as_bool().unwrap_or(false)).into();
+                                Ok(())
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
+        controls = controls.child(
+            button(t, false)
+                .id("shard-clear")
+                .text_xs()
+                .child("Убрать осколок")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.editor_change(
+                        |_, c| {
+                            if let Some(rows) = c[key].as_array_mut()
+                                && slot < rows.len()
+                            {
+                                rows[slot] = Value::Null;
+                            }
+                            Ok(())
+                        },
+                        cx,
+                    );
+                })),
+        );
+        root = root.child(controls);
+        if matches!(
+            current["effect"].as_str(),
+            Some("blast_health" | "heat_crit")
+        ) {
+            root = root.child(self.upgrade_counter(
+                c,
+                key,
+                Some(slot),
+                "progress",
+                "Накоплено, % от предела (состояние вручную)",
+                0,
+                100,
+                10,
+                cx,
+            ));
+        }
+        if editor::category(&d.item) != "warframes" {
+            root = root.child(self.upgrade_counter(
+                c,
+                "scenario",
+                None,
+                "frameEnergy",
+                "Максимальная энергия варфрейма для фиолетовых осколков",
+                0,
+                10000,
+                100,
+                cx,
+            ));
+        }
+        let mut targets = div().flex().flex_wrap().gap_2();
+        for (flag, label) in [
+            ("targetElectricity", "На цели Электричество"),
+            ("targetRadiation", "На цели Радиация"),
+            ("targetCorrosive", "На цели Коррозия"),
+        ] {
+            targets = targets.child(
+                button(t, c["scenario"][flag] == true)
+                    .id(format!("shard-{flag}"))
+                    .text_xs()
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.editor_change(
+                            |_, c| {
+                                c["scenario"][flag] =
+                                    (!c["scenario"][flag].as_bool().unwrap_or(false)).into();
+                                Ok(())
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
+        root.child(targets).child("Восстановление за события, тики, урон способностей и предел Коррозии показаны отдельно; эти события не добавляются к burst DPS.")
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn upgrade_counter(
+        &self,
+        c: &Value,
+        key: &'static str,
+        slot: Option<usize>,
+        field: &'static str,
+        label: &str,
+        min: i64,
+        max: i64,
+        step: i64,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = THEMES[self.theme];
+        let value = if let Some(slot) = slot {
+            &c[key][slot][field]
+        } else {
+            &c[key][field]
+        };
+        let default = if field == "strength" || field == "duration" {
+            100
+        } else {
+            0
+        };
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .items_center()
+            .text_xs()
+            .child(format!(
+                "{label}: {}",
+                value.as_f64().unwrap_or(default as f64)
+            ));
+        for delta in [-step, -1, 1, step] {
+            row = row.child(
+                button(t, false)
+                    .id(format!("upgrade-{key}-{field}-{delta}"))
+                    .text_xs()
+                    .child(format!("{delta:+}"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.editor_change(
+                            |_, c| {
+                                let v = if let Some(slot) = slot {
+                                    &mut c[key][slot][field]
+                                } else {
+                                    &mut c[key][field]
+                                };
+                                *v = (v.as_i64().unwrap_or(default) + delta)
+                                    .clamp(min, max)
+                                    .into();
+                                Ok(())
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
+        row
+    }
+    pub(crate) fn editor_helminth_view(&self, c: &Value, cx: &mut Context<Self>) -> Div {
+        let t = THEMES[self.theme];
+        let Some(d) = &self.editor.draft else {
+            return div();
+        };
+        if !upgrades::supported(&d.item) {
+            return div().text_xs().child("Гельминт доступен для варфреймов и внешних усилений основного, вторичного и ближнего оружия.");
+        }
+        let key = upgrades::helminth_key(&d.item);
+        let v = &c[key];
+        let frame = editor::category(&d.item) == "warframes";
+        let mut root=div().flex().flex_col().gap_2().text_xs().child(if frame {"Одна перенесённая способность на конфигурацию. Сила и длительность берутся из этого билда, включая осколки. Исходные способности автоматически не симулируются."}else{"Внешнее усиление варфрейма: сила и длительность источника задаются вручную. Моды оружия на них не влияют."});
+        root=root.child(format!("{} способностей · ранг 3. Эффекты по цели и события показаны отдельно от прямого DPS.",upgrades::ABILITIES.len()))
+            .child(self.editor_helminth_query.clone());
+        let query = nexus_domain::catalog::normalize(&self.editor.helminth_query);
+        let selected = upgrades::ABILITIES
+            .iter()
+            .find(|(id, _)| v["ability"] == *id);
+        if let Some((id, label)) = selected {
+            root = root
+                .child(format!("Выбрано: {label}"))
+                .child(nexus_domain::editor_helminth::note(id));
+        }
+        let mut abilities = div().flex().flex_wrap().gap_2();
+        for (id, label) in upgrades::ABILITIES {
+            if !query.is_empty()
+                && !nexus_domain::catalog::normalize(&format!(
+                    "{label} {}",
+                    nexus_domain::editor_helminth::source(id).unwrap_or("Helminth")
+                ))
+                .contains(&query)
+            {
+                continue;
+            }
+            if frame
+                && nexus_domain::editor_helminth::source(id).is_some_and(|source| {
+                    source == d.item.name.trim_end_matches(" Prime")
+                        || (source == "Excalibur" && d.item.name == "Excalibur Umbra")
+                })
+            {
+                continue;
+            }
+            abilities = abilities.child(
+                button(t, v["ability"] == *id)
+                    .id(format!("helminth-{id}"))
+                    .text_xs()
+                    .child(*label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.editor_change(
+                            |item, c| {
+                                let mut h = upgrades::helminth(id);
+                                let name = item.name.trim_end_matches(" Prime");
+                                if matches!(*id, "roar" | "eclipse") {
+                                    h["slot"] = match name {
+                                        "Rhino" | "Mirage" | "Chroma" => json!(2),
+                                        "Octavia" => json!(3),
+                                        _ => json!(0),
+                                    };
+                                }
+                                c[key] = h;
+                                Ok(())
+                            },
+                            cx,
+                        );
+                    })),
+            );
+        }
+        root = root.child(
+            div()
+                .id("helminth-choices")
+                .max_h(px(190.))
+                .overflow_y_scroll()
+                .child(abilities),
+        );
+        if v["nexusHelminth"] == true {
+            let mut row = div().flex().flex_wrap().gap_2();
+            row = row.child(
+                button(t, v["active"] == true)
+                    .id("helminth-active")
+                    .text_xs()
+                    .child(if v["active"] == true {
+                        "Усиление активно"
+                    } else {
+                        "Усиление выключено"
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.editor_change(
+                            |_, c| {
+                                c[key]["active"] =
+                                    (!c[key]["active"].as_bool().unwrap_or(false)).into();
+                                Ok(())
+                            },
+                            cx,
+                        );
+                    })),
+            );
+            if frame {
+                for slot in 0..4 {
+                    row = row.child(
+                        button(t, v["slot"] == slot)
+                            .id(format!("helminth-slot-{slot}"))
+                            .text_xs()
+                            .child(format!("Заменить способность {}", slot + 1))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.editor_change(
+                                    |_, c| {
+                                        c[key]["slot"] = slot.into();
+                                        Ok(())
+                                    },
+                                    cx,
+                                );
+                            })),
+                    );
+                }
+            }
+            root = root.child(row);
+            let modes: &[(&str, &str)] = match v["ability"].as_str().unwrap_or("") {
+                "eclipse" => &[
+                    ("default", "Свет · урон оружия"),
+                    ("lunar", "Тьма · защита"),
+                ],
+                "elemental_ward" => &[
+                    ("default", "Огонь · здоровье"),
+                    ("electricity", "Электричество · щиты"),
+                    ("cold", "Холод · броня"),
+                ],
+                "rest_rage" => &[
+                    ("default", "Покой · сон"),
+                    ("rage", "Ярость · уязвимость цели"),
+                ],
+                _ => &[],
+            };
+            let mut mode_row = div().flex().flex_wrap().gap_2();
+            for (mode, label) in modes {
+                mode_row = mode_row.child(
+                    button(t, v["mode"].as_str().unwrap_or("default") == *mode)
+                        .id(format!("helminth-mode-{mode}"))
+                        .text_xs()
+                        .child(*label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.editor_change(
+                                |_, c| {
+                                    c[key]["mode"] = (*mode).into();
+                                    Ok(())
+                                },
+                                cx,
+                            );
+                        })),
+                );
+            }
+            root = root.child(mode_row);
+            if v["ability"] == "defy" {
+                root = root.child(self.upgrade_counter(
+                    c,
+                    key,
+                    None,
+                    "armor",
+                    "Defy · фактически накопленная броня",
+                    0,
+                    750,
+                    100,
+                    cx,
+                ));
+            }
+            for (ability, field, label, max, step) in [
+                ("gloom", "enemies", "Gloom · врагов в ауре", 10, 1),
+                (
+                    "null_star",
+                    "particles",
+                    "Null Star · частиц осталось",
+                    1000,
+                    1,
+                ),
+            ] {
+                if v["ability"] == ability {
+                    root = root
+                        .child(self.upgrade_counter(c, key, None, field, label, 0, max, step, cx));
+                }
+            }
+            if v["ability"] == "empower" {
+                root=root.child("Empower добавляет 50 п.п. силы только следующему применению. Включай его для расчёта именно этого применения.");
+            }
+            if !frame {
+                for (field, label) in [
+                    ("range", "Радиус источника, %"),
+                    ("efficiency", "Эффективность источника, %"),
+                ] {
+                    root = root
+                        .child(self.upgrade_counter(c, key, None, field, label, 0, 10000, 10, cx));
+                }
+                root = root
+                    .child(self.upgrade_counter(
+                        c,
+                        key,
+                        None,
+                        "strength",
+                        "Сила источника, %",
+                        0,
+                        10000,
+                        10,
+                        cx,
+                    ))
+                    .child(self.upgrade_counter(
+                        c,
+                        key,
+                        None,
+                        "duration",
+                        "Длительность источника, %",
+                        0,
+                        10000,
+                        10,
+                        cx,
+                    ));
+            }
+        }
+        root.child(
+            button(t, false)
+                .id("helminth-clear")
+                .text_xs()
+                .child("Убрать Гельминт")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.editor_change(
+                        |_, c| {
+                            c[key] = Value::Null;
+                            Ok(())
+                        },
+                        cx,
+                    );
+                })),
+        )
+    }
+}
+fn v_color<'a>(c: &'a Value, key: &str, i: usize) -> &'a str {
+    c[key][i]["color"].as_str().unwrap_or("")
+}

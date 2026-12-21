@@ -1,0 +1,4 @@
+hyper-rustls 0.27.11
+License: Apache-2.0 OR ISC OR MIT
+Authors: 
+Repository: https://github.com/rustls/hyper-rustls

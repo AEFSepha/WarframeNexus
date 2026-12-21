@@ -1,0 +1,57 @@
+[
+  {
+    "component": "accesskit-0.24.1",
+    "file": "LICENSE-MIT",
+    "source": "https://raw.githubusercontent.com/AccessKit/accesskit/a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969/LICENSE-MIT"
+  },
+  {
+    "component": "accesskit_consumer-0.38.0",
+    "file": "LICENSE-MIT",
+    "source": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT"
+  },
+  {
+    "component": "accesskit_windows-0.34.0",
+    "file": "LICENSE-MIT",
+    "source": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT"
+  },
+  {
+    "component": "crc-catalog-2.5.0",
+    "file": "LICENSE-MIT",
+    "source": "https://raw.githubusercontent.com/akhilles/crc-catalog/ed4ad631f22b05055c21a3a4127eb7cf6d75bb62/LICENSES/MIT.txt"
+  },
+  {
+    "component": "lyon_geom-1.0.20",
+    "file": "LICENSE-MIT",
+    "source": "https://raw.githubusercontent.com/nical/lyon/db98d26a1a90076a7a894262dcb51117eef643c8/LICENSE-MIT"
+  },
+  {
+    "component": "lyon_path-1.0.19",
+    "file": "LICENSE-MIT",
+    "source": "https://raw.githubusercontent.com/nical/lyon/56219c95c658d4f39de7b190d98e57d5773ba241/LICENSE-MIT"
+  },
+  {
+    "component": "profiling-1.0.18",
+    "file": "LICENSE-MIT",
+    "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT"
+  },
+  {
+    "component": "profiling-procmacros-1.0.18",
+    "file": "LICENSE-MIT",
+    "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT"
+  },
+  {
+    "component": "seahash-4.1.0",
+    "file": "LICENSE",
+    "source": "https://raw.githubusercontent.com/ticki/tfs/master/LICENSE"
+  },
+  {
+    "component": "svg_fmt-0.4.5",
+    "file": "LICENSE",
+    "source": "https://raw.githubusercontent.com/nical/rust_debug/93f414cd572b5c2781df93dbdc068ed13443d05a/LICENSE"
+  },
+  {
+    "component": "taffy-0.16.1",
+    "file": "LICENSE",
+    "source": "https://raw.githubusercontent.com/DioxusLabs/taffy/d0ab9cf7344d702d2d24774d31e5237bde989c14/LICENSE"
+  }
+]

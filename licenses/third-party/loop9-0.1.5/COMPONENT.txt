@@ -1,0 +1,4 @@
+loop9 0.1.5
+License: MIT
+Authors: Kornel <kornel@geekhood.net>
+Repository: https://gitlab.com/kornelski/loop9.git

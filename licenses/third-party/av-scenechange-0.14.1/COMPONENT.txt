@@ -1,0 +1,4 @@
+av-scenechange 0.14.1
+License: MIT
+Authors: Josh Holmer <jholmer.in@gmail.com>
+Repository: https://github.com/rust-av/av-scenechange

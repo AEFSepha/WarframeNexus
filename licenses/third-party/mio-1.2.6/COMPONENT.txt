@@ -1,0 +1,4 @@
+mio 1.2.6
+License: MIT
+Authors: Carl Lerche <me@carllerche.com>, Thomas de Zeeuw <thomasdezeeuw@gmail.com>, Tokio Contributors <team@tokio.rs>
+Repository: https://github.com/tokio-rs/mio

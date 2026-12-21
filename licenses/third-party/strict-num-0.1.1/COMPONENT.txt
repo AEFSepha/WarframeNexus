@@ -1,0 +1,4 @@
+strict-num 0.1.1
+License: MIT
+Authors: Yevhenii Reizner <razrfalcon@gmail.com>
+Repository: https://github.com/RazrFalcon/strict-num

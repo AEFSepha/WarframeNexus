@@ -1,0 +1,4 @@
+zeroize 1.9.2
+License: Apache-2.0 OR MIT
+Authors: The RustCrypto Project Developers
+Repository: https://github.com/RustCrypto/utils

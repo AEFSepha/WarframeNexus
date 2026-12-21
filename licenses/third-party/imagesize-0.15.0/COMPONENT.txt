@@ -1,0 +1,4 @@
+imagesize 0.15.0
+License: MIT
+Authors: Maid Dog <maiddogsrl@gmail.com>
+Repository: https://github.com/Roughsketch/imagesize

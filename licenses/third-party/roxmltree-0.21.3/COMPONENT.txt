@@ -1,0 +1,4 @@
+roxmltree 0.21.3
+License: MIT OR Apache-2.0
+Authors: Yevhenii Reizner <razrfalcon@gmail.com>
+Repository: https://github.com/RazrFalcon/roxmltree

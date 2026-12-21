@@ -1,0 +1,4 @@
+httpdate 1.0.4
+License: MIT OR Apache-2.0
+Authors: Pyfisch <pyfisch@posteo.org>
+Repository: https://github.com/pyfisch/httpdate

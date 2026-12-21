@@ -1,0 +1,4 @@
+rustls-platform-verifier 0.7.1
+License: MIT OR Apache-2.0
+Authors: 
+Repository: https://github.com/rustls/rustls-platform-verifier

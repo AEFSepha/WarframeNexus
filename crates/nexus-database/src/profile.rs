@@ -1,0 +1,535 @@
+use super::*;
+use nexus_domain::mastery::{MasteryData, MasteryRecord};
+use nexus_domain::profile::*;
+use std::collections::{BTreeMap, BTreeSet};
+pub const CREDITS: &str = "nexus:credits";
+#[derive(Clone, Debug)]
+pub enum ProfileChange {
+    FoundryAdd {
+        item_id: String,
+        seconds: Option<u64>,
+    },
+    FoundryAction {
+        id: String,
+        action: String,
+    },
+    Save {
+        owned: Owned,
+        identity: Identity,
+    },
+    AddGoal {
+        identity: Identity,
+    },
+    UpdateGoal(Goal),
+    ExpandResources(bool),
+    Import(Profile),
+    MasterySettings {
+        passed_rank: u32,
+        extra_xp: u64,
+    },
+    MasteryRecord {
+        identity: Identity,
+        record: MasteryRecord,
+    },
+    ResetMastery {
+        item_id: String,
+    },
+}
+impl Database {
+    pub async fn profile(&self) -> Result<Profile> {
+        let mut tx = self.pool.begin().await?;
+        let state = sqlx::query("SELECT * FROM profile_state WHERE id=1")
+            .fetch_one(&mut *tx)
+            .await?;
+        let mut p = Profile {
+            revision: state.get("revision"),
+            expand_resources: state.get("expand_resources"),
+            mastery: Some(MasteryData {
+                passed_rank: state.get::<i64, _>("mastery_rank") as u32,
+                extra_xp: state.get::<i64, _>("mastery_extra_xp") as u64,
+                records: Vec::new(),
+            }),
+            ..Default::default()
+        };
+        p.identities = sqlx::query("SELECT * FROM user_items ORDER BY name,id")
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .map(|r| Identity {
+                id: r.get("id"),
+                name: r.get("name"),
+                category: r.get("category"),
+            })
+            .collect();
+        p.inventory = sqlx::query("SELECT * FROM inventory ORDER BY item_id,rank")
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .map(|r| Owned {
+                item_id: r.get("item_id"),
+                rank: r.get::<i64, _>("rank") as u32,
+                quantity: r.get::<i64, _>("quantity") as u64,
+                mastered: r.get("mastered"),
+                locked: r.get("locked"),
+                blueprint: r.get("blueprint"),
+                build_status: r.get("build_status"),
+                notes: r.get("notes"),
+            })
+            .collect();
+        p.goals = sqlx::query("SELECT * FROM goals ORDER BY priority,id")
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .map(|r| Goal {
+                id: r.get("id"),
+                item_id: r.get("item_id"),
+                quantity: r.get::<i64, _>("quantity") as u64,
+                priority: r.get("priority"),
+                active: r.get("active"),
+                completed: r.get("completed"),
+            })
+            .collect();
+        p.mastery.as_mut().unwrap().records =
+            sqlx::query("SELECT * FROM mastery_records ORDER BY item_id")
+                .fetch_all(&mut *tx)
+                .await?
+                .into_iter()
+                .map(|r| MasteryRecord {
+                    item_id: r.get("item_id"),
+                    rank: r.get::<i64, _>("rank") as u32,
+                    gilded: r.get("gilded"),
+                })
+                .collect();
+        p.foundry = Some(
+            sqlx::query_scalar::<_, String>("SELECT payload FROM foundry_jobs ORDER BY rowid")
+                .fetch_all(&mut *tx)
+                .await?
+                .iter()
+                .map(|s| serde_json::from_str(s))
+                .collect::<std::result::Result<Vec<_>, _>>()?,
+        );
+        tx.commit().await?;
+        Ok(p)
+    }
+    pub async fn change_profile(&self, revision: i64, change: ProfileChange) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let updated =
+            sqlx::query("UPDATE profile_state SET revision=revision+1 WHERE id=1 AND revision=?")
+                .bind(revision)
+                .execute(&mut *tx)
+                .await?;
+        ensure!(
+            updated.rows_affected() == 1,
+            "Профиль изменён в другом окне. Обновите коллекцию и повторите изменение."
+        );
+        async fn identity(
+            tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+            i: &Identity,
+        ) -> Result<()> {
+            ensure!(
+                !i.id.is_empty() && i.id.len() <= 1024 && i.name.len() <= 4096,
+                "Неверный предмет"
+            );
+            sqlx::query("INSERT INTO user_items(id,name,category) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,category=excluded.category").bind(&i.id).bind(&i.name).bind(&i.category).execute(&mut **tx).await?;
+            Ok(())
+        }
+        async fn owned(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, i: &Owned) -> Result<()> {
+            ensure!(i.notes.len() <= 16000, "Слишком длинная заметка");
+            sqlx::query("INSERT INTO inventory(item_id,rank,quantity,mastered,locked,blueprint,build_status,notes) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(item_id,rank) DO UPDATE SET quantity=excluded.quantity,mastered=excluded.mastered,locked=excluded.locked,blueprint=excluded.blueprint,build_status=excluded.build_status,notes=excluded.notes").bind(&i.item_id).bind(i.rank as i64).bind(i.quantity as i64).bind(i.mastered).bind(i.locked).bind(i.blueprint).bind(&i.build_status).bind(&i.notes).execute(&mut **tx).await?;
+            Ok(())
+        }
+        async fn mastery_record(
+            tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+            r: &MasteryRecord,
+        ) -> Result<()> {
+            ensure!(r.rank <= 40, "Ранг мастерства предмета должен быть 0–40");
+            sqlx::query("INSERT INTO mastery_records(item_id,rank,gilded) VALUES(?,?,?) ON CONFLICT(item_id) DO UPDATE SET rank=excluded.rank,gilded=excluded.gilded").bind(&r.item_id).bind(r.rank as i64).bind(r.gilded).execute(&mut **tx).await?;
+            Ok(())
+        }
+        match change {
+            ProfileChange::FoundryAdd { item_id, seconds } => {
+                crate::foundry::add(&mut tx, &item_id, seconds).await?
+            }
+            ProfileChange::FoundryAction { id, action } => {
+                let payload: String =
+                    sqlx::query_scalar("SELECT payload FROM foundry_jobs WHERE id=?")
+                        .bind(id)
+                        .fetch_one(&mut *tx)
+                        .await?;
+                let mut job: nexus_domain::foundry::Job = serde_json::from_str(&payload)?;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_secs() as i64;
+                job.transition(&action, now).map_err(anyhow::Error::msg)?;
+                crate::foundry::save(&mut tx, &job).await?;
+            }
+            ProfileChange::MasterySettings {
+                passed_rank,
+                extra_xp,
+            } => {
+                ensure!(
+                    passed_rank <= 60 && extra_xp <= 10_000_000,
+                    "Неверный ранг или дополнительный XP"
+                );
+                sqlx::query(
+                    "UPDATE profile_state SET mastery_rank=?,mastery_extra_xp=? WHERE id=1",
+                )
+                .bind(passed_rank as i64)
+                .bind(extra_xp as i64)
+                .execute(&mut *tx)
+                .await?;
+            }
+            ProfileChange::MasteryRecord {
+                identity: id,
+                record,
+            } => {
+                ensure!(id.id == record.item_id, "Неверный предмет мастерства");
+                identity(&mut tx, &id).await?;
+                mastery_record(&mut tx, &record).await?;
+            }
+            ProfileChange::ResetMastery { item_id } => {
+                sqlx::query("DELETE FROM mastery_records WHERE item_id=?")
+                    .bind(item_id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            ProfileChange::Save {
+                owned: i,
+                identity: id,
+            } => {
+                ensure!(
+                    i.item_id == id.id && i.quantity <= 1_000_000_000_000,
+                    "Неверное количество/предмет"
+                );
+                identity(&mut tx, &id).await?;
+                owned(&mut tx, &i).await?;
+            }
+            ProfileChange::AddGoal { identity: id } => {
+                let count: i64 = sqlx::query_scalar("SELECT count(*) FROM goals")
+                    .fetch_one(&mut *tx)
+                    .await?;
+                ensure!(count < 1000, "Достигнут предел 1000 целей");
+                identity(&mut tx, &id).await?;
+                let priority: i64 =
+                    sqlx::query_scalar("SELECT coalesce(max(priority),-1)+1 FROM goals")
+                        .fetch_one(&mut *tx)
+                        .await?;
+                sqlx::query("INSERT INTO goals(item_id,quantity,priority,active,completed) VALUES(?,1,?,1,0)").bind(&id.id).bind(priority).execute(&mut *tx).await?;
+            }
+            ProfileChange::UpdateGoal(g) => {
+                ensure!(
+                    g.quantity > 0 && g.quantity <= 1_000_000,
+                    "Количество цели должно быть от 1 до 1000000"
+                );
+                ensure!(sqlx::query("UPDATE goals SET quantity=?,priority=?,active=?,completed=? WHERE id=? AND item_id=?").bind(g.quantity as i64).bind(g.priority).bind(g.active).bind(g.completed).bind(g.id).bind(&g.item_id).execute(&mut *tx).await?.rows_affected()==1,"Цель не найдена");
+            }
+            ProfileChange::ExpandResources(value) => {
+                sqlx::query("UPDATE profile_state SET expand_resources=? WHERE id=1")
+                    .bind(value)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            ProfileChange::Import(p) => {
+                validate(&p).map_err(anyhow::Error::msg)?;
+                // Merge by stable identity; never erase unrelated local entries/goals.
+                sqlx::query("UPDATE profile_state SET expand_resources=? WHERE id=1")
+                    .bind(p.expand_resources)
+                    .execute(&mut *tx)
+                    .await?;
+                for i in &p.identities {
+                    identity(&mut tx, i).await?;
+                }
+                for i in &p.inventory {
+                    owned(&mut tx, i).await?;
+                }
+                if let Some(m) = &p.mastery {
+                    sqlx::query(
+                        "UPDATE profile_state SET mastery_rank=?,mastery_extra_xp=? WHERE id=1",
+                    )
+                    .bind(m.passed_rank as i64)
+                    .bind(m.extra_xp as i64)
+                    .execute(&mut *tx)
+                    .await?;
+                    for r in &m.records {
+                        mastery_record(&mut tx, r).await?;
+                    }
+                }
+                if let Some(jobs) = &p.foundry {
+                    // Validate the final merged queue, allowing atomic state swaps on import.
+                    for j in jobs {
+                        sqlx::query("DELETE FROM foundry_jobs WHERE id=?")
+                            .bind(&j.id)
+                            .execute(&mut *tx)
+                            .await?;
+                    }
+                    for j in jobs {
+                        crate::foundry::save(&mut tx, j).await?;
+                    }
+                }
+                for g in &p.goals {
+                    sqlx::query("INSERT INTO goals(item_id,quantity,priority,active,completed) SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM goals WHERE item_id=? AND quantity=? AND priority=? AND active=? AND completed=?)").bind(&g.item_id).bind(g.quantity as i64).bind(g.priority).bind(g.active).bind(g.completed).bind(&g.item_id).bind(g.quantity as i64).bind(g.priority).bind(g.active).bind(g.completed).execute(&mut *tx).await?;
+                }
+            }
+        }
+        let counts: (i64, i64, i64) = sqlx::query_as("SELECT (SELECT count(*) FROM goals), (SELECT count(*) FROM inventory), (SELECT count(*) FROM user_items)").fetch_one(&mut *tx).await?;
+        ensure!(
+            counts.0 <= 1000 && counts.1 <= 100_000 && counts.2 <= 100_000,
+            "Превышен предел размера профиля"
+        );
+        let foundry_count: i64 = sqlx::query_scalar("SELECT count(*) FROM foundry_jobs")
+            .fetch_one(&mut *tx)
+            .await?;
+        ensure!(
+            foundry_count <= 5000,
+            "Достигнут предел 5000 записей кузницы"
+        );
+        tx.commit().await?;
+        Ok(())
+    }
+    pub async fn profile_identity(&self, id: &str) -> Result<Identity> {
+        if id == CREDITS {
+            return Ok(Identity {
+                id: id.into(),
+                name: "Кредиты".into(),
+                category: "Resources".into(),
+            });
+        }
+        if let Ok(item) = self.item(id).await {
+            return Ok(Identity {
+                id: item.id,
+                name: if item.name_ru.is_empty() {
+                    item.name
+                } else {
+                    item.name_ru
+                },
+                category: item.category,
+            });
+        }
+        if let Some(r) = sqlx::query("SELECT * FROM user_items WHERE id=?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+        {
+            return Ok(Identity {
+                id: r.get("id"),
+                name: r.get("name"),
+                category: r.get("category"),
+            });
+        }
+        // Missing ingredient identity remains explicit, never guessed into another item.
+        Ok(Identity {
+            id: id.into(),
+            name: id.rsplit('/').next().unwrap_or(id).into(),
+            category: "Components".into(),
+        })
+    }
+    pub async fn profile_view(&self) -> Result<ProfileView> {
+        let profile = self.profile().await?;
+        let mut recipes = BTreeMap::new();
+        let mut queue: Vec<_> = profile
+            .goals
+            .iter()
+            .filter(|g| g.active && !g.completed)
+            .map(|g| g.item_id.clone())
+            .collect();
+        let mut seen = BTreeSet::new();
+        while let Some(id) = queue.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            ensure!(seen.len() <= 5000, "Слишком большой граф целей");
+            let mut r = Recipe {
+                name: self.profile_identity(&id).await?.name,
+                known: id == CREDITS,
+                output: 1,
+                ..Default::default()
+            };
+            if let Ok(item) = self.item(&id).await {
+                r.known = true;
+                r.resource = item.category == "Resources"
+                    || item.data["type"].as_str() == Some("Resource")
+                    || (id.starts_with("/Lotus/Types/Items/MiscItems/")
+                        && item.data["masterable"].as_bool() != Some(true));
+                r.output = item.data["buildQuantity"].as_u64().unwrap_or(1).max(1);
+                r.seconds = item.data["buildTime"].as_u64().unwrap_or(0);
+                for c in item.data["components"].as_array().into_iter().flatten() {
+                    let child = c["uniqueName"]
+                        .as_str()
+                        .context("Нет uniqueName компонента рецепта")?;
+                    let count = c["itemCount"].as_u64().unwrap_or(1);
+                    ensure!(
+                        count > 0 && count <= 1_000_000_000_000,
+                        "Неверное количество ингредиента"
+                    );
+                    let reusable = item.data["consumeOnBuild"].as_bool() == Some(false)
+                        && child.ends_with("Blueprint");
+                    r.ingredients.push(Ingredient {
+                        id: child.into(),
+                        quantity: count,
+                        consumed: !reusable,
+                    });
+                    queue.push(child.into());
+                }
+                if !r.ingredients.is_empty()
+                    && let Some(price) = item.data["buildPrice"].as_u64().filter(|n| *n > 0)
+                {
+                    r.ingredients.push(Ingredient {
+                        id: CREDITS.into(),
+                        quantity: price,
+                        consumed: true,
+                    });
+                    queue.push(CREDITS.into());
+                }
+            }
+            recipes.insert(id, r);
+        }
+        let plan = plan(&profile, &recipes).map_err(anyhow::Error::msg)?;
+        let mastery = self.mastery_report(&profile).await?;
+        let foundry_needs =
+            nexus_domain::foundry::requirements(profile.foundry.as_deref().unwrap_or_default());
+        Ok(ProfileView {
+            foundry_needs,
+            profile,
+            plan,
+            recipes,
+            mastery,
+        })
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn misc_resource_recipes_stop_at_resource_boundary() -> Result<()> {
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let resource = "/Lotus/Types/Items/MiscItems/TestResource";
+        let items = [
+            ("gear", "Warframes", serde_json::json!({"components":[{"uniqueName":resource,"itemCount":2}]})),
+            (resource, "Misc", serde_json::json!({"type":"Resource","components":[{"uniqueName":"ore","itemCount":3}]})),
+            ("ore", "Resources", serde_json::json!({})),
+        ].into_iter().map(|(id,category,data)| CatalogItem { id:id.into(), name:id.into(), name_ru:String::new(), category:category.into(), description:String::new(), description_ru:String::new(), data }).collect::<Vec<_>>();
+        db.replace_catalog(&items, 1).await?;
+        db.change_profile(
+            0,
+            ProfileChange::AddGoal {
+                identity: db.profile_identity("gear").await?,
+            },
+        )
+        .await?;
+        let view = db.profile_view().await?;
+        assert!(view.recipes[resource].resource);
+        assert_eq!(view.plan.missing[resource], 2);
+        assert!(!view.plan.missing.contains_key("ore"));
+        db.change_profile(1, ProfileChange::ExpandResources(true))
+            .await?;
+        assert_eq!(db.profile_view().await?.plan.missing["ore"], 6);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn profile_transactions_revisions_and_catalog_updates() -> Result<()> {
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let id = Identity {
+            id: "item".into(),
+            name: "Item".into(),
+            category: "Resources".into(),
+        };
+        let entry = Owned {
+            item_id: id.id.clone(),
+            quantity: 42,
+            build_status: "none".into(),
+            ..Default::default()
+        };
+        db.change_profile(
+            0,
+            ProfileChange::Save {
+                owned: entry.clone(),
+                identity: id.clone(),
+            },
+        )
+        .await?;
+        assert!(
+            db.change_profile(
+                0,
+                ProfileChange::AddGoal {
+                    identity: id.clone()
+                }
+            )
+            .await
+            .is_err()
+        );
+        db.change_profile(
+            1,
+            ProfileChange::AddGoal {
+                identity: id.clone(),
+            },
+        )
+        .await?;
+        let mut invalid = entry;
+        invalid.quantity = u64::MAX;
+        assert!(
+            db.change_profile(
+                2,
+                ProfileChange::Save {
+                    owned: invalid,
+                    identity: id
+                }
+            )
+            .await
+            .is_err()
+        );
+        let saved = db.profile().await?;
+        assert_eq!(saved.revision, 2);
+        assert_eq!(saved.inventory[0].quantity, 42);
+        assert_eq!(saved.goals.len(), 1);
+        db.replace_catalog(
+            &[CatalogItem {
+                id: "other".into(),
+                name: "Other".into(),
+                name_ru: String::new(),
+                category: "Resources".into(),
+                description: String::new(),
+                description_ru: String::new(),
+                data: serde_json::json!({}),
+            }],
+            10,
+        )
+        .await?;
+        assert_eq!(db.profile().await?.inventory[0].quantity, 42);
+        let text = serde_json::to_string(&saved)?;
+        let imported: Profile = serde_json::from_str(&text)?;
+        db.change_profile(2, ProfileChange::Import(imported))
+            .await?;
+        assert_eq!(db.profile().await?.goals.len(), 1);
+        let view = db.profile_view().await?;
+        assert_eq!(view.plan.reserved["item"], 1);
+        let mut oversized_merge = saved;
+        let template = oversized_merge.goals[0].clone();
+        oversized_merge.goals = (1..=1000)
+            .map(|id| Goal {
+                id,
+                priority: id,
+                ..template.clone()
+            })
+            .collect();
+        assert!(
+            db.change_profile(3, ProfileChange::Import(oversized_merge))
+                .await
+                .is_err()
+        );
+        assert_eq!(db.profile().await?.revision, 3);
+        assert_eq!(db.profile().await?.goals.len(), 1);
+        Ok(())
+    }
+}

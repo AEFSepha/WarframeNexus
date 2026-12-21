@@ -1,0 +1,4 @@
+sysinfo 0.31.4
+License: MIT
+Authors: Guillaume Gomez <guillaume1.gomez@gmail.com>
+Repository: https://github.com/GuillaumeGomez/sysinfo

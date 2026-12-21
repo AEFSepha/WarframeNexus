@@ -1,0 +1,4 @@
+as-slice 0.2.1
+License: MIT OR Apache-2.0
+Authors: Jorge Aparicio <jorge@japaric.io>, Emil Fresk <emil.fresk@gmail.com>
+Repository: https://github.com/japaric/as-slice

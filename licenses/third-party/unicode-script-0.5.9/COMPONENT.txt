@@ -1,0 +1,4 @@
+unicode-script 0.5.9
+License: MIT OR Apache-2.0
+Authors: Manish Goregaokar <manishsmail@gmail.com>
+Repository: https://github.com/unicode-rs/unicode-script

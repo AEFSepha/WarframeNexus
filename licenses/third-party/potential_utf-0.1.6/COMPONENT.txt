@@ -1,0 +1,4 @@
+potential_utf 0.1.6
+License: Unicode-3.0
+Authors: The ICU4X Project Developers
+Repository: https://github.com/unicode-org/icu4x

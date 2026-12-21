@@ -1,0 +1,4 @@
+core_maths 0.1.1
+License: MIT
+Authors: Robert Bastian <me@robertbastian.dev
+Repository: https://github.com/robertbastian/core_maths

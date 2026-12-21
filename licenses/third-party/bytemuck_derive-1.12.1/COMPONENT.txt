@@ -1,0 +1,4 @@
+bytemuck_derive 1.12.1
+License: Zlib OR Apache-2.0 OR MIT
+Authors: Lokathor <zefria@gmail.com>
+Repository: https://github.com/Lokathor/bytemuck

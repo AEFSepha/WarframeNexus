@@ -1,0 +1,4 @@
+unicode-segmentation 1.14.0
+License: MIT OR Apache-2.0
+Authors: kwantam <kwantam@gmail.com>, Manish Goregaokar <manishsmail@gmail.com>
+Repository: https://github.com/unicode-rs/unicode-segmentation

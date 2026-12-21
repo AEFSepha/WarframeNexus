@@ -1,0 +1,4 @@
+image 0.25.10
+License: MIT OR Apache-2.0
+Authors: The image-rs Developers
+Repository: https://github.com/image-rs/image

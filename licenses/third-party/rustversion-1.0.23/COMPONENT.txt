@@ -1,0 +1,4 @@
+rustversion 1.0.23
+License: MIT OR Apache-2.0
+Authors: David Tolnay <dtolnay@gmail.com>
+Repository: https://github.com/dtolnay/rustversion

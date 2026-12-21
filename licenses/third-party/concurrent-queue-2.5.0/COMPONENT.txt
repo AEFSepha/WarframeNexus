@@ -1,0 +1,4 @@
+concurrent-queue 2.5.0
+License: Apache-2.0 OR MIT
+Authors: Stjepan Glavina <stjepang@gmail.com>, Taiki Endo <te316e89@gmail.com>, John Nunley <dev@notgull.net>
+Repository: https://github.com/smol-rs/concurrent-queue

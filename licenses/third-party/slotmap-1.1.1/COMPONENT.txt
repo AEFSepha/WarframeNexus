@@ -1,0 +1,4 @@
+slotmap 1.1.1
+License: Zlib
+Authors: Orson Peters <orsonpeters@gmail.com>
+Repository: https://github.com/orlp/slotmap

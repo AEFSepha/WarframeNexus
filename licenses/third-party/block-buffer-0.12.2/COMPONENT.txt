@@ -1,0 +1,4 @@
+block-buffer 0.12.2
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Repository: https://github.com/RustCrypto/utils

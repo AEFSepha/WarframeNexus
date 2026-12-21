@@ -1,0 +1,4 @@
+aws-lc-sys 0.48.0
+License: ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)
+Authors: AWS-LC
+Repository: https://github.com/aws/aws-lc-rs

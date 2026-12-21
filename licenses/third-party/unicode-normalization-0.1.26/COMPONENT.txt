@@ -1,0 +1,4 @@
+unicode-normalization 0.1.26
+License: (MIT OR Apache-2.0) AND Unicode-3.0
+Authors: kwantam <kwantam@gmail.com>, Manish Goregaokar <manishsmail@gmail.com>
+Repository: https://github.com/unicode-rs/unicode-normalization

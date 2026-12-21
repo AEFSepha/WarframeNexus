@@ -1,0 +1,4 @@
+tiff 0.11.3
+License: MIT
+Authors: The image-rs Developers
+Repository: https://github.com/image-rs/image-tiff

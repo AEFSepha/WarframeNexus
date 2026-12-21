@@ -1,0 +1,4 @@
+rav1e 0.8.1
+License: BSD-2-Clause
+Authors: Thomas Daede <tdaede@xiph.org>
+Repository: https://github.com/xiph/rav1e/

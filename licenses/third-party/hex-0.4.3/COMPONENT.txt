@@ -1,0 +1,4 @@
+hex 0.4.3
+License: MIT OR Apache-2.0
+Authors: KokaKiwi <kokakiwi@kokakiwi.net>
+Repository: https://github.com/KokaKiwi/rust-hex

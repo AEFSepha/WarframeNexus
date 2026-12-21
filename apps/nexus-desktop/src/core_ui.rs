@@ -1,0 +1,1025 @@
+use crate::Nexus;
+use gpui::{Context, Div, ScrollHandle, Task, div, img, prelude::*, px, rgb, rgba};
+use nexus_data_sync::{Command, Event};
+use nexus_domain::catalog::{CatalogItem, CatalogStats};
+use nexus_glass::{button, panel};
+use std::{
+    path::PathBuf,
+    sync::mpsc::Receiver,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+pub struct CoreState {
+    pub commands: tokio::sync::mpsc::UnboundedSender<Command>,
+    events: Receiver<Event>,
+    pub stats: CatalogStats,
+    pub query: String,
+    pub category: String,
+    pub items: Vec<CatalogItem>,
+    pub selected: Option<CatalogItem>,
+    pub image: Option<PathBuf>,
+    pub error: Option<String>,
+    pub status: String,
+    pub syncing: bool,
+    pub searching: bool,
+    pub(crate) offset: usize,
+    generation: u64,
+    pub detail_generation: u64,
+    pub full_page: bool,
+    pub show_raw: bool,
+    pub detail_tab: usize,
+    pub grid: bool,
+    pub filters_open: bool,
+    pub shelf: nexus_database::library::LibraryShelf,
+    pub favorites: std::collections::BTreeSet<String>,
+    pub recent_count: usize,
+    pub shortcuts_ready: bool,
+    pub favorite_busy: bool,
+    pub pending_visit: Option<(u64, String)>,
+    pub thumbnails: std::collections::BTreeMap<String, PathBuf>,
+    pub image_batch: Vec<(String, Option<String>, Option<String>)>,
+    pub image_batch_time: std::time::Instant,
+    pub result_scroll: ScrollHandle,
+    pub preview_scroll: ScrollHandle,
+    pub full_scroll: ScrollHandle,
+    pub full_outer_scroll: ScrollHandle,
+    pub market_link: Option<nexus_domain::live::MarketItem>,
+    pub(crate) pending: Option<Task<()>>,
+}
+impl CoreState {
+    pub fn new() -> Self {
+        let directory = std::env::var_os("NEXUS_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(|p| p.join("data")))
+                    .unwrap_or_else(|| PathBuf::from("data"))
+            });
+        let (commands, events) = nexus_data_sync::start(directory);
+        Self {
+            commands,
+            events,
+            stats: CatalogStats::default(),
+            query: String::new(),
+            category: String::new(),
+            items: vec![],
+            selected: None,
+            image: None,
+            error: None,
+            status: "Открытие локальной базы…".into(),
+            syncing: false,
+            searching: false,
+            offset: 0,
+            generation: 0,
+            detail_generation: 0,
+            full_page: false,
+            show_raw: false,
+            detail_tab: 0,
+            grid: true,
+            filters_open: false,
+            shelf: Default::default(),
+            favorites: Default::default(),
+            recent_count: 0,
+            shortcuts_ready: false,
+            favorite_busy: false,
+            pending_visit: None,
+            thumbnails: Default::default(),
+            image_batch: Vec::new(),
+            image_batch_time: std::time::Instant::now(),
+            result_scroll: ScrollHandle::new(),
+            preview_scroll: ScrollHandle::new(),
+            full_scroll: ScrollHandle::new(),
+            full_outer_scroll: ScrollHandle::new(),
+            market_link: None,
+            pending: None,
+        }
+    }
+    pub fn age(&self) -> String {
+        self.stats
+            .last_sync
+            .map(|t| {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let hours = now.saturating_sub(t) / 3600;
+                if hours == 0 {
+                    "Обновлено менее часа назад".into()
+                } else {
+                    format!("Обновлено {hours} ч назад")
+                }
+            })
+            .unwrap_or_else(|| "Каталог ещё не загружен".into())
+    }
+}
+
+pub fn category_name(key: &str) -> &str {
+    match key {
+        "Warframes" => "Варфреймы",
+        "Primary" => "Основное оружие",
+        "Secondary" => "Вторичное оружие",
+        "Melee" => "Ближний бой",
+        "Mods" => "Моды",
+        "Resources" => "Ресурсы",
+        "Relics" => "Реликвии",
+        "Arcanes" => "Мистификаторы",
+        "Sentinels" => "Стражи",
+        "Pets" => "Компаньоны",
+        "Components" => "Компоненты",
+        "Archwing" => "Арчвинг",
+        "Arch-Gun" => "Арчганы",
+        "Arch-Melee" => "Арчмили",
+        "SentinelWeapons" => "Оружие стражей",
+        "Gear" => "Снаряжение",
+        "Misc" => "Другое",
+        "Node" => "Миссии",
+        "Quests" => "Квесты",
+        "Fish" => "Рыбалка",
+        _ => key,
+    }
+}
+pub(crate) fn name(item: &CatalogItem) -> &str {
+    if item.name_ru.is_empty() {
+        &item.name
+    } else {
+        &item.name_ru
+    }
+}
+pub(crate) fn clean(s: &str) -> String {
+    let mut tag = false;
+    s.chars()
+        .filter(|c| match c {
+            '<' => {
+                tag = true;
+                false
+            }
+            '>' => {
+                tag = false;
+                false
+            }
+            _ => !tag,
+        })
+        .collect::<String>()
+        .replace("\\n", "\n")
+}
+
+impl Nexus {
+    pub fn start_core(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(80))
+                    .await;
+                if this
+                    .update(cx, |this, cx| {
+                        this.poll_core(cx);
+                        this.poll_updates(cx);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+    fn poll_core(&mut self, cx: &mut Context<Self>) {
+        if self.startup.visible() {
+            cx.notify();
+        }
+        self.live_tick(cx);
+        let events: Vec<_> = self.core.events.try_iter().collect();
+        if events.is_empty() {
+            return;
+        }
+        for event in events {
+            match event {
+                Event::Startup(event) => {
+                    match &event {
+                        nexus_data_sync::startup::StartupEvent::Step {
+                            label: "Состояние мира",
+                            ..
+                        } => self.live.world_loading = false,
+                        nexus_data_sync::startup::StartupEvent::Step {
+                            label: "Каталог Market",
+                            ..
+                        } => self.live.market_loading = false,
+                        nexus_data_sync::startup::StartupEvent::Finished {
+                            offline: true, ..
+                        } => {
+                            self.live.world_loading = false;
+                            self.live.market_loading = false;
+                            self.core.syncing = false;
+                        }
+                        _ => {}
+                    }
+                    let empty_offline = self.core.stats.count == 0
+                        && matches!(
+                            event,
+                            nexus_data_sync::startup::StartupEvent::Finished { offline: true, .. }
+                        );
+                    self.startup.event(event);
+                    if empty_offline {
+                        self.startup.status="Нет связи с источниками. Локального каталога ещё нет — подключись к интернету и обнови данные.".into();
+                    }
+                }
+                Event::Builds(event) => self.builds_event(event, cx),
+                Event::Editor(event) => self.editor_event(event, cx),
+                Event::Profile(event) => self.profile_event(event, cx),
+                Event::Live(event) => self.live_event(event, cx),
+                Event::Ready(stats) => {
+                    self.startup.ready = true;
+                    self.startup.status = "Проверяем доступность источников…".into();
+                    self.live.world_attempt = nexus_data_sync::live::now();
+                    self.core.stats = stats;
+                    let _ = self.core.commands.send(Command::LibraryLoad);
+                    self.core.status = self.core.age();
+                    self.search_now(cx);
+
+                    self.profile_load(cx);
+                }
+                Event::Progress(text) => {
+                    self.core.status = text;
+                    self.core.syncing = true;
+                }
+                Event::Synced(stats) => {
+                    let _ = self.core.commands.send(Command::LibraryLoad);
+                    self.core.stats = stats;
+                    self.core.image_batch.clear();
+                    self.core.syncing = false;
+                    self.core.error = None;
+                    self.core.status = self.core.age();
+                    if !self.core.full_page {
+                        self.search_now(cx);
+                    }
+                    self.profile_load(cx);
+                }
+                Event::Library {
+                    state,
+                    favorite_finished,
+                } => {
+                    let refresh = self.core.shortcuts_ready
+                        && self.core.shelf != nexus_database::library::LibraryShelf::All;
+                    self.core.favorites = state.favorites.into_iter().collect();
+                    self.core.recent_count = state.recent_count;
+                    self.core.shortcuts_ready = true;
+                    if favorite_finished {
+                        self.core.favorite_busy = false;
+                    }
+                    if refresh {
+                        self.request_library_results(cx);
+                    }
+                }
+                Event::Results { generation, items } if generation == self.core.generation => {
+                    if items.is_empty()
+                        && self.core.offset > 0
+                        && self.core.shelf != nexus_database::library::LibraryShelf::All
+                    {
+                        self.core.offset = self.core.offset.saturating_sub(48);
+                        self.request_library_results(cx);
+                    } else {
+                        self.core.items = items;
+                        self.core.searching = false;
+                    }
+                }
+                Event::Detail { generation, item } if generation == self.core.detail_generation => {
+                    if self
+                        .core
+                        .pending_visit
+                        .as_ref()
+                        .is_some_and(|(g, id)| *g == generation && id == &item.id)
+                    {
+                        self.core.pending_visit = None;
+                        let _ = self.core.commands.send(Command::LibraryVisit {
+                            id: item.id.clone(),
+                        });
+                    }
+                    self.core.image = self.core.thumbnails.get(&item.id).cloned();
+                    self.core.selected = Some(*item);
+                    self.link_selected();
+                }
+                Event::Image { id, path } => {
+                    if self
+                        .core
+                        .selected
+                        .as_ref()
+                        .is_some_and(|item| item.id == id)
+                    {
+                        self.core.image = Some(path.clone());
+                    }
+                    self.core.thumbnails.insert(id, path);
+                }
+                Event::Error {
+                    operation,
+                    generation,
+                    message,
+                } => {
+                    if operation == "library" {
+                        self.core.favorite_busy = false;
+                    }
+                    let current = match operation {
+                        "search" => generation == Some(self.core.generation),
+                        "detail" | "image" => generation == Some(self.core.detail_generation),
+                        _ => true,
+                    };
+                    if operation == "init" {
+                        self.startup.ready = true;
+                        self.startup.dismissed = true;
+                        self.startup.finished = true;
+                    }
+                    if current {
+                        if operation == "sync" {
+                            self.core.syncing = false;
+                            self.core.status = self.core.age();
+                        }
+                        if operation == "search" {
+                            self.core.searching = false;
+                        }
+                        self.core.error = Some(message);
+                    }
+                }
+                _ => {}
+            }
+        }
+        cx.notify();
+    }
+    pub fn search_now(&mut self, cx: &mut Context<Self>) {
+        self.core.result_scroll.set_offset(gpui::Point::default());
+        self.section_scroll[1].set_offset(gpui::Point::default());
+        self.request_library_results(cx);
+    }
+    pub(crate) fn request_library_results(&mut self, cx: &mut Context<Self>) {
+        self.core.generation += 1;
+        self.core.searching = true;
+        if self
+            .core
+            .commands
+            .send(Command::Search {
+                shelf: self.core.shelf,
+                generation: self.core.generation,
+                query: self.core.query.clone(),
+                category: self.core.category.clone(),
+                offset: self.core.offset,
+            })
+            .is_err()
+        {
+            self.core.searching = false;
+            self.core.error = Some("Служба каталога остановлена. Перезапустите приложение.".into());
+        }
+        cx.notify();
+    }
+    pub fn query_changed(&mut self, query: String, cx: &mut Context<Self>) {
+        self.leave_full();
+        self.core.query = query;
+        self.core.offset = 0;
+        self.navigate(1, cx);
+        // Invalidate outstanding results immediately, then debounce local SQLite only.
+        self.core.generation += 1;
+        self.core.pending = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(180))
+                .await;
+            let _ = this.update(cx, |this, cx| this.search_now(cx));
+        }));
+        cx.notify();
+    }
+    pub fn sync_catalog(&mut self, cx: &mut Context<Self>) {
+        if !self.core.syncing {
+            self.core.error = None;
+            self.core.syncing = true;
+            self.core.status = "Подключение к WFCD…".into();
+            if self.core.commands.send(Command::Sync).is_err() {
+                self.core.syncing = false;
+                self.core.error = Some("Служба каталога недоступна".into());
+            }
+            cx.notify();
+        }
+    }
+    pub fn select_item(&mut self, id: String, cx: &mut Context<Self>) {
+        self.core.detail_generation += 1;
+        self.core.pending_visit = Some((self.core.detail_generation, id.clone()));
+        self.core.selected = None;
+        self.core.image = None;
+        self.core.market_link = None;
+        self.core.preview_scroll.set_offset(gpui::Point::default());
+        self.core.error = None;
+        if self
+            .core
+            .commands
+            .send(Command::Detail {
+                generation: self.core.detail_generation,
+                id,
+            })
+            .is_err()
+        {
+            self.core.error = Some("Не удалось открыть карточку".into());
+        }
+        cx.notify();
+    }
+    pub fn catalogue(&self, cx: &mut Context<Self>) -> Div {
+        let theme = nexus_glass::THEMES[self.theme];
+        let mut content = panel(theme)
+            .w_full()
+            .when(!self.compact, |el| el.h_full().min_h_0().overflow_hidden())
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(div().child(div().text_2xl().child("Энциклопедия")).child(
+                        div().text_sm().text_color(rgb(theme.muted)).child(format!(
+                            "{} предметов · {}",
+                            self.core.stats.count,
+                            self.core.age()
+                        )),
+                    ))
+                    .child(
+                        button(theme, false)
+                            .id("sync-catalog")
+                            .on_click(cx.listener(|this, _, _, cx| this.sync_catalog(cx)))
+                            .child(if self.core.syncing {
+                                "Обновление…"
+                            } else {
+                                "Обновить данные"
+                            }),
+                    ),
+            )
+            .child(self.library_toolbar(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        button(theme, self.core.filters_open)
+                            .id("library-filters")
+                            .text_xs()
+                            .child(format!(
+                                "Категории · {} {}",
+                                if self.core.category.is_empty() {
+                                    "Все"
+                                } else {
+                                    category_name(&self.core.category)
+                                },
+                                if self.core.filters_open { "↑" } else { "↓" }
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.core.filters_open = !this.core.filters_open;
+                                cx.notify();
+                            })),
+                    )
+                    .when(self.core.filters_open, |el| {
+                        el.child(
+                            button(theme, self.core.category.is_empty())
+                                .id("all-categories")
+                                .text_xs()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.core.filters_open = false;
+                                    this.core.category.clear();
+                                    this.core.offset = 0;
+                                    this.search_now(cx);
+                                }))
+                                .child("Все"),
+                        )
+                        .children(
+                            self.core.stats.categories.iter().enumerate().map(
+                                |(index, (category, count))| {
+                                    let key = category.clone();
+                                    button(theme, self.core.category == *category)
+                                        .id(("category", index))
+                                        .text_xs()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.core.filters_open = false;
+                                            this.core.category = key.clone();
+                                            this.core.offset = 0;
+                                            this.search_now(cx);
+                                        }))
+                                        .child(format!("{} · {count}", category_name(category)))
+                                },
+                            ),
+                        )
+                    }),
+            );
+        content = content
+            .child(self.library_shelves(cx))
+            .child(self.comparison_tray(cx));
+        if self.core.syncing {
+            content = content.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(theme.accent))
+                    .child(self.core.status.clone()),
+            );
+        }
+        if let Some(error) = &self.core.error {
+            content = content.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(theme.accent))
+                    .child(error.clone()),
+            );
+        }
+        let mut results = div().flex().flex_col().gap_2().flex_1().min_w_0();
+        if self.core.searching {
+            results = results.child(
+                div()
+                    .text_color(rgb(theme.muted))
+                    .child("Поиск в локальном каталоге…"),
+            );
+        }
+        if self.core.items.is_empty() && !self.core.searching {
+            results=results.child(if self.core.shelf!=nexus_database::library::LibraryShelf::All {"Здесь пока нет предметов или они скрыты поиском/категорией. Добавляй звёздочкой в избранное или открывай карточки для списка недавних."}else if self.core.stats.count==0 {"Данные ещё не загружены. Нажмите «Обновить данные», если загрузка не началась автоматически."}else{"Ничего не найдено. Измените запрос или категорию."});
+        }
+        results = results.child(self.library_results(cx));
+        let page = self.core.offset / 48 + 1;
+        results = results.child(
+            div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .when(self.core.offset > 0, |row| {
+                    row.child(
+                        button(theme, false)
+                            .id("previous-results")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.core.offset = this.core.offset.saturating_sub(48);
+                                this.search_now(cx);
+                            }))
+                            .child("← Назад"),
+                    )
+                })
+                .child(div().text_xs().child(format!("Страница {page}")))
+                .when(self.core.items.len() > 48, |row| {
+                    row.child(
+                        button(theme, false)
+                            .id("next-results")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.core.offset += 48;
+                                this.search_now(cx);
+                            }))
+                            .child("Далее →"),
+                    )
+                }),
+        );
+        let details = if let Some(item) = &self.core.selected {
+            self.item_card(item, false, cx)
+        } else {
+            panel(theme).w_full().flex_shrink_0().child(div().text_lg().child("Выбери предмет"))
+                .child(div().text_sm().text_color(rgb(theme.muted)).child("Характеристики, описание и рецепт появятся здесь. Поиск сверху работает локально, в том числе без интернета."))
+        };
+        content.child(
+            div()
+                .flex()
+                .when(!self.compact, |el| el.flex_1().min_h_0())
+                .gap_4()
+                .when(self.compact, |el| el.flex_col())
+                .child(
+                    div()
+                        .id("catalog-results")
+                        .when(self.compact, |el| el.w_full().h(px(360.)).flex_shrink_0())
+                        .when(!self.compact, |el| el.flex_1().h_full())
+                        .min_w_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.core.result_scroll)
+                        .child(results),
+                )
+                .when(!self.core.grid, |el| {
+                    el.child(
+                        div()
+                            .id(("catalog-details", self.core.detail_generation as usize))
+                            .when(!self.compact, |el| el.w(px(340.)).h_full())
+                            .when(self.compact, |el| el.w_full().h(px(420.)))
+                            .flex_shrink_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.core.preview_scroll)
+                            .child(details),
+                    )
+                }),
+        )
+    }
+    pub fn item_card(&self, item: &CatalogItem, full: bool, cx: &mut Context<Self>) -> Div {
+        let theme = nexus_glass::THEMES[self.theme];
+        let mut card = panel(theme)
+            .when(full, |card| card.w_full())
+            .when(!full && !self.compact, |card| card.w(px(340.)))
+            .when(self.compact, |card| card.w_full())
+            .flex_shrink_0()
+            .gap_3()
+            .child(
+                div()
+                    .text_xl()
+                    .text_color(rgb(theme.accent))
+                    .child(name(item).to_owned()),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(theme.muted))
+                    .child(item.name.clone()),
+            );
+        card = card.child(
+            div()
+                .text_xs()
+                .text_color(rgb(theme.muted))
+                .child(category_name(&item.category).to_owned()),
+        );
+        if let Some(path) = &self.core.image {
+            card = card.child(
+                img(path.clone())
+                    .w_full()
+                    .h(px(if full { 160. } else { 120. }))
+                    .object_fit(gpui::ObjectFit::Contain),
+            );
+        }
+        let mut actions = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .p_2()
+            .rounded_lg()
+            .border_1()
+            .border_color(rgba(theme.border))
+            .child(self.library_favorite_button(item, "item-page-favorite".into(), cx));
+        let compare_item = item.clone();
+        actions = actions.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .px_2()
+                .border_l_1()
+                .border_color(rgba(theme.border))
+                .child(
+                    crate::library_ui::library_action(
+                        theme,
+                        self.comparison.selection.contains(&item.id),
+                    )
+                    .id("item-card-compare")
+                    .child(if self.comparison.selection.contains(&item.id) {
+                        "Убрать из сравнения ×"
+                    } else {
+                        "+ Сравнить"
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_compare(compare_item.clone(), cx)
+                    })),
+                )
+                .child(
+                    crate::library_ui::library_action(theme, false)
+                        .id("item-card-open-comparison")
+                        .child(format!(
+                            "Открыть сравнение · {} →",
+                            self.comparison.selection.items().len()
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_comparison(cx))),
+                )
+                .when_some(self.comparison.message.clone(), |el, message| {
+                    el.child(div().text_sm().text_color(rgb(theme.accent)).child(message))
+                }),
+        );
+
+        if full
+            && self.core.detail_tab == 3
+            && nexus_domain::editor::category(item) != "unsupported"
+        {
+            let id = item.id.clone();
+            actions = actions.child(
+                crate::library_ui::library_action(theme, true)
+                    .id("item-editor")
+                    .child("Создать свой билд →")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.editor_open(id.clone(), None, None, cx)
+                    })),
+            );
+        }
+        let owned_id = item.id.clone();
+        let identity = nexus_domain::profile::Identity {
+            id: item.id.clone(),
+            name: name(item).to_owned(),
+            category: item.category.clone(),
+        };
+        actions = actions
+            .child(
+                crate::library_ui::library_action(theme, false)
+                    .id("item-owned")
+                    .text_xs()
+                    .child("В коллекцию →")
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.open_owned(owned_id.clone(), cx)),
+                    ),
+            )
+            .child(
+                crate::library_ui::library_action(theme, false)
+                    .id("item-goal")
+                    .text_xs()
+                    .child("Добавить в цели →")
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.add_goal(identity.clone(), cx)),
+                    ),
+            );
+        if full
+            && self.core.detail_tab == 2
+            && item.data["components"]
+                .as_array()
+                .is_some_and(|c| !c.is_empty())
+        {
+            let id = item.id.clone();
+            let label = name(item).to_owned();
+            let seconds = item.data["buildTime"].as_u64().unwrap_or(0);
+            actions = actions.child(
+                crate::library_ui::library_action(theme, false)
+                    .id("item-foundry")
+                    .text_xs()
+                    .child("Запланировать в кузнице →")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.prepare_foundry(id.clone(), label.clone(), seconds, cx)
+                    })),
+            );
+        }
+        if full
+            && self.core.detail_tab == 3
+            && matches!(
+                item.category.as_str(),
+                "Warframes"
+                    | "Primary"
+                    | "Secondary"
+                    | "Melee"
+                    | "Pets"
+                    | "Sentinels"
+                    | "Archwing"
+                    | "Arch-Gun"
+                    | "Arch-Melee"
+                    | "SentinelWeapons"
+            )
+        {
+            let id = item.id.clone();
+            let label = name(item).to_owned();
+            actions = actions.child(
+                crate::library_ui::library_action(theme, false)
+                    .id("item-builds")
+                    .text_xs()
+                    .child("Билды сообщества →")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.builds_for_item(id.clone(), label.clone(), cx)
+                    })),
+            );
+        }
+        if full && self.core.detail_tab == 3 {
+            actions=actions.child(div().w_full().min_w_0().text_sm().child("Создай локальную конфигурацию или открой билды сообщества для поддержанного снаряжения. Для остальных типов предметов редактор недоступен."));
+        }
+        if !full {
+            let id = item.id.clone();
+            actions = actions.child(
+                crate::library_ui::library_action(theme, true)
+                    .id("preview-full")
+                    .child("На весь экран →")
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.open_full_item(id.clone(), cx)),
+                    ),
+            );
+        }
+        if item.category == "Relics" {
+            let id = item.id.clone();
+            actions = actions.child(
+                crate::library_ui::library_action(theme, true)
+                    .id("item-relic-calculate")
+                    .child("Рассчитать эту реликвию →")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.open_relic(id.clone(), cx);
+                        this.navigate(2, cx);
+                    })),
+            );
+        }
+        if let Some(link) = &self.core.market_link {
+            let item = link.clone();
+            actions = actions.child(
+                crate::library_ui::library_action(theme, false)
+                    .id("item-market")
+                    .child(format!("Market: {} →", item.name()))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.market_open(item.clone(), cx)),
+                    ),
+            );
+        }
+        card = card.child(actions);
+        if full && self.core.detail_tab == 1 {
+            card = card.child(self.acquisition_panel(item, true, cx));
+        }
+        if !full || self.core.detail_tab == 0 {
+            let description = if item.description_ru.is_empty() {
+                &item.description
+            } else {
+                &item.description_ru
+            };
+            if !description.is_empty() {
+                card = card.child(div().text_sm().child(clean(description)));
+            }
+            if let Some(passive) = item.data["_ru"]["passiveDescription"]
+                .as_str()
+                .or_else(|| item.data["passiveDescription"].as_str())
+            {
+                card = card
+                    .child(div().text_lg().child("Пассивная способность"))
+                    .child(div().text_sm().child(clean(passive)));
+            }
+            for (key, label) in [
+                ("type", "Тип"),
+                ("rarity", "Редкость"),
+                ("baseDrain", "Базовая вместимость"),
+                ("fusionLimit", "Максимальный ранг"),
+                ("polarity", "Полярность"),
+                ("masteryReq", "Ранг мастерства"),
+                ("health", "Здоровье"),
+                ("shield", "Щиты"),
+                ("armor", "Броня"),
+                ("power", "Энергия"),
+                ("sprintSpeed", "Скорость бега"),
+                ("criticalChance", "Критический шанс"),
+                ("criticalMultiplier", "Критический множитель"),
+                ("procChance", "Шанс статуса"),
+                ("fireRate", "Скорострельность"),
+                ("magazineSize", "Магазин"),
+                ("reloadTime", "Перезарядка, с"),
+                ("buildPrice", "Изготовление, кредиты"),
+                ("buildTime", "Изготовление, с"),
+                ("ducats", "Дукаты"),
+            ] {
+                if let Some(value) = item.data.get(key).filter(|v| !v.is_null()) {
+                    let value =
+                        if matches!(key, "criticalChance" | "procChance") && value.is_number() {
+                            format!("{:.1}%", value.as_f64().unwrap_or_default() * 100.)
+                        } else {
+                            value
+                                .as_str()
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| value.to_string())
+                        };
+                    card = card.child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .gap_2()
+                            .text_sm()
+                            .child(label)
+                            .child(value),
+                    );
+                }
+            }
+            if let Some(tradable) = item.data["tradable"].as_bool() {
+                card = card.child(div().text_sm().child(if tradable {
+                    "Можно обменивать между игроками"
+                } else {
+                    "Не обменивается между игроками"
+                }));
+            }
+            if let Some(abilities) = item.data["abilities"].as_array() {
+                card = card.child(div().text_lg().child("Способности"));
+                for ability in abilities {
+                    let translation = item.data["_ru"]["abilities"].as_array().and_then(|list| {
+                        list.iter()
+                            .find(|ru| ru["abilityUniqueName"] == ability["uniqueName"])
+                    });
+                    let title = translation
+                        .and_then(|ru| ru["abilityName"].as_str())
+                        .or_else(|| ability["name"].as_str())
+                        .unwrap_or("Способность");
+                    let description = translation
+                        .and_then(|ru| ru["description"].as_str())
+                        .or_else(|| ability["description"].as_str())
+                        .unwrap_or_default();
+                    card = card
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(theme.accent))
+                                .child(title.to_owned()),
+                        )
+                        .child(div().text_xs().child(clean(description)));
+                }
+            }
+            if let Some(damage) = item.data["damage"].as_object() {
+                card = card.child(div().text_lg().child("Базовый урон"));
+                for (key, value) in damage
+                    .iter()
+                    .filter(|(_, v)| v.as_f64().is_some_and(|n| n > 0.))
+                {
+                    card = card.child(
+                        div()
+                            .text_sm()
+                            .child(format!("{key}: {:.2}", value.as_f64().unwrap())),
+                    );
+                }
+            }
+            let ranks = item.data["_ru"]["levelStats"]
+                .as_array()
+                .or_else(|| item.data["levelStats"].as_array());
+            if let Some(ranks) = ranks.filter(|r| !r.is_empty()) {
+                card = card.child(div().text_lg().child("Эффекты по рангам"));
+                for (rank, effects) in ranks.iter().enumerate() {
+                    if let Some(stats) = effects["stats"].as_array() {
+                        let text = stats
+                            .iter()
+                            .filter_map(|s| s.as_str())
+                            .map(clean)
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        card = card.child(div().text_xs().child(format!("Ранг {rank}: {text}")));
+                    }
+                }
+            }
+            if let Some(rewards) = item.data["rewards"].as_array() {
+                card = card.child(div().text_lg().child("Награды реликвии"));
+                for reward in rewards {
+                    let title = reward["item"]["name"].as_str().unwrap_or("Награда");
+                    let chance = reward["chance"].as_f64().unwrap_or_default();
+                    card = card.child(div().text_sm().child(format!("{title} · {chance:.2}%")));
+                }
+            }
+        }
+        if full && self.core.detail_tab == 2 {
+            card = card.child(div().text_lg().child("Изготовление"));
+            card = card.child(div().text_sm().child(format!(
+                    "Кредиты: {} · время: {} с",
+                    item.data["buildPrice"]
+                        .as_u64()
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|| "неизвестно".into()),
+                    item.data["buildTime"]
+                        .as_u64()
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|| "неизвестно".into())
+                )));
+            if let Some(components) = item.data["components"].as_array().filter(|c| !c.is_empty()) {
+                card = card.child(div().text_lg().child("Рецепт · компоненты"));
+                for (index, component) in components.iter().enumerate() {
+                    if let Some(id) = component["uniqueName"].as_str() {
+                        let id = id.to_owned();
+                        let label = component["name"]
+                            .as_str()
+                            .unwrap_or_else(|| id.rsplit('/').next().unwrap_or("Компонент"));
+                        card = card.child(
+                            button(theme, false)
+                                .id(("component", index))
+                                .text_xs()
+                                .child(format!(
+                                    "{} × {} →",
+                                    label,
+                                    component["itemCount"].as_u64().unwrap_or(1)
+                                ))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if this.core.full_page {
+                                        this.open_full_item(id.clone(), cx)
+                                    } else {
+                                        this.select_item(id.clone(), cx)
+                                    }
+                                })),
+                        );
+                    }
+                }
+            } else {
+                card = card.child("Рецепт изготовления в каталоге отсутствует.");
+            }
+        }
+        if full && self.core.detail_tab == 4 {
+            card = card.child(
+                button(theme, false)
+                    .id("all-source-data")
+                    .child(if self.core.show_raw {
+                        "Скрыть все данные источника ↑"
+                    } else {
+                        "Все данные источника ↓"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.core.show_raw = !this.core.show_raw;
+                        cx.notify();
+                    })),
+            );
+            if self.core.show_raw {
+                card = card.child(
+                    div()
+                        .font_family("Consolas")
+                        .text_xs()
+                        .child(serde_json::to_string_pretty(&item.data).unwrap_or_default()),
+                );
+            }
+        }
+        if let Some(wiki) = item.data["wikiaUrl"]
+            .as_str()
+            .filter(|u| u.starts_with("https://wiki.warframe.com/"))
+        {
+            let wiki = wiki.to_owned();
+            card = card.child(
+                button(theme, false)
+                    .id("open-wiki")
+                    .on_click(move |_, _, cx| cx.open_url(&wiki))
+                    .child("Открыть в Wiki ↗"),
+            );
+        }
+        card.child(div().h(px(1.)).bg(rgba(theme.border)))
+            .child(div().text_xs().text_color(rgb(theme.muted)).child("Источник: WFCD / warframe-items. Данные сообщества; игровые материалы принадлежат Digital Extremes."))
+            .child(button(theme,false).id("copy-item-name").on_click({let text=item.name.clone();move |_,_,cx|cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))}).child("Скопировать название"))
+    }
+}

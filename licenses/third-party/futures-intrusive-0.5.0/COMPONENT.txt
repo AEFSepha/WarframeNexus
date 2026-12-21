@@ -1,0 +1,4 @@
+futures-intrusive 0.5.0
+License: MIT OR Apache-2.0
+Authors: Matthias Einwag <matthias.einwag@live.com>
+Repository: https://github.com/Matthias247/futures-intrusive

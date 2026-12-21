@@ -1,0 +1,4 @@
+ring 0.17.14
+License: Apache-2.0 AND ISC
+Authors: 
+Repository: https://github.com/briansmith/ring

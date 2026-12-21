@@ -1,0 +1,4 @@
+atomic-waker 1.1.2
+License: Apache-2.0 OR MIT
+Authors: Stjepan Glavina <stjepang@gmail.com>, Contributors to futures-rs
+Repository: https://github.com/smol-rs/atomic-waker

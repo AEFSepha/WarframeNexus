@@ -1,0 +1,4 @@
+want 0.3.2
+License: MIT
+Authors: Sean McArthur <sean@seanmonstar.com>
+Repository: https://github.com/seanmonstar/want

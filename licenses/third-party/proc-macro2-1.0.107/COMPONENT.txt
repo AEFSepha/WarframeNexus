@@ -1,0 +1,4 @@
+proc-macro2 1.0.107
+License: MIT OR Apache-2.0
+Authors: David Tolnay <dtolnay@gmail.com>, Alex Crichton <alex@alexcrichton.com>
+Repository: https://github.com/dtolnay/proc-macro2

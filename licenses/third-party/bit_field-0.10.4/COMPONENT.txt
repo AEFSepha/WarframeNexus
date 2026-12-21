@@ -1,0 +1,4 @@
+bit_field 0.10.4
+License: MIT OR Apache-2.0
+Authors: Philipp Oppermann <dev@phil-opp.com>
+Repository: https://github.com/phil-opp/rust-bit-field

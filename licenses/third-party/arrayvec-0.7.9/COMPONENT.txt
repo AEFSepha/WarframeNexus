@@ -1,0 +1,4 @@
+arrayvec 0.7.9
+License: MIT OR Apache-2.0
+Authors: bluss
+Repository: https://github.com/bluss/arrayvec

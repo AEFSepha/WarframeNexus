@@ -1,0 +1,4 @@
+reqwest 0.13.5
+License: MIT OR Apache-2.0
+Authors: Sean McArthur <sean@seanmonstar.com>
+Repository: https://github.com/seanmonstar/reqwest

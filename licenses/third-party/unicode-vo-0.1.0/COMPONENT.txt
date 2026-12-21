@@ -1,0 +1,4 @@
+unicode-vo 0.1.0
+License: MIT/Apache-2.0
+Authors: Evgeniy Reizner <razrfalcon@gmail.com>
+Repository: https://github.com/RazrFalcon/unicode-vo

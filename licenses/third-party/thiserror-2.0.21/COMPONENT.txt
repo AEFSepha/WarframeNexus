@@ -1,0 +1,4 @@
+thiserror 2.0.21
+License: MIT OR Apache-2.0
+Authors: David Tolnay <dtolnay@gmail.com>
+Repository: https://github.com/dtolnay/thiserror

@@ -1,0 +1,4 @@
+rand 0.9.5
+License: MIT OR Apache-2.0
+Authors: The Rand Project Developers, The Rust Project Developers
+Repository: https://github.com/rust-random/rand

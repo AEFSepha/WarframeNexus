@@ -1,0 +1,4 @@
+tower-http 0.6.11
+License: MIT
+Authors: Tower Maintainers <team@tower-rs.com>
+Repository: https://github.com/tower-rs/tower-http

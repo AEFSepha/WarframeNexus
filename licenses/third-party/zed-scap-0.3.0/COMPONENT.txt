@@ -1,0 +1,4 @@
+zed-scap 0.3.0
+License: MIT
+Authors: Siddharth <siddharth99c@gmail.com>, Pranav <pranav2000joglekar@gmail.com>
+Repository: https://github.com/helmerapp/scap

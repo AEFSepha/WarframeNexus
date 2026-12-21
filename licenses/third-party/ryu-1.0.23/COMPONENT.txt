@@ -1,0 +1,4 @@
+ryu 1.0.23
+License: Apache-2.0 OR BSL-1.0
+Authors: David Tolnay <dtolnay@gmail.com>
+Repository: https://github.com/dtolnay/ryu

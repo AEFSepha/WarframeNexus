@@ -1,0 +1,4 @@
+parking 2.2.1
+License: Apache-2.0 OR MIT
+Authors: Stjepan Glavina <stjepang@gmail.com>, The Rust Project Developers
+Repository: https://github.com/smol-rs/parking

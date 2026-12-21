@@ -1,0 +1,4 @@
+rgb 0.8.53
+License: MIT
+Authors: Kornel Lesiński <kornel@geekhood.net>, James Forster <james.forsterer@gmail.com>
+Repository: https://github.com/kornelski/rust-rgb

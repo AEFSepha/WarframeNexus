@@ -1,0 +1,4 @@
+fontdb 0.24.0
+License: MIT
+Authors: Yevhenii Reizner <razrfalcon@gmail.com>
+Repository: https://github.com/RazrFalcon/fontdb

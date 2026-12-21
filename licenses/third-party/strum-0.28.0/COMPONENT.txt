@@ -1,0 +1,4 @@
+strum 0.28.0
+License: MIT
+Authors: Peter Glotfelty <peter.glotfelty@microsoft.com>
+Repository: https://github.com/Peternator7/strum

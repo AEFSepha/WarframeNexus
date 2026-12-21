@@ -1,0 +1,4 @@
+hybrid-array 0.4.16
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Repository: https://github.com/RustCrypto/hybrid-array

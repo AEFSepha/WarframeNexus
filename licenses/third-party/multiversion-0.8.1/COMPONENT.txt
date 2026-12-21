@@ -1,0 +1,4 @@
+multiversion 0.8.1
+License: MIT OR Apache-2.0
+Authors: Caleb Zulawski <caleb.zulawski@gmail.com>
+Repository: https://github.com/calebzulawski/multiversion

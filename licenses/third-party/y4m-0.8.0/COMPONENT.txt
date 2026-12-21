@@ -1,0 +1,4 @@
+y4m 0.8.0
+License: MIT
+Authors: Kagami Hiiragi <kagami@genshiken.org>
+Repository: https://github.com/image-rs/y4m.git

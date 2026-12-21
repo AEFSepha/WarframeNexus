@@ -1,0 +1,4 @@
+byteorder-lite 0.1.0
+License: Unlicense OR MIT
+Authors: 
+Repository: https://github.com/image-rs/byteorder-lite

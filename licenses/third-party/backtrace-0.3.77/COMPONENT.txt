@@ -1,0 +1,4 @@
+backtrace 0.3.77
+License: MIT OR Apache-2.0
+Authors: The Rust Project Developers
+Repository: https://github.com/rust-lang/backtrace-rs

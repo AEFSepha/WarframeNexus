@@ -1,0 +1,4 @@
+vswhom-sys 0.1.3
+License: MIT
+Authors: наб <nabijaczleweli@nabijaczleweli.xyz>, forrestsmithfb <forrest.smith@fb.com>
+Repository: https://github.com/nabijaczleweli/vswhom-sys.rs

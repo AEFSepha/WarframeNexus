@@ -1,0 +1,890 @@
+use crate::{
+    Nexus,
+    live_ui::{PLATFORMS, age},
+};
+use gpui::{Context, Div, div, prelude::*, px, rgb};
+use nexus_data_sync::live::{LiveCommand, now};
+use nexus_domain::{
+    Refinement, at_least_one, attempts_for_target,
+    catalog::CatalogItem,
+    relic::{PriceMethod, Reward, best_reward_ev, family_name, rewards},
+};
+use nexus_glass::{THEMES, button, panel};
+use std::collections::BTreeMap;
+
+#[derive(Clone)]
+pub struct RelicSlot {
+    pub family: Vec<CatalogItem>,
+    pub quality: Refinement,
+    pub requested: String,
+    pub generation: u64,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+impl Default for RelicSlot {
+    fn default() -> Self {
+        Self {
+            family: vec![],
+            quality: Refinement::Intact,
+            requested: String::new(),
+            generation: 0,
+            loading: false,
+            error: None,
+        }
+    }
+}
+impl RelicSlot {
+    pub fn item(&self) -> Option<&CatalogItem> {
+        self.family
+            .iter()
+            .find(|r| r.name.ends_with(self.quality.label()))
+    }
+}
+impl Nexus {
+    pub fn set_relic_query(&mut self, query: String, cx: &mut Context<Self>) {
+        self.relic_input
+            .update(cx, |input, cx| input.set_text(query.clone(), cx));
+        self.live.relic_query = query;
+        self.live.relic_offset = 0;
+        self.relic_search_now(cx);
+    }
+    pub fn relic_query_changed(&mut self, query: String, cx: &mut Context<Self>) {
+        self.live.relic_query = query;
+        self.live.relic_offset = 0;
+        self.live.relic_generation += 1;
+        self.live.relic_pending = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(180))
+                .await;
+            let _ = this.update(cx, |this, cx| this.relic_search_now(cx));
+        }));
+        cx.notify();
+    }
+    pub fn relic_search_now(&mut self, cx: &mut Context<Self>) {
+        self.live.relic_generation += 1;
+        self.live.relic_loading = true;
+        self.live_send(LiveCommand::RelicSearch {
+            generation: self.live.relic_generation,
+            query: self.live.relic_query.clone(),
+            offset: self.live.relic_offset,
+        });
+        cx.notify();
+    }
+    pub fn open_relic(&mut self, id: String, cx: &mut Context<Self>) {
+        self.live.relic_generation_detail += 1;
+        let slot = &mut self.live.relic_slots[self.live.active_slot];
+        slot.family.clear();
+        slot.error = None;
+        slot.loading = true;
+        slot.requested = id.clone();
+        slot.generation = self.live.relic_generation_detail;
+        self.live_send(LiveCommand::RelicFamily {
+            generation: self.live.relic_generation_detail,
+            id,
+        });
+        self.refresh_reward_prices(false, cx);
+        cx.notify();
+    }
+    pub fn relic_family_loaded(
+        &mut self,
+        generation: u64,
+        items: Vec<CatalogItem>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .live
+            .relic_slots
+            .iter()
+            .position(|s| s.generation == generation && s.loading)
+        else {
+            return;
+        };
+        let slot = &mut self.live.relic_slots[index];
+        if let Some(selected) = items.iter().find(|i| i.id == slot.requested)
+            && let Some(q) = Refinement::ALL
+                .into_iter()
+                .find(|q| selected.name.ends_with(q.label()))
+        {
+            slot.quality = q;
+        }
+        slot.family = items;
+        slot.loading = false;
+        slot.error = None;
+        // First selection gives a useful identical squad; each slot is independent afterwards.
+        let template = slot.clone();
+        for s in &mut self.live.relic_slots {
+            if s.family.is_empty() && !s.loading && s.requested.is_empty() {
+                *s = template.clone();
+                s.generation = 0;
+            }
+        }
+        let union = self.squad_rewards();
+        if !union.iter().any(|r| r.id == self.live.reward_id) {
+            self.live.reward_id = union
+                .iter()
+                .min_by(|a, b| a.chance.total_cmp(&b.chance))
+                .map(|r| r.id.clone())
+                .unwrap_or_default();
+        }
+        self.refresh_reward_prices(false, cx);
+    }
+    fn squad_rewards(&self) -> Vec<Reward> {
+        let mut union = BTreeMap::new();
+        for s in self.live.relic_slots.iter().take(self.players) {
+            if let Some(i) = s.item()
+                && let Ok(rows) = rewards(i)
+            {
+                for r in rows {
+                    union
+                        .entry(r.id.clone())
+                        .and_modify(|previous: &mut Reward| {
+                            if previous.market_id.is_none() {
+                                previous.market_id = r.market_id.clone();
+                            }
+                        })
+                        .or_insert(r);
+                }
+            }
+        }
+        union.into_values().collect()
+    }
+    pub fn refresh_reward_prices(&mut self, force: bool, cx: &mut Context<Self>) {
+        let context = (
+            self.live.platform,
+            self.live.crossplay,
+            self.live.price_method,
+        );
+        if self.live.price_context != Some(context) {
+            self.live.reward_quotes.clear();
+            self.live.price_context = Some(context);
+        }
+        self.live.price_generation += 1;
+        self.live.price_loading = true;
+        self.live_send(LiveCommand::RewardPrices {
+            generation: self.live.price_generation,
+            rewards: self.squad_rewards(),
+            platform: PLATFORMS[self.live.platform].into(),
+            crossplay: self.live.crossplay,
+            method: self.live.price_method,
+            force,
+        });
+        cx.notify();
+    }
+    pub fn relic_view(&self, cx: &mut Context<Self>) -> Div {
+        let t = THEMES[self.theme];
+        let active = self.live.active_slot;
+        let slot = &self.live.relic_slots[active];
+        let mut root = panel(t)
+            .w_full()
+            .when(!self.compact, |el| el.h_full().min_h_0())
+            .gap_3()
+            .child(div().text_2xl().child("Реликвии · смешанный отряд и EV"))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .items_center()
+                    .child("Игроков:")
+                    .children((1..=4).map(|n| {
+                        button(t, self.players == n)
+                            .id(("squad-size", n))
+                            .child(n.to_string())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.players = n;
+                                this.live.active_slot = this.live.active_slot.min(n - 1);
+                                this.refresh_reward_prices(false, cx);
+                            }))
+                    })),
+            );
+        root = root.child(
+            div()
+                .flex()
+                .gap_2()
+                .flex_wrap()
+                .children((0..self.players).map(|index| {
+                    let s = &self.live.relic_slots[index];
+                    button(t, active == index)
+                        .id(("squad-slot", index))
+                        .text_xs()
+                        .child(format!(
+                            "Игрок {} · {}",
+                            index + 1,
+                            if s.loading {
+                                "Загрузка…"
+                            } else {
+                                s.item()
+                                    .map(|r| r.name.as_str())
+                                    .unwrap_or("выбрать реликвию")
+                            }
+                        ))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.live.active_slot = index;
+                            cx.notify();
+                        }))
+                })),
+        );
+        root = root.child(
+            div()
+                .border_1()
+                .border_color(gpui::rgba(t.border))
+                .rounded_lg()
+                .child(self.relic_input.clone()),
+        );
+        if let Some(e) = &self.live.relic_error {
+            root = root.child(div().text_sm().text_color(rgb(t.accent)).child(e.clone()));
+        }
+        let mut list = div().flex().flex_col().gap_2().child(
+            div()
+                .text_xs()
+                .text_color(rgb(t.accent))
+                .child(format!("Выбор для игрока {}", active + 1)),
+        );
+        if self.live.relic_items.is_empty() {
+            list = list.child(if self.live.relic_loading {
+                "Поиск…"
+            } else {
+                "Реликвии не найдены"
+            });
+        }
+        for (index, item) in self.live.relic_items.iter().take(48).enumerate() {
+            let id = item.id.clone();
+            list = list.child(
+                button(t, slot.item().is_some_and(|r| r.id == id))
+                    .id(("relic", index))
+                    .active(|style| style.opacity(0.72))
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(self.item_image(&item.id, 48.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(item.name.clone())
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(t.muted))
+                                    .child(item.name_ru.clone()),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_relic(id.clone(), cx))),
+            );
+        }
+        list = list.child(
+            div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .when(self.live.relic_offset > 0, |r| {
+                    r.child(
+                        button(t, false)
+                            .id("relic-prev")
+                            .child("←")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.relic_offset = this.live.relic_offset.saturating_sub(48);
+                                this.relic_search_now(cx);
+                            })),
+                    )
+                })
+                .child(format!("{}", self.live.relic_offset / 48 + 1))
+                .when(self.live.relic_items.len() > 48, |r| {
+                    r.child(
+                        button(t, false)
+                            .id("relic-next")
+                            .child("→")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.relic_offset += 48;
+                                this.relic_search_now(cx);
+                            })),
+                    )
+                }),
+        );
+        let mut calc = div().flex().flex_col().gap_3();
+        if let Some(e) = &slot.error {
+            calc = calc.child(div().text_color(rgb(t.accent)).child(e.clone()));
+        }
+        if let Some(item) = slot.item() {
+            calc = calc
+                .child(self.item_image(&item.id, 88.))
+                .child(div().text_lg().text_color(rgb(t.accent)).child(format!(
+                    "Игрок {} · {}",
+                    active + 1,
+                    family_name(&item.name).unwrap_or(&item.name)
+                )))
+                .child(div().flex().gap_2().flex_wrap().children(
+                    Refinement::ALL.into_iter().enumerate().map(|(index, q)| {
+                        let exists = slot.family.iter().any(|r| r.name.ends_with(q.label()));
+                        button(t, slot.quality == q)
+                            .id(("quality", index))
+                            .text_xs()
+                            .child(if exists {
+                                q.label().to_owned()
+                            } else {
+                                format!("{} · нет данных", q.label())
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if exists {
+                                    this.live.relic_slots[this.live.active_slot].quality = q;
+                                    this.refresh_reward_prices(false, cx);
+                                }
+                            }))
+                    }),
+                ))
+                .child(
+                    button(t, false)
+                        .id("copy-squad")
+                        .text_xs()
+                        .child("Всем как у этого игрока")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            let template = this.live.relic_slots[this.live.active_slot].clone();
+                            for s in &mut this.live.relic_slots {
+                                *s = template.clone();
+                                s.generation = 0;
+                            }
+                            this.refresh_reward_prices(false, cx);
+                        })),
+                );
+            let id = item.id.clone();
+            calc = calc.child(
+                button(t, false)
+                    .id("relic-full-info")
+                    .text_xs()
+                    .child("Полная информация →")
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.open_full_item(id.clone(), cx)),
+                    ),
+            );
+        } else {
+            calc = calc.child(if slot.loading {
+                "Загружаем варианты…"
+            } else {
+                "Выбери реликвию слева для этого игрока."
+            });
+        }
+        calc = calc.child(
+            div()
+                .flex()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    button(t, false)
+                        .id("ev-platform")
+                        .text_xs()
+                        .child(format!("Платформа: {}", PLATFORMS[self.live.platform]))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.live.platform = (this.live.platform + 1) % PLATFORMS.len();
+                            this.live.reward_quotes.clear();
+                            this.live.orders = None;
+                            this.live.order_generation += 1;
+                            this.refresh_reward_prices(false, cx);
+                        })),
+                )
+                .child(
+                    button(t, self.live.crossplay)
+                        .id("ev-crossplay")
+                        .text_xs()
+                        .child("Crossplay")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.live.crossplay = !this.live.crossplay;
+                            this.live.reward_quotes.clear();
+                            this.live.orders = None;
+                            this.live.order_generation += 1;
+                            this.refresh_reward_prices(false, cx);
+                        })),
+                )
+                .child(
+                    button(t, false)
+                        .id("ev-method")
+                        .text_xs()
+                        .child(self.live.price_method.label())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.live.price_method =
+                                if this.live.price_method == PriceMethod::MedianSell {
+                                    PriceMethod::BestBuy
+                                } else {
+                                    PriceMethod::MedianSell
+                                };
+                            this.live.reward_quotes.clear();
+                            this.refresh_reward_prices(false, cx);
+                        })),
+                )
+                .child(
+                    button(t, false)
+                        .id("ev-refresh")
+                        .text_xs()
+                        .child(if self.live.price_loading {
+                            "Цены загружаются…"
+                        } else {
+                            "Обновить цены"
+                        })
+                        .on_click(
+                            cx.listener(|this, _, _, cx| this.refresh_reward_prices(true, cx)),
+                        ),
+                ),
+        );
+        let current_quotes = self
+            .squad_rewards()
+            .iter()
+            .filter_map(|r| self.live.reward_quotes.get(&r.id))
+            .collect::<Vec<_>>();
+        if let Some(oldest) = current_quotes.iter().filter_map(|q| q.fetched_at).min() {
+            calc = calc.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                "Market · {} · Crossplay {} · самый старый снимок: {}",
+                PLATFORMS[self.live.platform],
+                if self.live.crossplay {
+                    "вкл."
+                } else {
+                    "выкл."
+                },
+                age(oldest)
+            )));
+            if now().saturating_sub(oldest) >= 60 {
+                calc = calc.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(t.accent))
+                        .child("EV использует устаревшие цены — обнови снимок."),
+                );
+            }
+        }
+        if current_quotes.iter().any(|q| q.error.is_some()) {
+            calc = calc.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.accent))
+                    .child("Не все цены удалось обновить. Подробности у наград ниже."),
+            );
+        }
+        let distributions: Result<Vec<_>, _> = self
+            .live
+            .relic_slots
+            .iter()
+            .take(self.players)
+            .map(|s| {
+                s.item()
+                    .ok_or("Выберите реликвию каждому игроку")
+                    .and_then(rewards)
+            })
+            .collect();
+        match distributions {
+            Err(e) => calc = calc.child(div().text_color(rgb(t.accent)).child(e)),
+            Ok(rows) => {
+                let prices = |ducats: bool| {
+                    rows.iter()
+                        .map(|r| {
+                            r.iter()
+                                .map(|r| {
+                                    (
+                                        r.chance,
+                                        self.live.reward_quotes.get(&r.id).and_then(|q| {
+                                            if ducats { q.ducats } else { q.platinum }
+                                        }),
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<Vec<_>>()
+                };
+                for (ducats, label) in [(false, "платины"), (true, "дукатов")] {
+                    if let Ok(ev) = best_reward_ev(&prices(ducats)) {
+                        calc =
+                            calc.child(panel(t).p_4().text_2xl().text_color(rgb(t.accent)).child(
+                                if ev.complete {
+                                    format!(
+                                        "EV лучшей награды: {:.2} {label} / игрок / заход",
+                                        ev.lower_bound
+                                    )
+                                } else {
+                                    format!(
+                                        "Нижняя оценка EV: ≥{:.2} {label} · цены неполные",
+                                        ev.lower_bound
+                                    )
+                                },
+                            ));
+                        if !ev.complete {
+                            calc=calc.child(div().text_xs().text_color(rgb(t.muted)).child(format!("Вероятность встретить награду без оценки: {:.2}%. Полный EV пока неизвестен.",ev.unknown_probability*100.)));
+                        }
+                        if !ducats {
+                            let singles = prices(false)
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(i, row)| {
+                                    best_reward_ev(std::slice::from_ref(row)).ok().map(|ev| {
+                                        format!(
+                                            "Игрок {}: {}{:.2} пл.",
+                                            i + 1,
+                                            if ev.complete { "" } else { "≥" },
+                                            ev.lower_bound
+                                        )
+                                    })
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" · ");
+                            calc = calc.child(
+                                div()
+                                    .text_xs()
+                                    .child(format!("EV одиночных открытий: {singles}")),
+                            );
+                            calc = calc.child(
+                                button(t, self.economy.expanded)
+                                    .id("toggle-relic-economy")
+                                    .child(if self.economy.expanded {
+                                        "Скрыть личные затраты и время ↑"
+                                    } else {
+                                        "Рассчитать личные затраты и время ↓"
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.economy.expanded = !this.economy.expanded;
+                                        cx.notify();
+                                    })),
+                            );
+                            if self.economy.expanded {
+                                calc = calc.child(self.relic_economy_panel(&ev, cx));
+                            }
+                        }
+                    }
+                }
+                let target = self
+                    .squad_rewards()
+                    .into_iter()
+                    .find(|r| r.id == self.live.reward_id);
+                if let Some(target) = target {
+                    let chances = rows
+                        .iter()
+                        .map(|r| {
+                            r.iter()
+                                .filter(|r| r.id == target.id)
+                                .map(|r| r.chance)
+                                .sum()
+                        })
+                        .collect::<Vec<f64>>();
+                    let p = at_least_one(&chances).unwrap_or(0.);
+                    let total = at_least_one(&vec![p; self.live.runs]).unwrap_or(0.);
+                    let attempts = attempts_for_target(p, 0.9)
+                        .ok()
+                        .flatten()
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|| "Недостижимо".into());
+                    calc = calc
+                        .child(div().text_lg().child(format!("Цель: {}", target.name)))
+                        .child(
+                            div()
+                                .text_2xl()
+                                .text_color(rgb(t.accent))
+                                .child(format!("{:.2}% за заход отрядом", p * 100.)),
+                        )
+                        .child(
+                            div().text_xs().child(
+                                chances
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, p)| format!("Игрок {}: {:.2}%", i + 1, p * 100.))
+                                    .collect::<Vec<_>>()
+                                    .join(" · "),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .flex_wrap()
+                                .items_center()
+                                .child("Заходов:")
+                                .children([1usize, 5, 10, 20, 50].into_iter().map(|n| {
+                                    button(t, self.live.runs == n)
+                                        .id(("runs", n))
+                                        .text_xs()
+                                        .child(n.to_string())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.live.runs = n;
+                                            cx.notify();
+                                        }))
+                                })),
+                        )
+                        .child(format!(
+                            "За выбранные заходы: {:.2}% · до ≥90%: {attempts}",
+                            total * 100.
+                        ));
+                    if p > 0. {
+                        calc = calc.child(format!("Среднее ожидание: {:.2} захода", 1. / p));
+                    }
+                }
+                let traces: u32 = self
+                    .live
+                    .relic_slots
+                    .iter()
+                    .take(self.players)
+                    .map(|s| s.quality.traces())
+                    .sum();
+                calc=calc.child(format!("Следов на отряд: {traces} за заход / {} за выбранные заходы",traces as usize*self.live.runs))
+                    .child(div().text_xs().text_color(rgb(t.muted)).child("EV — средняя стоимость одной лучшей награды на игрока, не сумма наград отряда. Платина и дукаты оптимизируются отдельно. Онлайн-ордера не гарантируют продажу. Шансы источника округлены; для EV распределения нормированы. Вероятность не гарантирует выпадение."))
+                    .child(div().text_lg().child("Награды · нажми, чтобы выбрать цель"));
+                let squad_rewards = self.squad_rewards();
+                let goals_incomplete = self
+                    .profile
+                    .view
+                    .as_ref()
+                    .is_some_and(|view| view.plan.goals.iter().any(|g| !g.issues.is_empty()));
+                let best_sale = self
+                    .profile
+                    .view
+                    .as_ref()
+                    .filter(|_| !goals_incomplete)
+                    .and_then(|view| {
+                        squad_rewards
+                            .iter()
+                            .filter_map(|reward| {
+                                let usefulness = nexus_domain::relic::collection_use(
+                                    &view.profile,
+                                    &view.plan,
+                                    &reward.id,
+                                );
+                                nexus_domain::relic::sale_duplicate(
+                                    &usefulness,
+                                    self.live
+                                        .reward_quotes
+                                        .get(&reward.id)
+                                        .and_then(|q| q.platinum),
+                                    !goals_incomplete
+                                        && (view.plan.goals.is_empty()
+                                            || !reward.name.ends_with(" Blueprint")
+                                            || view.recipes.contains_key(&reward.id)),
+                                )
+                                .map(|price| (reward.id.clone(), price))
+                            })
+                            .max_by(|a, b| a.1.total_cmp(&b.1))
+                    });
+                if let Some((reward, price)) = squad_rewards
+                    .iter()
+                    .filter_map(|r| {
+                        self.live
+                            .reward_quotes
+                            .get(&r.id)
+                            .and_then(|q| q.platinum)
+                            .filter(|p| p.is_finite() && *p > 0.)
+                            .map(|p| (r, p))
+                    })
+                    .max_by(|a, b| a.1.total_cmp(&b.1))
+                {
+                    calc = calc.child(div().text_sm().text_color(rgb(t.accent)).child(format!(
+                        "Самая дорогая по Market: {} · {price:.2} пл. за награду",
+                        reward.name
+                    )));
+                }
+                if let Some((id, price)) = &best_sale
+                    && let Some(reward) = squad_rewards.iter().find(|r| &r.id == id)
+                {
+                    calc = calc.child(panel(t).p_3().gap_1().child(div().text_color(rgb(t.accent)).child(format!("К продаже среди дубликатов: {} · {price:.2} пл.", reward.name))).child(div().text_xs().child("Сравнение одной новой награды: уже есть в коллекции, нет нехватки по рассчитанным целям и блокировки. Это цена ордеров выбранного метода, продажа не гарантирована.")));
+                }
+                calc = calc.child(div().text_xs().text_color(rgb(t.muted)).child("Коллекция учитывается по ручному локальному учёту. Нехватка включает детали для активных целей, в том числе ещё не собранные компоненты. Запасы, отложенные для целей, не предлагаются к продаже. Неизвестная цена не считается нулём."));
+                if self
+                    .profile
+                    .view
+                    .as_ref()
+                    .is_some_and(|v| v.plan.goals.iter().any(|g| !g.issues.is_empty()))
+                {
+                    calc = calc.child(div().text_xs().text_color(rgb(t.accent)).child("В рецептах целей есть неполные данные. Проверь планировщик перед продажей: рассчитанная потребность может быть неполной."));
+                }
+                for (index, r) in squad_rewards.iter().enumerate() {
+                    let quote = self.live.reward_quotes.get(&r.id);
+                    let value = quote
+                        .and_then(|q| q.platinum)
+                        .map(|v| format!("{v:.2} пл."))
+                        .unwrap_or_else(|| "Цена неизвестна".into());
+                    let chances = rows
+                        .iter()
+                        .enumerate()
+                        .map(|(i, rows)| {
+                            format!(
+                                "{}: {:.2}%",
+                                i + 1,
+                                rows.iter()
+                                    .filter(|v| v.id == r.id)
+                                    .map(|r| r.chance)
+                                    .sum::<f64>()
+                                    * 100.
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    let id = r.id.clone();
+                    let mut row = button(t, self.live.reward_id == r.id)
+                        .id(("reward", index))
+                        .active(|style| style.opacity(0.72))
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .child(self.item_image(&r.id, 56.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(format!("{} · {value}", r.name)),
+                                ),
+                        )
+                        .child(div().text_xs().child(chances));
+                    if let Some(view) = &self.profile.view {
+                        let usefulness =
+                            nexus_domain::relic::collection_use(&view.profile, &view.plan, &r.id);
+                        let reward_plan_unknown = goals_incomplete
+                            || (!view.plan.goals.is_empty()
+                                && r.name.ends_with(" Blueprint")
+                                && !view.recipes.contains_key(&r.id));
+                        let status = if usefulness.needed > 0 {
+                            format!(
+                                "Нужно для целей: ещё {} · есть {}",
+                                usefulness.needed, usefulness.owned
+                            )
+                        } else if usefulness.owned == 0 {
+                            "Нет в коллекции · новая деталь".into()
+                        } else if goals_incomplete {
+                            format!(
+                                "Уже есть: {} · потребность для целей не полностью известна",
+                                usefulness.owned
+                            )
+                        } else {
+                            format!("Уже есть: {} · нехватки для целей нет", usefulness.owned)
+                        };
+                        row = row.child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(if usefulness.needed > 0 {
+                                    t.accent
+                                } else {
+                                    t.foreground
+                                }))
+                                .child(status),
+                        );
+                        if reward_plan_unknown && !goals_incomplete {
+                            row = row.child(div().text_xs().text_color(rgb(t.accent)).child("Связь этого чертежа с компонентами целей отсутствует в рецептах: потребность неизвестна."));
+                        }
+                        let goals = view
+                            .plan
+                            .goals
+                            .iter()
+                            .filter(|g| g.needs.iter().any(|n| n.id == r.id && n.missing > 0))
+                            .take(3)
+                            .map(|g| {
+                                view.profile
+                                    .identities
+                                    .iter()
+                                    .find(|i| i.id == g.goal.item_id)
+                                    .map(|i| i.name.clone())
+                                    .unwrap_or_else(|| g.goal.item_id.clone())
+                            })
+                            .collect::<Vec<_>>();
+                        if !goals.is_empty() {
+                            row = row
+                                .child(div().text_xs().child(format!("Для: {}", goals.join(", "))));
+                        }
+                        if usefulness.reserved > 0
+                            || usefulness.protected > 0
+                            || usefulness.building > 0
+                        {
+                            row = row.child(div().text_xs().child(format!(
+                                "В целях зарезервировано: {} · защищено: {} · в изготовлении: {}",
+                                usefulness.reserved, usefulness.protected, usefulness.building
+                            )));
+                        }
+                        if best_sale.as_ref().is_some_and(|(id, _)| id == &r.id) {
+                            row = row.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(t.accent))
+                                    .child("↑ Самый дорогой дубликат без нехватки для целей"),
+                            );
+                        }
+                    } else {
+                        row = row.child(
+                            div()
+                                .text_xs()
+                                .child("Коллекция ещё не загружена · потребность неизвестна"),
+                        );
+                    }
+                    if goals_incomplete {
+                        row = row.child(div().text_xs().text_color(rgb(t.accent)).child("Неполные рецепты целей: отсутствие рассчитанной нехватки не означает, что награду можно продать."));
+                    }
+                    if let Some(q) = quote {
+                        row = row.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                                "{}{}{}",
+                                q.note,
+                                q.fetched_at
+                                    .map(|time| format!(
+                                        " · {}{}",
+                                        age(time),
+                                        if now().saturating_sub(time) >= 60 {
+                                            " · УСТАРЕЛО"
+                                        } else {
+                                            ""
+                                        }
+                                    ))
+                                    .unwrap_or_default(),
+                                q.ducats
+                                    .map(|v| format!(" · {v:.0} дукатов"))
+                                    .unwrap_or_default()
+                            )));
+                        if let Some(e) = &q.error {
+                            row = row.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(t.accent))
+                                    .child(format!("Ошибка обновления: {e}")),
+                            );
+                        }
+                    }
+                    calc = calc.child(row.on_click(cx.listener(move |this, _, _, cx| {
+                        this.live.reward_id = id.clone();
+                        cx.notify();
+                    })));
+                }
+                if self.live.reward_quotes.values().any(|q| {
+                    q.fetched_at
+                        .is_some_and(|time| now().saturating_sub(time) >= 60)
+                }) {
+                    calc = calc.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.accent))
+                            .child("Есть устаревшие цены. Обнови снимок перед сравнением EV."),
+                    );
+                }
+            }
+        }
+        root.child(
+            div()
+                .flex()
+                .when(!self.compact, |el| el.flex_1().min_h_0())
+                .when(self.compact, |el| el.flex_col())
+                .gap_4()
+                .child(
+                    div()
+                        .id("relic-selector-scroll")
+                        .when(!self.compact, |el| el.w(px(265.)))
+                        .when(self.compact, |el| el.w_full().h(px(260.)))
+                        .flex_shrink_0()
+                        .overflow_y_scroll()
+                        .child(list),
+                )
+                .child(
+                    div()
+                        .id("relic-calculator-scroll")
+                        .when(!self.compact, |el| el.flex_1().overflow_y_scroll())
+                        .when(self.compact, |el| el.w_full())
+                        .min_w_0()
+                        .child(calc),
+                ),
+        )
+    }
+}

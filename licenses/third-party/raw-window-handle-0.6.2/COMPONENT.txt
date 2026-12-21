@@ -1,0 +1,4 @@
+raw-window-handle 0.6.2
+License: MIT OR Apache-2.0 OR Zlib
+Authors: Osspial <osspial@gmail.com>
+Repository: https://github.com/rust-windowing/raw-window-handle

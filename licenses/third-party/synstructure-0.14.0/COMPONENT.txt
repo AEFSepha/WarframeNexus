@@ -1,0 +1,4 @@
+synstructure 0.14.0
+License: MIT
+Authors: Nika Layzell <nika@thelayzells.com>
+Repository: https://github.com/mystor/synstructure

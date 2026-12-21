@@ -1,0 +1,4 @@
+av1-grain 0.2.5
+License: BSD-2-Clause
+Authors: 
+Repository: https://github.com/rust-av/av1-grain

@@ -1,0 +1,4 @@
+xmlwriter 0.1.0
+License: MIT
+Authors: Evgeniy Reizner <razrfalcon@gmail.com>
+Repository: https://github.com/RazrFalcon/xmlwriter

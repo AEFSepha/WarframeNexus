@@ -1,0 +1,4 @@
+crc-catalog 2.5.0
+License: MIT OR Apache-2.0
+Authors: Akhil Velagapudi <akhilvelagapudi@gmail.com>
+Repository: https://github.com/akhilles/crc-catalog.git

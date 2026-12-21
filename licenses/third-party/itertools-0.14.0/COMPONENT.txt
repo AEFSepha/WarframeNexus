@@ -1,0 +1,4 @@
+itertools 0.14.0
+License: MIT OR Apache-2.0
+Authors: bluss
+Repository: https://github.com/rust-itertools/itertools

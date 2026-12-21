@@ -1,0 +1,4 @@
+tracing-core 0.1.37
+License: MIT
+Authors: Tokio Contributors <team@tokio.rs>
+Repository: https://github.com/tokio-rs/tracing

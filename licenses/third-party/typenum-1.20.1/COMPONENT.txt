@@ -1,0 +1,4 @@
+typenum 1.20.1
+License: MIT OR Apache-2.0
+Authors: 
+Repository: https://github.com/paholg/typenum

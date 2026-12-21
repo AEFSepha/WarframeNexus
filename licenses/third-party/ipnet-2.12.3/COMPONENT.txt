@@ -1,0 +1,4 @@
+ipnet 2.12.3
+License: MIT OR Apache-2.0
+Authors: Kris Price <kris@krisprice.nz>
+Repository: https://github.com/krisprice/ipnet

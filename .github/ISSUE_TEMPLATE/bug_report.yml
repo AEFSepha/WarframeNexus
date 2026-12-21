@@ -1,0 +1,29 @@
+name: Ошибка
+description: Сообщить об ошибке Nexus
+title: "[Bug] "
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Версия Nexus и Windows
+      placeholder: Nexus 0.1.2, Windows 11 x64
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как воспроизвести
+      description: Какие действия приводят к ошибке?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Ожидаемый и фактический результат
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Дополнительные сведения
+      description: Скриншот или фрагмент журнала без личных данных. Не прикладывай папку data и токены.

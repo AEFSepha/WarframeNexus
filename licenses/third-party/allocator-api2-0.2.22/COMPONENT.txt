@@ -1,0 +1,4 @@
+allocator-api2 0.2.22
+License: MIT OR Apache-2.0
+Authors: Zakarum <zaq.dev@icloud.com>
+Repository: https://github.com/zakarumych/allocator-api2

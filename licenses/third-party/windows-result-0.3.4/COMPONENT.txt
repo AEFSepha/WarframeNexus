@@ -1,0 +1,4 @@
+windows-result 0.3.4
+License: MIT OR Apache-2.0
+Authors: Microsoft
+Repository: https://github.com/microsoft/windows-rs

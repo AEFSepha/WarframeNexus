@@ -1,0 +1,4 @@
+socket2 0.6.7
+License: MIT OR Apache-2.0
+Authors: Alex Crichton <alex@alexcrichton.com>, Thomas de Zeeuw <thomasdezeeuw@gmail.com>
+Repository: https://github.com/rust-lang/socket2

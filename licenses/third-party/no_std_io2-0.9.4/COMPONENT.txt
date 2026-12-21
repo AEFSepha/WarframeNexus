@@ -1,0 +1,4 @@
+no_std_io2 0.9.4
+License: Apache-2.0 OR MIT
+Authors: 
+Repository: https://github.com/wcampbell0x2a/no-std-io2

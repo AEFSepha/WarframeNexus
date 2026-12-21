@@ -1,0 +1,4 @@
+rand_pcg 0.10.3
+License: MIT OR Apache-2.0
+Authors: The Rand Project Developers
+Repository: https://github.com/rust-random/rngs

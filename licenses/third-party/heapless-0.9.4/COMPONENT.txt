@@ -1,0 +1,4 @@
+heapless 0.9.4
+License: MIT OR Apache-2.0
+Authors: Jorge Aparicio <jorge@japaric.io>, Per Lindgren <per.lindgren@ltu.se>, Emil Fresk <emil.fresk@gmail.com>
+Repository: https://github.com/rust-embedded/heapless

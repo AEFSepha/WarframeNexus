@@ -1,0 +1,5 @@
+CREATE TABLE profile_state (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL DEFAULT 0, expand_resources INTEGER NOT NULL DEFAULT 0 CHECK(expand_resources IN (0,1)));
+INSERT INTO profile_state(id) VALUES(1);
+CREATE TABLE user_items (id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, category TEXT NOT NULL);
+CREATE TABLE inventory (item_id TEXT NOT NULL REFERENCES user_items(id), rank INTEGER NOT NULL CHECK(rank BETWEEN 0 AND 1000), quantity INTEGER NOT NULL CHECK(quantity BETWEEN 0 AND 1000000000000), mastered INTEGER NOT NULL CHECK(mastered IN(0,1)), locked INTEGER NOT NULL CHECK(locked IN(0,1)), blueprint INTEGER NOT NULL CHECK(blueprint IN(0,1)), build_status TEXT NOT NULL CHECK(build_status IN('none','building','ready')), notes TEXT NOT NULL, PRIMARY KEY(item_id,rank));
+CREATE TABLE goals (id INTEGER PRIMARY KEY AUTOINCREMENT, item_id TEXT NOT NULL REFERENCES user_items(id), quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 1000000), priority INTEGER NOT NULL, active INTEGER NOT NULL CHECK(active IN(0,1)), completed INTEGER NOT NULL CHECK(completed IN(0,1)));

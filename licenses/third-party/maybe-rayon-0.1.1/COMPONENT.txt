@@ -1,0 +1,4 @@
+maybe-rayon 0.1.1
+License: MIT
+Authors: 
+Repository: https://github.com/shssoichiro/maybe-rayon

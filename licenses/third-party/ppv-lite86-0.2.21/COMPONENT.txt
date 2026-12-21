@@ -1,0 +1,4 @@
+ppv-lite86 0.2.21
+License: MIT OR Apache-2.0
+Authors: The CryptoCorrosion Contributors
+Repository: https://github.com/cryptocorrosion/cryptocorrosion

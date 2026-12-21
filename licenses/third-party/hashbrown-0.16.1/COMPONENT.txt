@@ -1,0 +1,4 @@
+hashbrown 0.16.1
+License: MIT OR Apache-2.0
+Authors: Amanieu d'Antras <amanieu@gmail.com>
+Repository: https://github.com/rust-lang/hashbrown

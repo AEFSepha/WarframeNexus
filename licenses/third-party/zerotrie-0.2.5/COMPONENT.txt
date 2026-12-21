@@ -1,0 +1,4 @@
+zerotrie 0.2.5
+License: Unicode-3.0
+Authors: The ICU4X Project Developers
+Repository: https://github.com/unicode-org/icu4x

@@ -1,0 +1,4 @@
+log 0.4.35
+License: MIT OR Apache-2.0
+Authors: The Rust Project Developers
+Repository: https://github.com/rust-lang/log

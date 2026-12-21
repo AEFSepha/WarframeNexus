@@ -1,0 +1,4 @@
+windows-registry 0.6.1
+License: MIT OR Apache-2.0
+Authors: 
+Repository: https://github.com/microsoft/windows-rs

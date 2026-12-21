@@ -1,0 +1,23 @@
+[workspace]
+members = ["apps/nexus-desktop", "apps/nexus-installer", "crates/nexus-domain", "crates/nexus-glass", "crates/nexus-database", "crates/nexus-data-sync"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.2"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false }
+nexus-domain = { path = "crates/nexus-domain" }
+nexus-glass = { path = "crates/nexus-glass" }
+anyhow = "1"
+time = { version = "0.3", features = ["parsing", "formatting"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls", "gzip", "json"] }
+nexus-database = { path = "crates/nexus-database" }
+nexus-data-sync = { path = "crates/nexus-data-sync" }

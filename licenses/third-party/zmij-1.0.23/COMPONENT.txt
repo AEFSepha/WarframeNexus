@@ -1,0 +1,4 @@
+zmij 1.0.23
+License: MIT
+Authors: David Tolnay <dtolnay@gmail.com>
+Repository: https://github.com/dtolnay/zmij

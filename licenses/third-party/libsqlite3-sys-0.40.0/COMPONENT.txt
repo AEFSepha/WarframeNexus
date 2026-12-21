@@ -1,0 +1,4 @@
+libsqlite3-sys 0.40.0
+License: MIT
+Authors: The rusqlite developers
+Repository: https://github.com/rusqlite/rusqlite

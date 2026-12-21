@@ -1,0 +1,4 @@
+schemars_derive 1.2.3
+License: MIT
+Authors: Graham Esau <gesau@hotmail.co.uk>
+Repository: https://github.com/GREsau/schemars

@@ -1,0 +1,4 @@
+deranged 0.5.9
+License: MIT OR Apache-2.0
+Authors: Jacob Pratt <jacob@jhpratt.dev>
+Repository: https://github.com/jhpratt/deranged

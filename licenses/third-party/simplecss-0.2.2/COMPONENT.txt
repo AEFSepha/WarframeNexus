@@ -1,0 +1,4 @@
+simplecss 0.2.2
+License: Apache-2.0 OR MIT
+Authors: 
+Repository: https://github.com/linebender/simplecss

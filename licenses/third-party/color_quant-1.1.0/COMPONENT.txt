@@ -1,0 +1,4 @@
+color_quant 1.1.0
+License: MIT
+Authors: nwin <nwin@users.noreply.github.com>
+Repository: https://github.com/image-rs/color_quant.git

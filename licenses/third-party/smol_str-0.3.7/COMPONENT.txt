@@ -1,0 +1,4 @@
+smol_str 0.3.7
+License: MIT OR Apache-2.0
+Authors: Aleksey Kladov <aleksey.kladov@gmail.com>, Lukas Wirth <lukastw97@gmail.com>
+Repository: https://github.com/rust-lang/rust-analyzer/tree/master/lib/smol_str

@@ -1,0 +1,4 @@
+winreg 0.56.0
+License: MIT
+Authors: Igor Shaula <gentoo90@gmail.com>
+Repository: https://github.com/gentoo90/winreg-rs

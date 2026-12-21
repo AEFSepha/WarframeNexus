@@ -1,0 +1,4 @@
+rand_core 0.10.1
+License: MIT OR Apache-2.0
+Authors: The Rand Project Developers
+Repository: https://github.com/rust-random/rand_core

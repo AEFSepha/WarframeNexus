@@ -1,0 +1,4 @@
+sha1_smol 1.0.1
+License: BSD-3-Clause
+Authors: Armin Ronacher <armin.ronacher@active-4.com>
+Repository: https://github.com/mitsuhiko/sha1-smol

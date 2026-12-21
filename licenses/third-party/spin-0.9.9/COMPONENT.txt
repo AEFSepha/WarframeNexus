@@ -1,0 +1,4 @@
+spin 0.9.9
+License: MIT
+Authors: Mathijs van de Nes <git@mathijs.vd-nes.nl>, John Ericson <git@JohnEricson.me>, Joshua Barretto <joshua.s.barretto@gmail.com>
+Repository: https://github.com/mvdnes/spin-rs.git

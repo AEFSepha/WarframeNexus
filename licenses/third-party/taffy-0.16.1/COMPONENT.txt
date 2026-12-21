@@ -1,0 +1,4 @@
+taffy 0.16.1
+License: MIT
+Authors: Alice Cecile <alice.i.cecile@gmail.com>, Johnathan Kelley <jkelleyrtp@gmail.com>, Nico Burns <nico@nicoburns.com>
+Repository: https://github.com/DioxusLabs/taffy

@@ -1,0 +1,248 @@
+use crate::Nexus;
+use gpui::{Context, Div, ScrollHandle, div, prelude::*, px, rgb, rgba};
+use nexus_domain::{
+    catalog::CatalogItem,
+    comparison::{self, AddError, Selection},
+};
+use nexus_glass::{THEMES, button, panel};
+
+#[derive(Default)]
+pub(crate) struct ComparisonState {
+    pub selection: Selection,
+    pub open: bool,
+    pub differences_only: bool,
+    pub message: Option<String>,
+    pub outer_scroll: ScrollHandle,
+    scroll: ScrollHandle,
+}
+fn name(item: &CatalogItem) -> String {
+    if item.name_ru.is_empty() {
+        item.name.clone()
+    } else {
+        item.name_ru.clone()
+    }
+}
+impl Nexus {
+    pub(crate) fn toggle_compare(&mut self, item: CatalogItem, cx: &mut Context<Self>) {
+        self.comparison.message = None;
+        if self.comparison.selection.contains(&item.id) {
+            self.comparison.selection.remove(&item.id);
+        } else if let Err(error) = self.comparison.selection.add(item) {
+            self.comparison.message = Some(match error {
+                AddError::Full => "Уже выбрано четыре предмета. Убери один из сравнения.".into(),
+                AddError::DifferentCategory => "Выбери предмет той же категории или очисти подборку. Разные категории оружия можно сравнивать вместе.".into(),
+            });
+        }
+        cx.notify();
+    }
+    fn scroll_comparison(&mut self, step: f32, cx: &mut Context<Self>) {
+        let mut offset = self.comparison.scroll.offset();
+        offset.x = (offset.x + px(step))
+            .max(-self.comparison.scroll.max_offset().x)
+            .min(px(0.));
+        self.comparison.scroll.set_offset(offset);
+        cx.notify();
+    }
+    pub(crate) fn open_comparison(&mut self, cx: &mut Context<Self>) {
+        self.remember_navigation();
+        self.comparison.open = true;
+        self.transition += 1;
+        cx.notify();
+    }
+    pub(crate) fn close_comparison(&mut self, cx: &mut Context<Self>) {
+        self.navigation_back(cx);
+    }
+    pub(crate) fn comparison_tray(&self, cx: &mut Context<Self>) -> Div {
+        let t = THEMES[self.theme];
+        let items = self.comparison.selection.items();
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        button(t, !items.is_empty())
+                            .id("comparison-open")
+                            .text_xs()
+                            .child(format!(
+                                "Сравнить · {}/{} →",
+                                items.len(),
+                                comparison::LIMIT
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_comparison(cx))),
+                    )
+                    .when(!items.is_empty(), |el| {
+                        el.child(
+                            button(t, false)
+                                .id("comparison-clear")
+                                .text_xs()
+                                .child("Очистить подборку")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.comparison.selection.clear();
+                                    this.comparison.message = None;
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .children(items.iter().enumerate().map(|(index, item)| {
+                        let item = item.clone();
+                        button(t, false)
+                            .id(("comparison-chip", index))
+                            .text_xs()
+                            .child(format!("{} ×", name(&item)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toggle_compare(item.clone(), cx)
+                            }))
+                    })),
+            )
+            .when_some(self.comparison.message.clone(), |el, message| {
+                el.child(div().text_sm().text_color(rgb(t.accent)).child(message))
+            })
+    }
+    pub(crate) fn comparison_view(&self, cx: &mut Context<Self>) -> Div {
+        let t = THEMES[self.theme];
+        let items = self.comparison.selection.items();
+        let rows = comparison::rows(items, self.comparison.differences_only);
+        let width = 200. + 200. * items.len() as f32;
+        let cell = || div().w(px(200.)).flex_shrink_0().p_3().text_sm();
+        let mut table = div().w(px(width)).flex().flex_col();
+        table = table.child(
+            div()
+                .flex()
+                .bg(rgba(t.surface))
+                .border_b_1()
+                .border_color(rgba(t.border))
+                .child(cell().child("Характеристика"))
+                .children(items.iter().enumerate().map(|(index, item)| {
+                    let baseline_id = item.id.clone();
+                    let remove = item.clone();
+                    let detail_id = item.id.clone();
+                    cell()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(div().text_color(rgb(t.accent)).child(name(item)))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.muted))
+                                .child(item.name.clone()),
+                        )
+                        .child(
+                            button(t, index == 0)
+                                .id(("comparison-base", index))
+                                .px_2()
+                                .py_1()
+                                .text_xs()
+                                .child(if index == 0 {
+                                    "База сравнения"
+                                } else {
+                                    "Сделать базой"
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.comparison.selection.baseline(&baseline_id);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_1()
+                                .child(
+                                    button(t, false)
+                                        .id(("comparison-detail", index))
+                                        .px_2()
+                                        .py_1()
+                                        .text_xs()
+                                        .child("Карточка →")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.open_full_item(detail_id.clone(), cx)
+                                        })),
+                                )
+                                .child(
+                                    button(t, false)
+                                        .id(("comparison-remove", index))
+                                        .px_2()
+                                        .py_1()
+                                        .text_xs()
+                                        .child("Убрать")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.toggle_compare(remove.clone(), cx)
+                                        })),
+                                ),
+                        )
+                })),
+        );
+        for row in rows.iter() {
+            table = table.child(
+                div()
+                    .flex()
+                    .border_b_1()
+                    .border_color(rgba(t.border))
+                    .child(cell().text_color(rgb(t.muted)).child(row.label))
+                    .children(row.cells.iter().enumerate().map(|(index, value)| {
+                        cell()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(value.display())
+                            .when(index > 0, |el| {
+                                el.when_some(value.delta(&row.cells[0]), |el, delta| {
+                                    el.child(div().text_xs().text_color(rgb(t.accent)).child(delta))
+                                })
+                            })
+                    })),
+            );
+        }
+        let mut body=panel(t).w_full().h_full().min_h(px(540.)).gap_3()
+            .child(div().flex().flex_wrap().gap_2().items_center()
+                .child(button(t,false).id("comparison-back").child("← Назад")
+                    .on_click(cx.listener(|this,_,_,cx|this.close_comparison(cx))))
+                .child(div().text_2xl().child("Сравнение предметов"))
+                .child(button(t,self.comparison.differences_only).id("comparison-differences")
+                    .child(if self.comparison.differences_only {"Только различия · вкл."}else{"Только различия"})
+                    .on_click(cx.listener(|this,_,_,cx| {
+                        this.comparison.differences_only= !this.comparison.differences_only;cx.notify();
+                    })))
+                .child(button(t,false).id("comparison-left").px_3().py_1().child("←")
+                    .on_click(cx.listener(|this,_,_,cx|this.scroll_comparison(200.,cx))))
+                .child(button(t,false).id("comparison-right").px_3().py_1().child("→")
+                    .on_click(cx.listener(|this,_,_,cx|this.scroll_comparison(-200.,cx)))))
+            .child(div().text_sm().text_color(rgb(t.muted)).child(
+                "Базовые поля каталога без модов. Разница — относительно первой колонки; «—» — нет данных. Режимы атак не объединяются. Плюс и минус не означают «лучше/хуже»."))
+            .child(self.comparison_tray(cx));
+        if items.len() < 2 {
+            body = body.child(
+                div()
+                    .text_sm()
+                    .child("Добавь хотя бы два предмета кнопкой «+ Сравнить» в энциклопедии."),
+            );
+        }
+        if !items.is_empty() {
+            body = body.child(
+                div()
+                    .id("comparison-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_scroll()
+                    .track_scroll(&self.comparison.scroll)
+                    .child(table),
+            );
+            if rows.is_empty() {
+                body = body.child(div().text_sm().child(if self.comparison.differences_only {
+                    "Различий в поддержанных полях нет. Отключи фильтр, чтобы увидеть все значения."
+                } else {
+                    "В этих карточках нет поддержанных параметров для таблицы."
+                }));
+            }
+        }
+        body.child(div().text_xs().text_color(rgb(t.muted)).child(
+            "← / → — прокрутка колонок. Снимки хранятся до закрытия приложения; после обновления каталога выбери предметы заново."))
+    }
+}

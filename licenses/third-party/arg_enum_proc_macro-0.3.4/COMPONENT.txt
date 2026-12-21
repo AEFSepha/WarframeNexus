@@ -1,0 +1,4 @@
+arg_enum_proc_macro 0.3.4
+License: MIT
+Authors: Luca Barbato <lu_zero@gentoo.org>
+Repository: https://github.com/lu-zero/arg_enum_proc_macro

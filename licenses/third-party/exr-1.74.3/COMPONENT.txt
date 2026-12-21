@@ -1,0 +1,4 @@
+exr 1.74.3
+License: BSD-3-Clause
+Authors: johannesvollmer <contact@johannesvollmer.com>
+Repository: https://github.com/johannesvollmer/exrs

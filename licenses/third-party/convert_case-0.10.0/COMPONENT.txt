@@ -1,0 +1,4 @@
+convert_case 0.10.0
+License: MIT
+Authors: rutrum <dave@rutrum.net>
+Repository: https://github.com/rutrum/convert-case

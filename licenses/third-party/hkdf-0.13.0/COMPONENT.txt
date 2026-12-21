@@ -1,0 +1,4 @@
+hkdf 0.13.0
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Repository: https://github.com/RustCrypto/KDFs/

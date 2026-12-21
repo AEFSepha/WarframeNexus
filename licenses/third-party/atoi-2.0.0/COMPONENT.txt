@@ -1,0 +1,4 @@
+atoi 2.0.0
+License: MIT
+Authors: Markus Klein
+Repository: https://github.com/pacman82/atoi-rs

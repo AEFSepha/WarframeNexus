@@ -1,0 +1,385 @@
+//! Bounded launch refresh. Cached snapshots are published before checking sources.
+use crate::{Database, Event, Http, acquisition, builds, live, synchronize_progress};
+use anyhow::{Result, bail};
+use nexus_domain::live::Snapshot;
+use serde_json::Value;
+use std::{
+    future::Future,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Duration,
+};
+
+#[derive(Debug)]
+pub enum StartupEvent {
+    Network(bool),
+    CatalogProgress { completed: usize, total: usize },
+    Step { label: &'static str, success: bool },
+    Finished { offline: bool, failures: usize },
+}
+const SOURCES: &[&str] = &[
+    "https://raw.githubusercontent.com/WFCD/warframe-items/master/data/json/Warframes.json",
+    "https://cdn.jsdelivr.net/gh/WFCD/warframe-items@master/data/json/Warframes.json",
+    "https://api.warframe.market/v2/items",
+    "https://api.warframestat.us/pc?language=ru",
+];
+impl Http {
+    async fn probe(&self, url: &str, timeout: Duration) -> bool {
+        self.client
+            // Some APIs reject HEAD (Market returns 405) while GET works.
+            // Receiving headers is enough; do not download the probe body.
+            .get(url)
+            .timeout(timeout)
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success())
+    }
+}
+async fn sources_available(http: &Http, urls: &[&str], timeout: Duration) -> bool {
+    let mut tasks = tokio::task::JoinSet::new();
+    for url in urls {
+        let http = http.clone();
+        let url = (*url).to_owned();
+        tasks.spawn(async move { http.probe(&url, timeout).await });
+    }
+    while let Some(result) = tasks.join_next().await {
+        if result.unwrap_or(false) {
+            tasks.abort_all();
+            return true;
+        }
+    }
+    false
+}
+async fn bounded(
+    label: &'static str,
+    limit: Duration,
+    job: impl Future<Output = Result<()>>,
+    events: &mpsc::Sender<Event>,
+) -> bool {
+    let success = match tokio::time::timeout(limit, job).await {
+        Ok(Ok(())) => true,
+        Ok(Err(error)) => {
+            eprintln!("Обновление при запуске · {label}: {error:#}");
+            false
+        }
+        Err(_) => {
+            eprintln!("Обновление при запуске · {label}: превышено время ожидания");
+            false
+        }
+    };
+    let _ = events.send(Event::Startup(StartupEvent::Step { label, success }));
+    success
+}
+async fn refresh_live(
+    service: &live::Service,
+    command: live::LiveCommand,
+    events: &mpsc::Sender<Event>,
+) -> Result<()> {
+    let (sender, receiver) = mpsc::channel();
+    service.handle(command, sender).await;
+    let mut failed = false;
+    for event in receiver.try_iter() {
+        failed |= matches!(event, Event::Live(live::LiveEvent::Error { .. }));
+        let _ = events.send(event);
+    }
+    if failed {
+        bail!("Источник не обновился");
+    }
+    Ok(())
+}
+// Guards also release on cancellation, so manual refresh cannot remain permanently locked.
+struct SyncGuard(Arc<AtomicBool>);
+impl Drop for SyncGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run(
+    db: Database,
+    http: Http,
+    live: live::Service,
+    acquisition: acquisition::Service,
+    builds: builds::Service,
+    events: mpsc::Sender<Event>,
+    syncing: Arc<AtomicBool>,
+    offline_override: bool,
+) {
+    let _guard = SyncGuard(syncing);
+    if let Ok(Some(snapshot)) = db.cached::<Value>("world:pc").await {
+        let _ = events.send(Event::Live(live::LiveEvent::World(snapshot)));
+    }
+    if let Ok(Some(Snapshot { fetched_at, .. })) = db.cached::<Value>("market-manifest").await {
+        let _ = events.send(Event::Live(live::LiveEvent::Manifest {
+            i64_time: fetched_at,
+        }));
+    }
+    let online =
+        !offline_override && sources_available(&http, SOURCES, Duration::from_secs(5)).await;
+    let _ = events.send(Event::Startup(StartupEvent::Network(online)));
+    if !online {
+        acquisition.defer_refresh().await;
+        let _ = events.send(Event::Startup(StartupEvent::Finished {
+            offline: true,
+            failures: 0,
+        }));
+        return;
+    }
+    let catalog = async {
+        let _catalog_guard = _guard;
+        let stats = synchronize_progress(
+            &db,
+            &http,
+            |s| {
+                let _ = events.send(Event::Progress(s));
+            },
+            |completed, total| {
+                let _ = events.send(Event::Startup(StartupEvent::CatalogProgress {
+                    completed,
+                    total,
+                }));
+            },
+        )
+        .await?;
+        let _ = events.send(Event::Synced(stats));
+        Ok(())
+    };
+    let results = tokio::join!(
+        bounded(
+            "Каталог и переводы",
+            Duration::from_secs(75),
+            catalog,
+            &events
+        ),
+        bounded(
+            "Каталог Market",
+            Duration::from_secs(25),
+            refresh_live(&live, live::LiveCommand::Manifest { force: true }, &events),
+            &events
+        ),
+        bounded(
+            "Состояние мира",
+            Duration::from_secs(20),
+            refresh_live(&live, live::LiveCommand::World { force: true }, &events),
+            &events
+        ),
+        bounded(
+            "Таблицы добычи",
+            Duration::from_secs(45),
+            acquisition.refresh(),
+            &events
+        ),
+        bounded(
+            "Билды сообщества",
+            Duration::from_secs(20),
+            builds.refresh_startup(),
+            &events
+        )
+    );
+    let failures = [results.0, results.1, results.2, results.3, results.4]
+        .into_iter()
+        .filter(|ok| !*ok)
+        .count();
+    if !results.0 {
+        let _ = events.send(Event::Error {
+            operation: "sync",
+            generation: None,
+            message: "Каталог не обновился. Доступны данные прошлого обновления.".into(),
+        });
+    }
+    let _ = events.send(Event::Startup(StartupEvent::Finished {
+        offline: false,
+        failures,
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn probe_failure_is_bounded_and_does_not_claim_connectivity() {
+        let http = Http::new().unwrap();
+        assert!(
+            !sources_available(&http, &["http://127.0.0.1:1"], Duration::from_millis(80)).await
+        );
+    }
+    #[tokio::test]
+    async fn failed_and_timed_out_jobs_report_failure_without_aborting_other_jobs() {
+        let (sender, receiver) = mpsc::channel();
+        assert!(
+            !bounded(
+                "timeout",
+                Duration::from_millis(5),
+                std::future::pending::<Result<()>>(),
+                &sender
+            )
+            .await
+        );
+        assert!(
+            !bounded(
+                "error",
+                Duration::from_secs(1),
+                async { bail!("unavailable") },
+                &sender
+            )
+            .await
+        );
+        assert!(bounded("ok", Duration::from_secs(1), async { Ok(()) }, &sender).await);
+        assert_eq!(receiver.try_iter().count(), 3);
+    }
+    #[test]
+    fn cancelling_sync_releases_the_manual_refresh_gate() {
+        let flag = Arc::new(AtomicBool::new(true));
+        {
+            let _guard = SyncGuard(flag.clone());
+        }
+        assert!(!flag.load(Ordering::SeqCst));
+    }
+    #[tokio::test]
+    async fn offline_start_publishes_old_snapshots_and_preserves_catalog_and_drop_cache()
+    -> Result<()> {
+        use serde_json::json;
+        let folder = std::env::temp_dir().join(format!(
+            "nexus-startup-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&folder)?;
+        let db = Database::open(&folder.join("test.sqlite3")).await?;
+        let mut item = serde_json::from_str::<Vec<nexus_domain::catalog::CatalogItem>>(
+            include_str!("../../nexus-domain/tests/fixtures/editor-effects.json"),
+        )?
+        .into_iter()
+        .find(|i| i.name == "Excalibur")
+        .unwrap();
+        db.replace_catalog(&[item.clone()], 123).await?;
+        let world = Snapshot {
+            data: json!({"timestamp":"2000-01-01T00:00:00Z","fissures":[]}),
+            fetched_at: 1,
+        };
+        db.cache("world:pc", &world).await?;
+        db.cache(
+            "market-manifest",
+            &Snapshot {
+                data: json!({}),
+                fetched_at: 1,
+            },
+        )
+        .await?;
+        let data=nexus_domain::acquisition::parse(&json!({"missionRewards":{"Earth":{"Test":{"gameMode":"Test","rewards":[{"itemName":"Excalibur","chance":10.0}]}}}})).unwrap();
+        db.cache(
+            "acquisition-index-v2",
+            &Snapshot {
+                data,
+                fetched_at: 1,
+            },
+        )
+        .await?;
+        let http = Http::new()?;
+        let acq = acquisition::Service::new(db.clone(), http.clone());
+        let flag = Arc::new(AtomicBool::new(true));
+        let (events, receiver) = mpsc::channel();
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            run(
+                db.clone(),
+                http.clone(),
+                live::Service::new(db.clone(), http.clone()),
+                acq.clone(),
+                builds::Service::new(db.clone(), http),
+                events,
+                flag.clone(),
+                true,
+            ),
+        )
+        .await?;
+        assert!(!flag.load(Ordering::SeqCst));
+        let events = receiver.try_iter().collect::<Vec<_>>();
+        assert!(matches!(events[0], Event::Live(live::LiveEvent::World(_))));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::Startup(StartupEvent::Finished { offline: true, .. })
+        )));
+        assert!(!events.iter().any(|e| matches!(e, Event::Synced(_))));
+        assert_eq!(db.stats().await?.last_sync, Some(123));
+        assert_eq!(db.stats().await?.count, 1);
+        assert_eq!(db.cached::<Value>("world:pc").await?.unwrap().fetched_at, 1);
+        tokio::time::timeout(Duration::from_secs(1), acq.enrich(&mut item)).await??;
+        assert_eq!(
+            nexus_domain::acquisition::sources(&item.data)[0].chance,
+            Some(10.)
+        );
+        drop(acq);
+        drop(db);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+    #[tokio::test]
+    async fn slow_get_source_is_not_mistaken_for_offline() -> Result<()> {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buffer = [0; 1024];
+            let count = stream.read(&mut buffer).await.unwrap();
+            assert!(
+                std::str::from_utf8(&buffer[..count])
+                    .unwrap()
+                    .starts_with("GET ")
+            );
+            tokio::time::sleep(Duration::from_millis(1550)).await;
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            // Headers establish availability; no response body is necessary.
+        });
+        assert!(sources_available(&Http::new()?, &[&url], Duration::from_secs(5)).await);
+        server.await?;
+        Ok(())
+    }
+    #[tokio::test]
+    async fn reachable_source_wins_without_waiting_for_other_probes() -> Result<()> {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut b = [0; 1024];
+            let count = s.read(&mut b).await.unwrap();
+            assert!(
+                std::str::from_utf8(&b[..count])
+                    .unwrap()
+                    .starts_with("GET ")
+            );
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        assert!(
+            sources_available(
+                &Http::new()?,
+                &["http://127.0.0.1:1", &url],
+                Duration::from_secs(1)
+            )
+            .await
+        );
+        server.await?;
+        Ok(())
+    }
+}

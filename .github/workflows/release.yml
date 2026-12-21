@@ -1,0 +1,92 @@
+name: Windows release
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      CARGO_BUILD_JOBS: 2
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate version and check existing release
+        id: version
+        run: |
+          $version = python -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])"
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag must match workspace version' }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'This workflow publishes stable versions only' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          $existing = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:GITHUB_REF_NAME" 2>&1
+          if ($LASTEXITCODE -eq 0) {
+            'skip=true' >> $env:GITHUB_OUTPUT
+            Write-Output 'Release already exists; existing assets will not be overwritten.'
+          } elseif (($existing -join "`n") -match 'HTTP 404') {
+            'skip=false' >> $env:GITHUB_OUTPUT
+          } else { throw ($existing -join "`n") }
+      - name: Rust Stable
+        if: steps.version.outputs.skip == 'false'
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Verify source
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          cargo +stable fmt --all -- --check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable test --workspace --release --locked
+          exit $LASTEXITCODE
+      - name: Installer dependencies
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          python -m pip install Pillow
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          choco install innosetup --version=7.1.1 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build clean public catalog
+        if: steps.version.outputs.skip == 'false'
+        run: cargo +stable run --release --locked -p nexus-data-sync --bin nexus-sync -- .local/release-catalog
+      - name: Package Nexus
+        if: steps.version.outputs.skip == 'false'
+        run: |
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 7\ISCC.exe'
+          if (-not (Test-Path -LiteralPath $compiler)) { throw 'Inno Setup 7 compiler missing' }
+          & scripts/build-installer.ps1 -Compiler $compiler -Catalog .local/release-catalog/nexus.sqlite3
+          exit $LASTEXITCODE
+      - name: Save build artifacts
+        if: steps.version.outputs.skip == 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Nexus-${{ steps.version.outputs.version }}-Windows-x64
+          path: |
+            dist/WarframeNexus-${{ steps.version.outputs.version }}-Setup-x64.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+      - name: Publish stable release
+        if: steps.version.outputs.skip == 'false'
+        env:
+          NEXUS_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $notes = "docs/releases/$env:NEXUS_VERSION.md"
+          if (-not (Test-Path -LiteralPath $notes)) { throw "Release notes missing: $notes" }
+          gh release create $env:GITHUB_REF_NAME "dist/WarframeNexus-$env:NEXUS_VERSION-Setup-x64.exe" dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "Warframe Nexus $env:NEXUS_VERSION" --notes-file $notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release edit $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --draft=false --latest
+          exit $LASTEXITCODE

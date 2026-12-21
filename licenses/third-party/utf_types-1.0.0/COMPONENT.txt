@@ -1,0 +1,4 @@
+utf_types 1.0.0
+License: Apache-2.0 OR MIT
+Authors: Henri Sivonen <hsivonen@hsivonen.fi>
+Repository: https://github.com/hsivonen/utf_types

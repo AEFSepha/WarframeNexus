@@ -1,0 +1,4 @@
+rustc_version 0.4.1
+License: MIT OR Apache-2.0
+Authors: 
+Repository: https://github.com/djc/rustc-version-rs

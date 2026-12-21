@@ -1,0 +1,4 @@
+const-oid 0.10.3
+License: Apache-2.0 OR MIT
+Authors: RustCrypto Developers
+Repository: https://github.com/RustCrypto/formats

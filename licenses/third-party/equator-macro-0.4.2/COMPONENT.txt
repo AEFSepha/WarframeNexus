@@ -1,0 +1,4 @@
+equator-macro 0.4.2
+License: MIT
+Authors: sarah <>
+Repository: https://github.com/sarah-ek/equator/

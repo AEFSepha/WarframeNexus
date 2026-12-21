@@ -1,0 +1,4 @@
+num-traits 0.2.19
+License: MIT OR Apache-2.0
+Authors: The Rust Project Developers
+Repository: https://github.com/rust-num/num-traits

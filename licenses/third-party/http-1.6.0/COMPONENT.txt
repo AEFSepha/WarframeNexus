@@ -1,0 +1,4 @@
+http 1.6.0
+License: MIT OR Apache-2.0
+Authors: Alex Crichton <alex@alexcrichton.com>, Carl Lerche <me@carllerche.com>, Sean McArthur <sean@seanmonstar.com>
+Repository: https://github.com/hyperium/http

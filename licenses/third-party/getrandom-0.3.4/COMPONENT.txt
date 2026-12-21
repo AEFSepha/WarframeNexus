@@ -1,0 +1,4 @@
+getrandom 0.3.4
+License: MIT OR Apache-2.0
+Authors: The Rand Project Developers
+Repository: https://github.com/rust-random/getrandom

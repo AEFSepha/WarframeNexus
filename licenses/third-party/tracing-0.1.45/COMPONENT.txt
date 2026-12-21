@@ -1,0 +1,4 @@
+tracing 0.1.45
+License: MIT
+Authors: Eliza Weisman <eliza@buoyant.io>, Tokio Contributors <team@tokio.rs>
+Repository: https://github.com/tokio-rs/tracing

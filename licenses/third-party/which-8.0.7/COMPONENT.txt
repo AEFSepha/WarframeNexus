@@ -1,0 +1,4 @@
+which 8.0.7
+License: MIT
+Authors: Harry Fei <tiziyuanfang@gmail.com>, Jacob Kiesel <jake@bitcrafters.co>
+Repository: https://github.com/harryfei/which-rs.git

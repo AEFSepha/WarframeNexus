@@ -1,0 +1,4 @@
+form_urlencoded 1.2.3
+License: MIT OR Apache-2.0
+Authors: The rust-url developers
+Repository: https://github.com/servo/rust-url

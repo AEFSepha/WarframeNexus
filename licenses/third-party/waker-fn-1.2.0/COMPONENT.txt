@@ -1,0 +1,4 @@
+waker-fn 1.2.0
+License: Apache-2.0 OR MIT
+Authors: Stjepan Glavina <stjepang@gmail.com>
+Repository: https://github.com/smol-rs/waker-fn

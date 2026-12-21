@@ -1,0 +1,4 @@
+unicode-bidi 0.3.18
+License: MIT OR Apache-2.0
+Authors: The Servo Project Developers
+Repository: https://github.com/servo/unicode-bidi

@@ -1,0 +1,4 @@
+accesskit 0.24.1
+License: MIT OR Apache-2.0
+Authors: The AccessKit contributors
+Repository: https://github.com/AccessKit/accesskit

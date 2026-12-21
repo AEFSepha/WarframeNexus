@@ -1,0 +1,4 @@
+regex-syntax 0.8.12
+License: MIT OR Apache-2.0
+Authors: The Rust Project Developers, Andrew Gallant <jamslam@gmail.com>
+Repository: https://github.com/rust-lang/regex

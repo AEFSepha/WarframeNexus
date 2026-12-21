@@ -1,0 +1,4 @@
+fdeflate 0.3.7
+License: MIT OR Apache-2.0
+Authors: The image-rs Developers
+Repository: https://github.com/image-rs/fdeflate

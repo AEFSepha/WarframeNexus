@@ -1,0 +1,232 @@
+//! Cached reverse index of official drop tables via WFCD's public JSON mirror.
+use crate::{Database, Http, live::now};
+use anyhow::{Context, Result};
+use nexus_domain::{
+    acquisition::{self, Index},
+    catalog::CatalogItem,
+    live::Snapshot,
+};
+use serde_json::Value;
+use std::sync::Arc;
+use tokio::sync::Mutex;
+const KEY: &str = "acquisition-index-v2";
+const URL: &str =
+    "https://raw.githubusercontent.com/WFCD/warframe-drop-data/gh-pages/data/all.json";
+#[derive(Clone)]
+pub(crate) struct Service {
+    db: Database,
+    http: Http,
+    index: Arc<Mutex<Option<Snapshot<Index>>>>,
+    retry_after: Arc<Mutex<i64>>,
+}
+impl Service {
+    pub(crate) fn new(db: Database, http: Http) -> Self {
+        Self {
+            db,
+            http,
+            index: Arc::default(),
+            retry_after: Arc::default(),
+        }
+    }
+    pub(crate) async fn defer_refresh(&self) {
+        if let Ok(mut retry) = self.retry_after.try_lock() {
+            *retry = now() + 300;
+        }
+    }
+    pub(crate) async fn refresh(&self) -> Result<()> {
+        let bytes = self.http.get(URL).await?;
+        let value: Value = serde_json::from_slice(&bytes)?;
+        let data = acquisition::parse(&value).context("Изменилась схема таблиц добычи")?;
+        anyhow::ensure!(data.len() > 100, "Неполные таблицы добычи");
+        let snapshot = Snapshot {
+            data,
+            fetched_at: now(),
+        };
+        self.db.cache(KEY, &snapshot).await?;
+        *self.index.lock().await = Some(snapshot);
+        Ok(())
+    }
+    pub(crate) async fn enrich(&self, item: &mut CatalogItem) -> Result<()> {
+        let mut guard = self.index.lock().await;
+        if guard.is_none() {
+            *guard = self.db.cached(KEY).await?;
+        }
+        let mut retry = self.retry_after.lock().await;
+        let mut warning = None;
+        if guard.as_ref().is_none_or(|s| s.stale(now(), 86400)) && now() >= *retry {
+            let fetch = async {
+                let bytes = self.http.get(URL).await?;
+                let value: Value = serde_json::from_slice(&bytes)?;
+                let data = acquisition::parse(&value).context("Изменилась схема таблиц добычи")?;
+                anyhow::ensure!(data.len() > 100, "Неполные таблицы добычи");
+                let snapshot = Snapshot {
+                    data,
+                    fetched_at: now(),
+                };
+                self.db.cache(KEY, &snapshot).await?;
+                Ok::<_, anyhow::Error>(snapshot)
+            }
+            .await;
+            match fetch {
+                Ok(s) => *guard = Some(s),
+                Err(e) => {
+                    *retry = now() + 300;
+                    warning = Some(format!("Таблицы не обновились: {e:#}"));
+                }
+            }
+        }
+        let Some(snapshot) = guard.as_ref() else {
+            anyhow::bail!(
+                "{}",
+                warning
+                    .unwrap_or_else(|| "Таблицы временно недоступны; повтор через 5 минут".into())
+            );
+        };
+        let mut names = vec![item.name.clone()];
+        if item.data["uniqueName"]
+            .as_str()
+            .is_some_and(|s| s.contains("Beginner"))
+        {
+            names.clear();
+        } else {
+            for reward in item.data["drops"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|r| r["type"].as_str())
+            {
+                if acquisition::key(reward.split(" (").next().unwrap_or(reward))
+                    == acquisition::key(&item.name)
+                {
+                    names.push(reward.to_owned());
+                }
+            }
+            if item.id.contains("Recipes/") {
+                names.push(format!("{} Blueprint", item.name));
+            }
+            for id in item.data["parentUniqueNames"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if let Ok(parent) = self.db.item(id).await {
+                    names.push(format!("{} {}", parent.name, item.name));
+                    names.push(format!("{} {} Blueprint", parent.name, item.name));
+                }
+            }
+            // A crafted frame/weapon can have no direct drop: show its components
+            // as distinct rewards rather than pretending the complete item drops.
+            for id in item.data["components"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|v| v["uniqueName"].as_str())
+            {
+                if let Ok(child) = self.db.item(id).await
+                    && child.category == "Components"
+                {
+                    names.extend(
+                        child.data["drops"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|v| v["type"].as_str())
+                            .map(str::to_owned),
+                    );
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        for name in names {
+            if let Some(s) = snapshot.data.get(&acquisition::key(&name)) {
+                rows.extend(s.iter().cloned());
+            }
+        }
+        rows.sort_by(|a, b| {
+            b.chance
+                .partial_cmp(&a.chance)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.location.cmp(&b.location))
+                .then(a.reward.cmp(&b.reward))
+                .then(a.detail.cmp(&b.detail))
+        });
+        rows.dedup_by(|a, b| {
+            a.location == b.location
+                && a.reward == b.reward
+                && a.chance == b.chance
+                && a.detail == b.detail
+        });
+        item.data["_acquisition"] = serde_json::to_value(rows)?;
+        item.data["_acquisitionAt"] = snapshot.fetched_at.into();
+        if snapshot.stale(now(), 86400) {
+            item.data["_acquisitionWarning"] = warning
+                .unwrap_or_else(|| {
+                    "Сохранённые таблицы старше суток; обновление временно недоступно".into()
+                })
+                .into();
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[tokio::test]
+    async fn cached_tables_resolve_generic_components_and_survive_reopening() -> Result<()> {
+        let folder = std::env::temp_dir().join(format!(
+            "nexus-acquisition-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&folder)?;
+        let db = Database::open(&folder.join("test.sqlite3")).await?;
+        let parent = CatalogItem {
+            id: "/Lotus/Rhino".into(),
+            name: "Rhino".into(),
+            name_ru: String::new(),
+            category: "Warframes".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: json!({"components":[{"uniqueName":"/Lotus/Recipes/RhinoHelmet"}]}),
+        };
+        let mut child = CatalogItem {
+            id: "/Lotus/Recipes/RhinoHelmet".into(),
+            name: "Neuroptics".into(),
+            name_ru: String::new(),
+            category: "Components".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: json!({"parentUniqueNames":["/Lotus/Rhino"],"drops":[{"type":"Rhino Neuroptics Blueprint"}]}),
+        };
+        db.replace_catalog(&[parent.clone(), child.clone()], now())
+            .await?;
+        let data=acquisition::parse(&json!({"missionRewards":{"Venus":{"Fossa":{"gameMode":"Assassination","rewards":[{"itemName":"Rhino Neuroptics Blueprint","chance":38.72}]}}}})).unwrap();
+        db.cache(
+            KEY,
+            &Snapshot {
+                data,
+                fetched_at: now(),
+            },
+        )
+        .await?;
+        let service = Service::new(db.clone(), Http::new()?);
+        service.enrich(&mut child).await?;
+        assert_eq!(acquisition::sources(&child.data)[0].chance, Some(38.72));
+        let mut parent = parent;
+        // A fresh service reads SQLite, not a network response or in-memory index.
+        Service::new(db, Http::new()?).enrich(&mut parent).await?;
+        let rows = acquisition::sources(&parent.data);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].reward, "Rhino Neuroptics Blueprint");
+        assert_eq!(rows[0].location, "Venus/Fossa (Assassination)");
+        drop(service);
+        // SQLx closes pooled SQLite connections asynchronously on Windows.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+}

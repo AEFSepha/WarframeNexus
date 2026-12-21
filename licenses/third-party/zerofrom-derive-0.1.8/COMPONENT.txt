@@ -1,0 +1,4 @@
+zerofrom-derive 0.1.8
+License: Unicode-3.0
+Authors: Manish Goregaokar <manishsmail@gmail.com>
+Repository: https://github.com/unicode-org/icu4x

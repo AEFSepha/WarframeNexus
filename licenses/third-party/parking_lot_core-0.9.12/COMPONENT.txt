@@ -1,0 +1,4 @@
+parking_lot_core 0.9.12
+License: MIT OR Apache-2.0
+Authors: Amanieu d'Antras <amanieu@gmail.com>
+Repository: https://github.com/Amanieu/parking_lot

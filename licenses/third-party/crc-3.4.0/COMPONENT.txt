@@ -1,0 +1,4 @@
+crc 3.4.0
+License: MIT OR Apache-2.0
+Authors: Rui Hu <code@mrhooray.com>, Akhil Velagapudi <4@4khil.com>
+Repository: https://github.com/mrhooray/crc-rs.git

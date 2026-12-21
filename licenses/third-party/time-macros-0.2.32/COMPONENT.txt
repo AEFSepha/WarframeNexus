@@ -1,0 +1,4 @@
+time-macros 0.2.32
+License: MIT OR Apache-2.0
+Authors: Jacob Pratt <open-source@jhpratt.dev>, Time contributors
+Repository: https://github.com/time-rs/time

@@ -1,0 +1,4 @@
+chacha20 0.10.2
+License: MIT OR Apache-2.0
+Authors: RustCrypto Developers
+Repository: https://github.com/RustCrypto/stream-ciphers

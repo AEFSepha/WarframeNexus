@@ -1,0 +1,4 @@
+idna_adapter 1.2.2
+License: Apache-2.0 OR MIT
+Authors: The rust-url developers
+Repository: https://github.com/hsivonen/idna_adapter

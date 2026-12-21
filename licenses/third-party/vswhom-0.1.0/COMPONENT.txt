@@ -1,0 +1,4 @@
+vswhom 0.1.0
+License: MIT
+Authors: nabijaczleweli <nabijaczleweli@gmail.com>
+Repository: https://github.com/nabijaczleweli/vswhom.rs

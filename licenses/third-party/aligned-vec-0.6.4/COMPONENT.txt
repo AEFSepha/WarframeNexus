@@ -1,0 +1,4 @@
+aligned-vec 0.6.4
+License: MIT
+Authors: sarah <>
+Repository: https://github.com/sarah-ek/aligned-vec/

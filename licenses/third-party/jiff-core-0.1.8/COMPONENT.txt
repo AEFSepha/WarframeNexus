@@ -1,0 +1,4 @@
+jiff-core 0.1.8
+License: Unlicense OR MIT
+Authors: Andrew Gallant <jamslam@gmail.com>
+Repository: https://github.com/BurntSushi/jiff

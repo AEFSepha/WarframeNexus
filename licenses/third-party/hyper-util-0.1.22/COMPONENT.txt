@@ -1,0 +1,4 @@
+hyper-util 0.1.22
+License: MIT
+Authors: Sean McArthur <sean@seanmonstar.com>
+Repository: https://github.com/hyperium/hyper-util

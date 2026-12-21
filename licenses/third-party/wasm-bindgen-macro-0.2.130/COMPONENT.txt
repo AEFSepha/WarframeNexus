@@ -1,0 +1,4 @@
+wasm-bindgen-macro 0.2.130
+License: MIT OR Apache-2.0
+Authors: The wasm-bindgen Developers
+Repository: https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/macro

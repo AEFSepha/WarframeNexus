@@ -1,0 +1,4 @@
+fax 0.2.7
+License: MIT
+Authors: Sebastian K <s3bk@protonmail.com>
+Repository: https://github.com/pdf-rs/fax

@@ -1,0 +1,4 @@
+num-bigint 0.4.8
+License: MIT OR Apache-2.0
+Authors: The Rust Project Developers
+Repository: https://github.com/rust-num/num-bigint

@@ -1,0 +1,4 @@
+noop_proc_macro 0.3.0
+License: MIT
+Authors: Luca Barbato <lu_zero@gentoo.org>
+Repository: https://github.com/lu-zero/noop_proc_macro

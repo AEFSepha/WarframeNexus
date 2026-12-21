@@ -1,0 +1,4 @@
+quinn 0.11.12
+License: MIT OR Apache-2.0
+Authors: 
+Repository: https://github.com/quinn-rs/quinn

@@ -1,0 +1,3 @@
+ALTER TABLE profile_state ADD COLUMN mastery_rank INTEGER NOT NULL DEFAULT 0 CHECK(mastery_rank BETWEEN 0 AND 60);
+ALTER TABLE profile_state ADD COLUMN mastery_extra_xp INTEGER NOT NULL DEFAULT 0 CHECK(mastery_extra_xp BETWEEN 0 AND 10000000);
+CREATE TABLE mastery_records(item_id TEXT PRIMARY KEY NOT NULL REFERENCES user_items(id), rank INTEGER NOT NULL CHECK(rank BETWEEN 0 AND 40), gilded INTEGER NOT NULL CHECK(gilded IN(0,1)));

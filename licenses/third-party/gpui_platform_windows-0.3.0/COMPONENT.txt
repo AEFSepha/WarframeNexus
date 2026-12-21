@@ -1,0 +1,4 @@
+gpui_platform_windows 0.3.0
+License: Apache-2.0
+Authors: 
+Repository: https://github.com/zed-industries/gpui

@@ -1,0 +1,4 @@
+subtle 2.6.1
+License: BSD-3-Clause
+Authors: Isis Lovecruft <isis@patternsinthevoid.net>, Henry de Valence <hdevalence@hdevalence.ca>
+Repository: https://github.com/dalek-cryptography/subtle

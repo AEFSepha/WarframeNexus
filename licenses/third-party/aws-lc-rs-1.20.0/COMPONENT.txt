@@ -1,0 +1,4 @@
+aws-lc-rs 1.20.0
+License: ISC AND (Apache-2.0 OR ISC)
+Authors: AWS-LibCrypto
+Repository: https://github.com/aws/aws-lc-rs

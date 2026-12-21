@@ -1,0 +1,4 @@
+ravif 0.13.0
+License: BSD-3-Clause
+Authors: Kornel Lesiński <kornel@geekhood.net>
+Repository: https://github.com/kornelski/cavif-rs

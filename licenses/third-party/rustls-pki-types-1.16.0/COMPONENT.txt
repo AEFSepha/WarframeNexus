@@ -1,0 +1,4 @@
+rustls-pki-types 1.16.0
+License: MIT OR Apache-2.0
+Authors: 
+Repository: https://github.com/rustls/pki-types

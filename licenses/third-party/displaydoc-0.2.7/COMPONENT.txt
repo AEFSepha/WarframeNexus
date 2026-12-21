@@ -1,0 +1,4 @@
+displaydoc 0.2.7
+License: MIT OR Apache-2.0
+Authors: Jane Lusby <jlusby@yaah.dev>
+Repository: https://github.com/yaahc/displaydoc

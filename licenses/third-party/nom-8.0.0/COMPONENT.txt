@@ -1,0 +1,4 @@
+nom 8.0.0
+License: MIT
+Authors: contact@geoffroycouprie.com
+Repository: https://github.com/rust-bakery/nom

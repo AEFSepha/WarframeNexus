@@ -1,0 +1,4 @@
+image-webp 0.2.5
+License: MIT OR Apache-2.0
+Authors: 
+Repository: https://github.com/image-rs/image-webp

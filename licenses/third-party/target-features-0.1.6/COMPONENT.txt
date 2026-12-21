@@ -1,0 +1,4 @@
+target-features 0.1.6
+License: MIT OR Apache-2.0
+Authors: Caleb Zulawski <caleb.zulawski@gmail.com>
+Repository: https://github.com/calebzulawski/target-features

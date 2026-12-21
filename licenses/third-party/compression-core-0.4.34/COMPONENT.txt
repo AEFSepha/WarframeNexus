@@ -1,0 +1,4 @@
+compression-core 0.4.34
+License: MIT OR Apache-2.0
+Authors: Wim Looman <wim@nemo157.com>, Allen Bui <fairingrey@gmail.com>
+Repository: https://github.com/Nullus157/async-compression

@@ -1,0 +1,4 @@
+toml_writer 1.2.0+spec-1.1.0
+License: MIT OR Apache-2.0
+Authors: 
+Repository: https://github.com/toml-rs/toml
