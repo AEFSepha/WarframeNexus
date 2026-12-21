@@ -17,6 +17,43 @@ async fn main() -> Result<()> {
         .nth(1)
         .unwrap_or_else(|| "target/release/data".into());
     let db = Database::open(&std::path::Path::new(&folder).join("nexus.sqlite3")).await?;
+    if std::env::args().any(|a| a == "--world-only") {
+        let language = if std::env::args().any(|a| a == "--english") {
+            "en"
+        } else {
+            "ru"
+        };
+        let service = Service::new(db, Http::new()?);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        service
+            .handle(
+                LiveCommand::World {
+                    force: true,
+                    language,
+                },
+                sender,
+            )
+            .await;
+        let mut world = None;
+        for event in receiver.try_iter() {
+            match event {
+                Event::Live(LiveEvent::Error { message, .. }) => anyhow::bail!(message),
+                Event::Live(LiveEvent::World { snapshot, .. }) => world = Some(snapshot),
+                _ => {}
+            }
+        }
+        let world = world.context("Worldstate was not loaded")?;
+        println!(
+            "Worldstate {language}: source {}, {} fissures; fetched {}",
+            world.data["timestamp"],
+            world.data["fissures"]
+                .as_array()
+                .context("missing fissures")?
+                .len(),
+            world.fetched_at
+        );
+        return Ok(());
+    }
     if !std::env::args().any(|a| a == "--cached") {
         let service = Service::new(db.clone(), Http::new()?);
         let (sender, receiver) = std::sync::mpsc::channel();

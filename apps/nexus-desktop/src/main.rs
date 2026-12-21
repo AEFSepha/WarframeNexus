@@ -589,7 +589,8 @@ impl Render for Nexus {
         if self.comparison.open {
             content = self.comparison_view(cx);
         }
-        self.shell(content, window, cx).into_any_element()
+        let main = self.shell(content, window, cx).into_any_element();
+        self.reveal_main(main, window, cx)
     }
 }
 

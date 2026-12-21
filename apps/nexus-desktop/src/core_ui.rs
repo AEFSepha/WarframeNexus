@@ -187,7 +187,7 @@ impl Nexus {
         .detach();
     }
     fn poll_core(&mut self, cx: &mut Context<Self>) {
-        if self.startup.visible() {
+        if self.startup.needs_frame() {
             cx.notify();
         }
         self.live_tick(cx);

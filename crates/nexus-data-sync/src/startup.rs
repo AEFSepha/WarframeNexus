@@ -111,7 +111,11 @@ pub(crate) async fn run(
 ) {
     let _guard = SyncGuard(syncing);
     if let Ok(Some(snapshot)) = db.cached::<Value>(live::world_cache_key(language)).await {
-        let _ = events.send(Event::Live(live::LiveEvent::World { language, snapshot }));
+        let _ = events.send(Event::Live(live::LiveEvent::World {
+            language,
+            snapshot,
+            refreshing: false,
+        }));
     }
     if let Ok(Some(Snapshot { fetched_at, .. })) = db.cached::<Value>("market-manifest").await {
         let _ = events.send(Event::Live(live::LiveEvent::Manifest {

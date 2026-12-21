@@ -80,6 +80,7 @@ pub enum LiveEvent {
     World {
         language: &'static str,
         snapshot: Snapshot<Value>,
+        refreshing: bool,
     },
     RelicResults {
         generation: u64,
@@ -93,6 +94,7 @@ pub enum LiveEvent {
         operation: &'static str,
         generation: Option<u64>,
         message: String,
+        status: Option<u16>,
     },
 }
 pub fn now() -> i64 {
@@ -134,6 +136,14 @@ pub fn parse_world(bytes: &[u8]) -> Result<Value> {
         "Неверная схема Worldstate"
     );
     Ok(v)
+}
+fn http_error_status(error: &anyhow::Error) -> Option<u16> {
+    error.chain().find_map(|cause| {
+        cause
+            .downcast_ref::<reqwest::Error>()
+            .and_then(|e| e.status())
+            .map(|s| s.as_u16())
+    })
 }
 #[derive(Clone)]
 pub struct Service {
@@ -284,19 +294,22 @@ impl Service {
                         return Ok(());
                     };
                     let old = self.db.cached::<Value>(key).await?;
+                    let refresh = force || old.as_ref().is_none_or(|s| s.stale(now(), 60));
                     if let Some(old) = &old {
                         emit(LiveEvent::World {
                             language,
                             snapshot: old.clone(),
+                            refreshing: refresh,
                         });
                     }
-                    if force || old.as_ref().is_none_or(|s| s.stale(now(), 60)) {
+                    if refresh {
                         let data = parse_world(
                             &self
                                 .http
-                                .get(&format!(
-                                    "https://api.warframestat.us/pc?language={language}"
-                                ))
+                                .get_with_headers(
+                                    &format!("https://api.warframestat.us/pc?language={language}"),
+                                    &[("Accept", "application/json")],
+                                )
                                 .await?,
                         )?;
                         let snapshot = Snapshot {
@@ -304,7 +317,11 @@ impl Service {
                             data,
                         };
                         self.db.cache(key, &snapshot).await?;
-                        emit(LiveEvent::World { language, snapshot });
+                        emit(LiveEvent::World {
+                            language,
+                            snapshot,
+                            refreshing: false,
+                        });
                     }
                 }
                 LiveCommand::RelicSearch {
@@ -324,10 +341,12 @@ impl Service {
         }
         .await;
         if let Err(e) = result {
+            let status = http_error_status(&e);
             emit(LiveEvent::Error {
                 operation: op,
                 generation,
                 message: format!("{e:#}"),
+                status,
             });
         }
     }
@@ -344,6 +363,37 @@ pub(crate) fn world_cache_key(language: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn client_error_keeps_http_status_through_context() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut request = [0; 4096];
+            assert!(socket.read(&mut request).unwrap() > 0);
+            socket
+                .write_all(
+                    b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+        });
+        let error = Http::new()
+            .unwrap()
+            .get(&format!("http://{address}/pc?language=ru"))
+            .await
+            .unwrap_err()
+            .context("Worldstate refresh");
+        server.join().unwrap();
+        assert_eq!(http_error_status(&error), Some(400));
+        assert_eq!(
+            http_error_status(&anyhow::anyhow!("invalid world schema")),
+            None
+        );
+    }
     #[test]
     fn world_languages_keep_separate_cache_keys() {
         assert_eq!(world_cache_key("ru"), "world:pc");

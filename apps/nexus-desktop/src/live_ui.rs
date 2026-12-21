@@ -187,10 +187,15 @@ impl Nexus {
             LiveEvent::Link { generation, item } if generation == self.core.detail_generation => {
                 self.core.market_link = item;
             }
-            LiveEvent::World { language, snapshot }
-                if language == crate::i18n::choose("ru", "en") =>
-            {
-                self.live.world_loading = snapshot.stale(now(), 60);
+            LiveEvent::World {
+                language,
+                snapshot,
+                refreshing,
+            } if language == crate::i18n::choose("ru", "en") => {
+                self.live.world_loading = refreshing;
+                if !self.live.world_loading {
+                    self.live.world_error = None;
+                }
                 self.live.world = Some(snapshot);
             }
             LiveEvent::RelicResults { generation, items }
@@ -216,10 +221,19 @@ impl Nexus {
                 operation,
                 generation,
                 message,
+                status,
             } => match operation {
                 "world" if generation == Some(u64::from(crate::i18n::is_english())) => {
                     self.live.world_loading = false;
-                    self.live.world_error = Some(message);
+                    crate::diagnostics::note(&format!("Worldstate update failed: {message}"));
+                    self.live.world_error = Some(match status {
+                        Some(code) => format!(
+                            "Источник мира временно недоступен (HTTP {code}). Повторим автоматически."
+                        ),
+                        None => {
+                            "Не удалось обновить состояние мира. Повторим автоматически.".into()
+                        }
+                    });
                 }
                 "relic-search" if generation == Some(self.live.relic_generation) => {
                     self.live.relic_loading = false;
@@ -786,11 +800,20 @@ impl Nexus {
                 div()
                     .text_sm()
                     .text_color(rgb(t.accent))
-                    .child(tr(format!("{e} · Показан последний сохранённый снимок."))),
+                    .child(tr(e.clone()))
+                    .child(div().child(tr(if self.live.world.is_some() {
+                        "Показан последний сохранённый снимок."
+                    } else {
+                        "Сохранённого снимка пока нет."
+                    }))),
             );
         }
         let Some(snapshot) = &self.live.world else {
-            return root.child(tr("Загрузка Worldstate… Сохранённого снимка пока нет."));
+            return root.child(tr(if self.live.world_loading {
+                "Загрузка Worldstate… Сохранённого снимка пока нет."
+            } else {
+                "Данные мира пока недоступны. Нажмите «Обновить мир», чтобы попробовать снова."
+            }));
         };
         let data = &snapshot.data;
         let server = data["timestamp"].as_str().and_then(timestamp);

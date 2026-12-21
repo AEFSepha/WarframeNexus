@@ -20,6 +20,7 @@ pub(crate) struct StartupState {
     catalog_progress: f32,
     pub sources: Vec<(&'static str, bool)>,
     finished_at: Option<Instant>,
+    reveal_started: Option<Instant>,
 }
 impl Default for StartupState {
     fn default() -> Self {
@@ -35,6 +36,7 @@ impl Default for StartupState {
             catalog_progress: 0.,
             sources: Vec::new(),
             finished_at: None,
+            reveal_started: None,
         }
     }
 }
@@ -53,6 +55,18 @@ fn show_splash(
             || settled < Duration::from_millis(450))
 }
 impl StartupState {
+    pub fn reveal(&mut self) -> bool {
+        self.reveal_started
+            .get_or_insert_with(Instant::now)
+            .elapsed()
+            < Duration::from_millis(650)
+    }
+    pub fn needs_frame(&self) -> bool {
+        self.visible()
+            || self
+                .reveal_started
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+    }
     pub fn visible(&self) -> bool {
         show_splash(
             self.ready,
@@ -196,6 +210,35 @@ fn paint_emblem(
 }
 
 impl Nexus {
+    pub(crate) fn reveal_main(
+        &mut self,
+        main: impl IntoElement,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let reveal = self.startup.reveal() && !cx.reduce_motion();
+        div()
+            .relative()
+            .size_full()
+            .child(main)
+            .when(reveal, |root| {
+                root.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full()
+                        .child(self.startup_view(window, cx))
+                        .with_animation(
+                            "startup-to-main",
+                            Animation::new(Duration::from_millis(650))
+                                .with_easing(|t| t * t * (3. - 2. * t)),
+                            |el, delta| el.opacity(1. - delta),
+                        ),
+                )
+            })
+            .into_any_element()
+    }
     pub(crate) fn startup_view(&self, window: &Window, _cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let percent = self.startup.percent();
@@ -257,7 +300,7 @@ impl Nexus {
                                     .with_animation(
                                         "startup-logo",
                                         Animation::new(Duration::from_millis(4200))
-                                            .repeat()
+                                            .repeat_synced()
                                             .with_max_fps(if self.performance { 30. } else { 60. }),
                                         move |el, delta| {
                                             el.child(
@@ -361,6 +404,22 @@ impl Nexus {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reveal_runs_once_and_stops_requesting_frames() {
+        let mut state = StartupState {
+            ready: true,
+            finished: true,
+            dismissed: true,
+            ..Default::default()
+        };
+        assert!(state.reveal());
+        assert!(state.needs_frame());
+        let start = Instant::now() - Duration::from_secs(2);
+        state.reveal_started = Some(start);
+        assert!(!state.reveal());
+        assert_eq!(state.reveal_started, Some(start));
+        assert!(!state.needs_frame());
+    }
     #[test]
     fn launch_waits_for_all_jobs_and_briefly_shows_completion() {
         assert!(show_splash(

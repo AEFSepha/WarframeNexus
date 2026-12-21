@@ -1364,5 +1364,10 @@
   "Достигнут предел 5000 записей кузницы": "Limit of 5000 foundry entries reached",
   "Слишком большой граф целей": "Goal graph too large",
   "Нет uniqueName компонента рецепта": "Recipe component uniqueName missing",
-  "Неверное количество ингредиента": "Invalid ingredient quantity"
+  "Неверное количество ингредиента": "Invalid ingredient quantity",
+  "Источник мира временно недоступен (HTTP {code}). Повторим автоматически.": "Worldstate is temporarily unavailable (HTTP {code}). We will retry automatically.",
+  "Не удалось обновить состояние мира. Повторим автоматически.": "Could not refresh worldstate. We will retry automatically.",
+  "Показан последний сохранённый снимок.": "Showing the last saved snapshot.",
+  "Сохранённого снимка пока нет.": "No saved snapshot is available yet.",
+  "Данные мира пока недоступны. Нажмите «Обновить мир», чтобы попробовать снова.": "Worldstate is unavailable. Select Refresh world to try again."
 }

@@ -123,7 +123,11 @@ impl Http {
     pub fn new() -> Result<Self> {
         Ok(Self {
             client: reqwest::Client::builder()
-                .user_agent("WarframeNexus/0.1 (community desktop catalog)")
+                .user_agent(concat!(
+                    "WarframeNexus/",
+                    env!("CARGO_PKG_VERSION"),
+                    " (community desktop catalog)"
+                ))
                 .connect_timeout(Duration::from_secs(12))
                 .timeout(Duration::from_secs(60))
                 .build()?,
