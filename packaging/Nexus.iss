@@ -2,7 +2,7 @@
   #define PayloadDir "..\.local\installer-payload"
 #endif
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #error AppVersion must be supplied by scripts/build-installer.ps1
 #endif
 
 [Setup]

@@ -1,3 +1,4 @@
+use crate::i18n::child as tr;
 use crate::{Nexus, core_ui::category_name};
 use gpui::{Context, Div, div, prelude::*, px, rgb};
 use nexus_data_sync::{
@@ -232,7 +233,7 @@ impl Nexus {
                     .flex()
                     .justify_between()
                     .items_center()
-                    .child(div().text_2xl().child(title.to_owned()))
+                    .child(div().text_2xl().child(tr(title.to_owned())))
                     .child(
                         div()
                             .flex()
@@ -241,18 +242,18 @@ impl Nexus {
                                 button(t, false)
                                     .id("profile-refresh")
                                     .text_xs()
-                                    .child(if self.profile.busy {
+                                    .child(tr(if self.profile.busy {
                                         "Обработка…"
                                     } else {
                                         "Обновить"
-                                    })
+                                    }))
                                     .on_click(cx.listener(|this, _, _, cx| this.profile_load(cx))),
                             )
                             .child(
                                 button(t, false)
                                     .id("profile-export")
                                     .text_xs()
-                                    .child("Резервная копия JSON")
+                                    .child(tr("Резервная копия JSON"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if !this.profile.busy {
                                             this.profile.generation += 1;
@@ -272,7 +273,7 @@ impl Nexus {
                 div()
                     .text_xs()
                     .text_color(rgb(t.muted))
-                    .child(self.profile.status.clone()),
+                    .child(tr(self.profile.status.clone())),
             );
         h = h.child(
             div()
@@ -283,14 +284,14 @@ impl Nexus {
                     button(t, false)
                         .id("profile-import")
                         .text_xs()
-                        .child("Импорт CSV / JSON…")
+                        .child(tr("Импорт CSV / JSON…"))
                         .on_click(cx.listener(|this, _, _, cx| this.choose_import(cx))),
                 )
                 .child(
                     button(t, false)
                         .id("profile-csv")
                         .text_xs()
-                        .child("Экспорт CSV")
+                        .child(tr("Экспорт CSV"))
                         .on_click(cx.listener(|this, _, _, cx| this.export_csv(cx))),
                 )
                 .when_some(self.profile.exported_path.clone(), |r, path| {
@@ -298,13 +299,18 @@ impl Nexus {
                         button(t, false)
                             .id("profile-reveal")
                             .text_xs()
-                            .child("Показать файл →")
+                            .child(tr("Показать файл →"))
                             .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path))),
                     )
                 }),
         );
         if let Some(e) = &self.profile.error {
-            h = h.child(div().text_sm().text_color(rgb(t.accent)).child(e.clone()));
+            h = h.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.accent))
+                    .child(tr(e.clone())),
+            );
         }
         h
     }
@@ -332,14 +338,14 @@ impl Nexus {
                         button(t, true)
                             .id("collection-add")
                             .text_xs()
-                            .child("Добавить из энциклопедии →")
+                            .child(tr("Добавить из энциклопедии →"))
                             .on_click(cx.listener(|this, _, _, cx| this.navigate(1, cx))),
                     )
                     .child(
                         button(t, false)
                             .id("collection-credits")
                             .text_xs()
-                            .child("Учесть кредиты")
+                            .child(tr("Учесть кредиты"))
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.open_owned(CREDITS.into(), cx)),
                             ),
@@ -348,7 +354,7 @@ impl Nexus {
                         button(t, false)
                             .id("open-mastery")
                             .text_xs()
-                            .child("Мастерство →")
+                            .child(tr("Мастерство →"))
                             .on_click(cx.listener(|this, _, _, cx| this.open_mastery(cx))),
                     ),
             )
@@ -357,7 +363,7 @@ impl Nexus {
                     .border_1()
                     .border_color(gpui::rgba(t.border))
                     .rounded_lg()
-                    .child(self.profile_query.clone()),
+                    .child(tr(self.profile_query.clone())),
             );
         let mut list = div().flex().flex_col().gap_2();
         if let Some(view) = &self.profile.view {
@@ -372,19 +378,19 @@ impl Nexus {
             root = root.child(
                 panel(t)
                     .p_3()
-                    .child(div().text_lg().child(format!(
+                    .child(div().text_lg().child(tr(format!(
                         "{} записей · {} освоенных вариантов",
                         view.profile.inventory.len(),
                         mastered
-                    )))
-                    .child(div().text_sm().child(format!(
+                    ))))
+                    .child(div().text_sm().child(tr(format!(
                             "Активных целей: {} · выбери запись для изменения количества и статуса",
                             view.profile
                                 .goals
                                 .iter()
                                 .filter(|g| g.active && !g.completed)
                                 .count()
-                        ))),
+                        )))),
             );
             let tokens = normalize(&self.profile.query);
             let records = view
@@ -404,9 +410,9 @@ impl Nexus {
                 })
                 .collect::<Vec<_>>();
             if records.is_empty() {
-                list = list.child(
+                list = list.child(tr(
                     "Пока нет записей. Открой предмет в энциклопедии и нажми «В коллекцию». ",
-                );
+                ));
             }
             for (index, owned) in records
                 .iter()
@@ -441,28 +447,30 @@ impl Nexus {
                         .flex_row()
                         .items_center()
                         .gap_3()
-                        .child(self.item_image(&owned.item_id, 48.))
+                        .child(tr(self.item_image(&owned.item_id, 48.)))
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
                                 .flex_1()
                                 .min_w_0()
-                                .child(label)
-                                .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
-                                    "×{} · ранг {}{}{}",
-                                    owned.quantity,
-                                    owned.rank,
-                                    if owned.mastered {
-                                        " · освоен"
-                                    } else {
-                                        ""
-                                    },
-                                    if owned.locked {
-                                        " · заблокирован"
-                                    } else {
-                                        ""
-                                    }
+                                .child(tr(label))
+                                .child(div().text_xs().text_color(rgb(t.muted)).child(tr(
+                                    format!(
+                                        "×{} · ранг {}{}{}",
+                                        owned.quantity,
+                                        owned.rank,
+                                        if owned.mastered {
+                                            " · освоен"
+                                        } else {
+                                            ""
+                                        },
+                                        if owned.locked {
+                                            " · заблокирован"
+                                        } else {
+                                            ""
+                                        }
+                                    ),
                                 ))),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -470,30 +478,29 @@ impl Nexus {
                         })),
                 );
             }
-            list =
-                list.child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .items_center()
-                        .when(self.profile.offset > 0, |r| {
-                            r.child(button(t, false).id("owned-prev").child("←").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.profile.offset = this.profile.offset.saturating_sub(48);
-                                    cx.notify();
-                                }),
-                            ))
-                        })
-                        .child(format!("{}", self.profile.offset / 48 + 1))
-                        .when(records.len() > self.profile.offset + 48, |r| {
-                            r.child(button(t, false).id("owned-next").child("→").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.profile.offset += 48;
-                                    cx.notify();
-                                }),
-                            ))
-                        }),
-                );
+            list = list.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .when(self.profile.offset > 0, |r| {
+                        r.child(button(t, false).id("owned-prev").child(tr("←")).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.profile.offset = this.profile.offset.saturating_sub(48);
+                                cx.notify();
+                            }),
+                        ))
+                    })
+                    .child(tr(format!("{}", self.profile.offset / 48 + 1)))
+                    .when(records.len() > self.profile.offset + 48, |r| {
+                        r.child(button(t, false).id("owned-next").child(tr("→")).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.profile.offset += 48;
+                                cx.notify();
+                            }),
+                        ))
+                    }),
+            );
         }
         let mut editor = div().flex().flex_col().gap_3();
         if let Some((identity, owned)) = &self.profile.editing {
@@ -502,13 +509,13 @@ impl Nexus {
                     div()
                         .text_lg()
                         .text_color(rgb(t.accent))
-                        .child(identity.name.clone()),
+                        .child(tr(identity.name.clone())),
                 )
-                .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
                     "{} · {}",
                     category_name(&identity.category),
                     identity.id
-                )));
+                ))));
             for (index, label) in [
                 "Количество",
                 "Ранг · отдельная запись для каждого ранга",
@@ -517,12 +524,12 @@ impl Nexus {
             .into_iter()
             .enumerate()
             {
-                editor = editor.child(div().text_xs().child(label)).child(
+                editor = editor.child(div().text_xs().child(tr(label))).child(
                     div()
                         .border_1()
                         .border_color(gpui::rgba(t.border))
                         .rounded_lg()
-                        .child(self.profile_fields[index].clone()),
+                        .child(tr(self.profile_fields[index].clone())),
                 );
             }
             editor = editor.child(
@@ -534,7 +541,7 @@ impl Nexus {
                         button(t, owned.mastered)
                             .id("owned-mastered")
                             .text_xs()
-                            .child("Освоен")
+                            .child(tr("Освоен"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some((_, v)) = &mut this.profile.editing {
                                     v.mastered = !v.mastered;
@@ -546,7 +553,7 @@ impl Nexus {
                         button(t, owned.locked)
                             .id("owned-lock")
                             .text_xs()
-                            .child("Не расходовать")
+                            .child(tr("Не расходовать"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some((_, v)) = &mut this.profile.editing {
                                     v.locked = !v.locked;
@@ -558,7 +565,7 @@ impl Nexus {
                         button(t, owned.blueprint)
                             .id("owned-blueprint")
                             .text_xs()
-                            .child("Есть чертёж")
+                            .child(tr("Есть чертёж"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some((_, v)) = &mut this.profile.editing {
                                     v.blueprint = !v.blueprint;
@@ -567,27 +574,29 @@ impl Nexus {
                             })),
                     ),
             );
-            editor=editor.child(button(t,false).id("owned-build-status").text_xs().child(format!("Состояние: {}",match owned.build_status.as_str() {"building"=>"изготавливается","ready"=>"готово",_=>"в наличии"})).on_click(cx.listener(|this,_,_,cx| {if let Some((_,v))=&mut this.profile.editing {v.build_status=match v.build_status.as_str(){"none"=>"building","building"=>"ready",_=>"none"}.into();}cx.notify();})))
-                .child(button(t,true).id("owned-save").child(if self.profile.busy {"Сохранение…"} else {"Сохранить"}).on_click(cx.listener(|this,_,_,cx|this.save_owned(cx))))
-                .child(div().text_xs().text_color(rgb(t.muted)).child("Смена ранга создаёт отдельную запись; старый вариант сохраняется. Количество 0 оставляет заметку и освоение. Чертежи рецепта учитываются отдельными предметами. Ничего не списывается из игры."));
+            editor=editor.child(button(t,false).id("owned-build-status").text_xs().child(tr(format!("Состояние: {}",match owned.build_status.as_str() {"building"=>"изготавливается","ready"=>"готово",_=>"в наличии"}))).on_click(cx.listener(|this,_,_,cx| {if let Some((_,v))=&mut this.profile.editing {v.build_status=match v.build_status.as_str(){"none"=>"building","building"=>"ready",_=>"none"}.into();}cx.notify();})))
+                .child(button(t,true).id("owned-save").child(tr(if self.profile.busy {"Сохранение…"} else {"Сохранить"})).on_click(cx.listener(|this,_,_,cx|this.save_owned(cx))))
+                .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Смена ранга создаёт отдельную запись; старый вариант сохраняется. Количество 0 оставляет заметку и освоение. Чертежи рецепта учитываются отдельными предметами. Ничего не списывается из игры.")));
             let identity = identity.clone();
             editor = editor.child(
                 button(t, false)
                     .id("owned-goal")
-                    .child("Добавить цель →")
+                    .child(tr("Добавить цель →"))
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.add_goal(identity.clone(), cx)),
                     ),
             );
             if let Some(view) = &self.profile.view {
-                editor = editor.child(div().text_sm().child(format!(
+                editor = editor.child(div().text_sm().child(tr(format!(
                     "В целях зарезервировано по предмету: {} · свободно: {}",
                     view.plan.reserved.get(&owned.item_id).copied().unwrap_or(0),
                     view.plan.free.get(&owned.item_id).copied().unwrap_or(0)
-                )));
+                ))));
             }
         } else {
-            editor = editor.child("Выбери запись слева или добавь предмет из энциклопедии.");
+            editor = editor.child(tr(
+                "Выбери запись слева или добавь предмет из энциклопедии.",
+            ));
         }
         root.child(
             div()
@@ -609,7 +618,7 @@ impl Nexus {
                         .flex_1()
                         .min_w_0()
                         .overflow_y_scroll()
-                        .child(editor),
+                        .child(tr(editor)),
                 ),
         )
     }
@@ -625,11 +634,11 @@ impl Nexus {
             .child(
                 button(t, false)
                     .id("open-foundry")
-                    .child("Кузница →")
+                    .child(tr("Кузница →"))
                     .on_click(cx.listener(|this, _, _, cx| this.open_foundry(cx))),
             );
         let Some(view) = &self.profile.view else {
-            return root.child("Открываем локальные цели…");
+            return root.child(tr("Открываем локальные цели…"));
         };
         root = root.child(
             div()
@@ -640,14 +649,14 @@ impl Nexus {
                     button(t, true)
                         .id("goal-add")
                         .text_xs()
-                        .child("Выбрать предмет →")
+                        .child(tr("Выбрать предмет →"))
                         .on_click(cx.listener(|this, _, _, cx| this.navigate(1, cx))),
                 )
                 .child(
                     button(t, view.profile.expand_resources)
                         .id("goal-resources")
                         .text_xs()
-                        .child("Раскрывать рецепты ресурсов")
+                        .child(tr("Раскрывать рецепты ресурсов"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(v) = &this.profile.view {
                                 this.profile_change(
@@ -661,30 +670,32 @@ impl Nexus {
                     button(t, self.profile.only_missing)
                         .id("goal-missing-only")
                         .text_xs()
-                        .child(if self.profile.only_missing {
+                        .child(tr(if self.profile.only_missing {
                             "Только недостающие"
                         } else {
                             "Все зависимости"
-                        })
+                        }))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.profile.only_missing = !this.profile.only_missing;
                             cx.notify();
                         })),
                 ),
         );
-        root=root.child(div().text_xs().text_color(rgb(t.muted)).child("Цели распределяют запас сверху вниз по приоритету. Резерв — план, а не списание. Заблокированные и изготавливаемые предметы не расходуются; ранговое снаряжение учитывается как готовая цель, но не как ингредиент. Рецепты WFCD могут быть неполными."));
+        root=root.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Цели распределяют запас сверху вниз по приоритету. Резерв — план, а не списание. Заблокированные и изготавливаемые предметы не расходуются; ранговое снаряжение учитывается как готовая цель, но не как ингредиент. Рецепты WFCD могут быть неполными.")));
         if view.plan.goals.iter().any(|g| !g.issues.is_empty()) {
-            root = root.child(div().text_sm().text_color(rgb(t.accent)).child(
+            root = root.child(div().text_sm().text_color(rgb(t.accent)).child(tr(
                 "Есть неполные или циклические зависимости — проверь предупреждения целей.",
-            ));
+            )));
         }
         let mut summary = div().flex().flex_col().gap_2().child(
             div()
                 .text_lg()
-                .child("Общий список получения · конечные требования"),
+                .child(tr("Общий список получения · конечные требования")),
         );
         if view.plan.missing.is_empty() {
-            summary = summary.child("Нет недостающих конечных требований для рассчитанных целей.");
+            summary = summary.child(tr(
+                "Нет недостающих конечных требований для рассчитанных целей.",
+            ));
         }
         for (index, (id, qty)) in view.plan.missing.iter().enumerate() {
             let label = view.recipes.get(id).map(|r| r.name.as_str()).unwrap_or(id);
@@ -696,7 +707,7 @@ impl Nexus {
                     .justify_between()
                     .gap_2()
                     .items_center()
-                    .child(format!("{label} × {qty}"))
+                    .child(tr(format!("{label} × {qty}")))
                     .child(
                         div()
                             .flex()
@@ -705,7 +716,7 @@ impl Nexus {
                                 button(t, false)
                                     .id(("need-own", index))
                                     .text_xs()
-                                    .child("Учесть запас")
+                                    .child(tr("Учесть запас"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.open_owned(id.clone(), cx)
                                     })),
@@ -718,7 +729,7 @@ impl Nexus {
                                         button(t, false)
                                             .id(("need-info", index))
                                             .text_xs()
-                                            .child("Источники →")
+                                            .child(tr("Источники →"))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.open_full_item(detail.clone(), cx)
                                             })),
@@ -728,11 +739,11 @@ impl Nexus {
                     ),
             );
         }
-        let shopping_summary = panel(t).p_3().gap_2().child(summary);
+        let shopping_summary = panel(t).p_3().gap_2().child(tr(summary));
         if view.profile.goals.is_empty() {
-            root = root.child(
+            root = root.child(tr(
                 "Добавь цель из карточки предмета. Запасы и прогресс будут учтены автоматически.",
-            );
+            ));
         }
         let mut goals = view.profile.goals.iter().collect::<Vec<_>>();
         goals.sort_by_key(|g| (g.completed, !g.active, g.priority, g.id));
@@ -748,7 +759,7 @@ impl Nexus {
                 panel(t)
                     .p_3()
                     .gap_2()
-                    .child(div().text_lg().text_color(rgb(t.accent)).child(format!(
+                    .child(div().text_lg().text_color(rgb(t.accent)).child(tr(format!(
                         "{name} × {} · приоритет {}{}",
                         goal.quantity,
                         goal.priority,
@@ -759,7 +770,7 @@ impl Nexus {
                         } else {
                             ""
                         }
-                    )));
+                    ))));
             let mut controls = div().flex().gap_2().flex_wrap();
             for (action, label) in [
                 (0, "− количество"),
@@ -791,7 +802,7 @@ impl Nexus {
                             goal.id
                         )))
                         .text_xs()
-                        .child(label)
+                        .child(tr(label))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let mut g = g.clone();
                             match action {
@@ -821,7 +832,7 @@ impl Nexus {
                             goal.id
                         )))
                         .text_xs()
-                        .child("В кузницу →")
+                        .child(tr("В кузницу →"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.prepare_foundry(id.clone(), name.clone(), seconds, cx)
                         })),
@@ -831,7 +842,7 @@ impl Nexus {
             if let Some(plan) = view.plan.goals.iter().find(|p| p.goal.id == goal.id) {
                 let leaves = plan.needs.iter().filter(|n| n.leaf).collect::<Vec<_>>();
                 let ready = leaves.iter().filter(|n| n.missing == 0).count();
-                card=card.child(div().text_sm().child(format!("Обеспечено конечных требований: {ready}/{} · известное время изготовления по рецептам: {:.1} ч (без параллелизма)",leaves.len(),plan.craft_seconds as f64/3600.)));
+                card=card.child(div().text_sm().child(tr(format!("Обеспечено конечных требований: {ready}/{} · известное время изготовления по рецептам: {:.1} ч (без параллелизма)",leaves.len(),plan.craft_seconds as f64/3600.))));
                 let progress = if leaves.is_empty() {
                     0.
                 } else {
@@ -856,10 +867,10 @@ impl Nexus {
                         button(t, true)
                             .id(gpui::SharedString::from(format!("goal-next-{}", goal.id)))
                             .text_xs()
-                            .child(format!(
+                            .child(tr(format!(
                                 "Следующий шаг: {label} × {} · где добыть →",
                                 next.missing
-                            ))
+                            )))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.open_full_item(id.clone(), cx);
                                 this.core.detail_tab = 1;
@@ -871,7 +882,7 @@ impl Nexus {
                         div()
                             .text_xs()
                             .text_color(rgb(t.accent))
-                            .child(issue.clone()),
+                            .child(tr(issue.clone())),
                     );
                 }
                 for need in plan
@@ -885,16 +896,16 @@ impl Nexus {
                         .get(&need.id)
                         .map(|r| r.name.as_str())
                         .unwrap_or(&need.id);
-                    card=card.child(div().pl(px((need.depth.min(12)*12) as f32)).text_xs().child(format!("{} {name}: нужно {}, из запаса {}, из плановых партий {}, не хватает {}{}",if need.leaf {"•"} else {"↳"},need.requested,need.reserved,need.projected,need.missing,if need.reused {" · чертёж используется повторно"} else {""})));
+                    card=card.child(div().pl(px((need.depth.min(12)*12) as f32)).text_xs().child(tr(format!("{} {name}: нужно {}, из запаса {}, из плановых партий {}, не хватает {}{}",if need.leaf {"•"} else {"↳"},need.requested,need.reserved,need.projected,need.missing,if need.reused {" · чертёж используется повторно"} else {""}))));
                 }
                 if plan.needs.len() > 500 {
-                    card = card.child(div().text_xs().child(
+                    card = card.child(div().text_xs().child(tr(
                         "Показаны первые 500 зависимостей; общий список рассчитан по всему дереву.",
-                    ));
+                    )));
                 }
             }
             root = root.child(card);
         }
-        root.child(shopping_summary)
+        root.child(tr(shopping_summary))
     }
 }

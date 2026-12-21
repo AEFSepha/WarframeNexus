@@ -3033,7 +3033,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nexus-data-sync"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "httpdate",
@@ -3047,7 +3047,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-database"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "nexus-domain",
@@ -3059,7 +3059,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-desktop"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -3083,7 +3083,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-domain"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3092,14 +3092,14 @@ dependencies = [
 
 [[package]]
 name = "nexus-glass"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "gpui",
 ]
 
 [[package]]
 name = "nexus-installer"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "embed-resource",
  "windows 0.62.2",

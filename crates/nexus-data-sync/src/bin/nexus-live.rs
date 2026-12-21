@@ -24,7 +24,13 @@ async fn main() -> Result<()> {
             .handle(LiveCommand::Manifest { force: true }, sender.clone())
             .await;
         service
-            .handle(LiveCommand::World { force: true }, sender.clone())
+            .handle(
+                LiveCommand::World {
+                    force: true,
+                    language: "ru",
+                },
+                sender.clone(),
+            )
             .await;
         let item = db
             .market_search("wisp prime set", 0)

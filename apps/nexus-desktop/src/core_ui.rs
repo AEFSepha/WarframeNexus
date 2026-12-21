@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{Context, Div, ScrollHandle, Task, div, img, prelude::*, px, rgb, rgba};
 use nexus_data_sync::{Command, Event};
 use nexus_domain::catalog::{CatalogItem, CatalogStats};
@@ -56,7 +57,8 @@ impl CoreState {
                     .and_then(|p| p.parent().map(|p| p.join("data")))
                     .unwrap_or_else(|| PathBuf::from("data"))
             });
-        let (commands, events) = nexus_data_sync::start(directory);
+        let (commands, events) =
+            nexus_data_sync::start_with_language(directory, crate::i18n::choose("ru", "en"));
         Self {
             commands,
             events,
@@ -115,7 +117,7 @@ impl CoreState {
 }
 
 pub fn category_name(key: &str) -> &str {
-    match key {
+    crate::i18n::label(match key {
         "Warframes" => "Варфреймы",
         "Primary" => "Основное оружие",
         "Secondary" => "Вторичное оружие",
@@ -137,10 +139,10 @@ pub fn category_name(key: &str) -> &str {
         "Quests" => "Квесты",
         "Fish" => "Рыбалка",
         _ => key,
-    }
+    })
 }
 pub(crate) fn name(item: &CatalogItem) -> &str {
-    if item.name_ru.is_empty() {
+    if crate::i18n::is_english() || item.name_ru.is_empty() {
         &item.name
     } else {
         &item.name_ru
@@ -195,6 +197,7 @@ impl Nexus {
         }
         for event in events {
             match event {
+                Event::DisplayNames(names) => crate::i18n::set_item_names(names),
                 Event::Startup(event) => {
                     match &event {
                         nexus_data_sync::startup::StartupEvent::Step {
@@ -428,22 +431,26 @@ impl Nexus {
                     .flex()
                     .justify_between()
                     .items_center()
-                    .child(div().child(div().text_2xl().child("Энциклопедия")).child(
-                        div().text_sm().text_color(rgb(theme.muted)).child(format!(
-                            "{} предметов · {}",
-                            self.core.stats.count,
-                            self.core.age()
-                        )),
-                    ))
+                    .child(
+                        div()
+                            .child(div().text_2xl().child(tr("Энциклопедия")))
+                            .child(div().text_sm().text_color(rgb(theme.muted)).child(tr(
+                                format!(
+                                    "{} предметов · {}",
+                                    self.core.stats.count,
+                                    self.core.age()
+                                ),
+                            ))),
+                    )
                     .child(
                         button(theme, false)
                             .id("sync-catalog")
                             .on_click(cx.listener(|this, _, _, cx| this.sync_catalog(cx)))
-                            .child(if self.core.syncing {
+                            .child(tr(if self.core.syncing {
                                 "Обновление…"
                             } else {
                                 "Обновить данные"
-                            }),
+                            })),
                     ),
             )
             .child(self.library_toolbar(cx))
@@ -456,7 +463,7 @@ impl Nexus {
                         button(theme, self.core.filters_open)
                             .id("library-filters")
                             .text_xs()
-                            .child(format!(
+                            .child(tr(format!(
                                 "Категории · {} {}",
                                 if self.core.category.is_empty() {
                                     "Все"
@@ -464,7 +471,7 @@ impl Nexus {
                                     category_name(&self.core.category)
                                 },
                                 if self.core.filters_open { "↑" } else { "↓" }
-                            ))
+                            )))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.core.filters_open = !this.core.filters_open;
                                 cx.notify();
@@ -481,7 +488,7 @@ impl Nexus {
                                     this.core.offset = 0;
                                     this.search_now(cx);
                                 }))
-                                .child("Все"),
+                                .child(tr("Все")),
                         )
                         .children(
                             self.core.stats.categories.iter().enumerate().map(
@@ -496,7 +503,7 @@ impl Nexus {
                                             this.core.offset = 0;
                                             this.search_now(cx);
                                         }))
-                                        .child(format!("{} · {count}", category_name(category)))
+                                        .child(tr(format!("{} · {count}", category_name(category))))
                                 },
                             ),
                         )
@@ -510,7 +517,7 @@ impl Nexus {
                 div()
                     .text_sm()
                     .text_color(rgb(theme.accent))
-                    .child(self.core.status.clone()),
+                    .child(tr(self.core.status.clone())),
             );
         }
         if let Some(error) = &self.core.error {
@@ -518,7 +525,7 @@ impl Nexus {
                 div()
                     .text_sm()
                     .text_color(rgb(theme.accent))
-                    .child(error.clone()),
+                    .child(tr(error.clone())),
             );
         }
         let mut results = div().flex().flex_col().gap_2().flex_1().min_w_0();
@@ -526,11 +533,11 @@ impl Nexus {
             results = results.child(
                 div()
                     .text_color(rgb(theme.muted))
-                    .child("Поиск в локальном каталоге…"),
+                    .child(tr("Поиск в локальном каталоге…")),
             );
         }
         if self.core.items.is_empty() && !self.core.searching {
-            results=results.child(if self.core.shelf!=nexus_database::library::LibraryShelf::All {"Здесь пока нет предметов или они скрыты поиском/категорией. Добавляй звёздочкой в избранное или открывай карточки для списка недавних."}else if self.core.stats.count==0 {"Данные ещё не загружены. Нажмите «Обновить данные», если загрузка не началась автоматически."}else{"Ничего не найдено. Измените запрос или категорию."});
+            results=results.child(tr(if self.core.shelf!=nexus_database::library::LibraryShelf::All {"Здесь пока нет предметов или они скрыты поиском/категорией. Добавляй звёздочкой в избранное или открывай карточки для списка недавних."}else if self.core.stats.count==0 {"Данные ещё не загружены. Нажмите «Обновить данные», если загрузка не началась автоматически."}else{"Ничего не найдено. Измените запрос или категорию."}));
         }
         results = results.child(self.library_results(cx));
         let page = self.core.offset / 48 + 1;
@@ -547,10 +554,10 @@ impl Nexus {
                                 this.core.offset = this.core.offset.saturating_sub(48);
                                 this.search_now(cx);
                             }))
-                            .child("← Назад"),
+                            .child(tr("← Назад")),
                     )
                 })
-                .child(div().text_xs().child(format!("Страница {page}")))
+                .child(div().text_xs().child(tr(format!("Страница {page}"))))
                 .when(self.core.items.len() > 48, |row| {
                     row.child(
                         button(theme, false)
@@ -559,15 +566,15 @@ impl Nexus {
                                 this.core.offset += 48;
                                 this.search_now(cx);
                             }))
-                            .child("Далее →"),
+                            .child(tr("Далее →")),
                     )
                 }),
         );
         let details = if let Some(item) = &self.core.selected {
             self.item_card(item, false, cx)
         } else {
-            panel(theme).w_full().flex_shrink_0().child(div().text_lg().child("Выбери предмет"))
-                .child(div().text_sm().text_color(rgb(theme.muted)).child("Характеристики, описание и рецепт появятся здесь. Поиск сверху работает локально, в том числе без интернета."))
+            panel(theme).w_full().flex_shrink_0().child(div().text_lg().child(tr("Выбери предмет")))
+                .child(div().text_sm().text_color(rgb(theme.muted)).child(tr("Характеристики, описание и рецепт появятся здесь. Поиск сверху работает локально, в том числе без интернета.")))
         };
         content.child(
             div()
@@ -583,7 +590,7 @@ impl Nexus {
                         .min_w_0()
                         .overflow_y_scroll()
                         .track_scroll(&self.core.result_scroll)
-                        .child(results),
+                        .child(tr(results)),
                 )
                 .when(!self.core.grid, |el| {
                     el.child(
@@ -611,19 +618,19 @@ impl Nexus {
                 div()
                     .text_xl()
                     .text_color(rgb(theme.accent))
-                    .child(name(item).to_owned()),
+                    .child(tr(name(item).to_owned())),
             )
             .child(
                 div()
                     .text_sm()
                     .text_color(rgb(theme.muted))
-                    .child(item.name.clone()),
+                    .child(tr(item.name.clone())),
             );
         card = card.child(
             div()
                 .text_xs()
                 .text_color(rgb(theme.muted))
-                .child(category_name(&item.category).to_owned()),
+                .child(tr(category_name(&item.category).to_owned())),
         );
         if let Some(path) = &self.core.image {
             card = card.child(
@@ -658,11 +665,11 @@ impl Nexus {
                         self.comparison.selection.contains(&item.id),
                     )
                     .id("item-card-compare")
-                    .child(if self.comparison.selection.contains(&item.id) {
+                    .child(tr(if self.comparison.selection.contains(&item.id) {
                         "Убрать из сравнения ×"
                     } else {
                         "+ Сравнить"
-                    })
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.toggle_compare(compare_item.clone(), cx)
                     })),
@@ -670,14 +677,19 @@ impl Nexus {
                 .child(
                     crate::library_ui::library_action(theme, false)
                         .id("item-card-open-comparison")
-                        .child(format!(
+                        .child(tr(format!(
                             "Открыть сравнение · {} →",
                             self.comparison.selection.items().len()
-                        ))
+                        )))
                         .on_click(cx.listener(|this, _, _, cx| this.open_comparison(cx))),
                 )
                 .when_some(self.comparison.message.clone(), |el, message| {
-                    el.child(div().text_sm().text_color(rgb(theme.accent)).child(message))
+                    el.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(theme.accent))
+                            .child(tr(message)),
+                    )
                 }),
         );
 
@@ -689,7 +701,7 @@ impl Nexus {
             actions = actions.child(
                 crate::library_ui::library_action(theme, true)
                     .id("item-editor")
-                    .child("Создать свой билд →")
+                    .child(tr("Создать свой билд →"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_open(id.clone(), None, None, cx)
                     })),
@@ -706,7 +718,7 @@ impl Nexus {
                 crate::library_ui::library_action(theme, false)
                     .id("item-owned")
                     .text_xs()
-                    .child("В коллекцию →")
+                    .child(tr("В коллекцию →"))
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.open_owned(owned_id.clone(), cx)),
                     ),
@@ -715,7 +727,7 @@ impl Nexus {
                 crate::library_ui::library_action(theme, false)
                     .id("item-goal")
                     .text_xs()
-                    .child("Добавить в цели →")
+                    .child(tr("Добавить в цели →"))
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.add_goal(identity.clone(), cx)),
                     ),
@@ -733,7 +745,7 @@ impl Nexus {
                 crate::library_ui::library_action(theme, false)
                     .id("item-foundry")
                     .text_xs()
-                    .child("Запланировать в кузнице →")
+                    .child(tr("Запланировать в кузнице →"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.prepare_foundry(id.clone(), label.clone(), seconds, cx)
                     })),
@@ -761,21 +773,21 @@ impl Nexus {
                 crate::library_ui::library_action(theme, false)
                     .id("item-builds")
                     .text_xs()
-                    .child("Билды сообщества →")
+                    .child(tr("Билды сообщества →"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.builds_for_item(id.clone(), label.clone(), cx)
                     })),
             );
         }
         if full && self.core.detail_tab == 3 {
-            actions=actions.child(div().w_full().min_w_0().text_sm().child("Создай локальную конфигурацию или открой билды сообщества для поддержанного снаряжения. Для остальных типов предметов редактор недоступен."));
+            actions=actions.child(div().w_full().min_w_0().text_sm().child(tr("Создай локальную конфигурацию или открой билды сообщества для поддержанного снаряжения. Для остальных типов предметов редактор недоступен.")));
         }
         if !full {
             let id = item.id.clone();
             actions = actions.child(
                 crate::library_ui::library_action(theme, true)
                     .id("preview-full")
-                    .child("На весь экран →")
+                    .child(tr("На весь экран →"))
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.open_full_item(id.clone(), cx)),
                     ),
@@ -786,7 +798,7 @@ impl Nexus {
             actions = actions.child(
                 crate::library_ui::library_action(theme, true)
                     .id("item-relic-calculate")
-                    .child("Рассчитать эту реликвию →")
+                    .child(tr("Рассчитать эту реликвию →"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.open_relic(id.clone(), cx);
                         this.navigate(2, cx);
@@ -798,7 +810,10 @@ impl Nexus {
             actions = actions.child(
                 crate::library_ui::library_action(theme, false)
                     .id("item-market")
-                    .child(format!("Market: {} →", item.name()))
+                    .child(tr(format!(
+                        "Market: {} →",
+                        crate::i18n::choose(item.name(), item.english())
+                    )))
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.market_open(item.clone(), cx)),
                     ),
@@ -809,21 +824,21 @@ impl Nexus {
             card = card.child(self.acquisition_panel(item, true, cx));
         }
         if !full || self.core.detail_tab == 0 {
-            let description = if item.description_ru.is_empty() {
+            let description = if crate::i18n::is_english() || item.description_ru.is_empty() {
                 &item.description
             } else {
                 &item.description_ru
             };
             if !description.is_empty() {
-                card = card.child(div().text_sm().child(clean(description)));
+                card = card.child(div().text_sm().child(tr(clean(description))));
             }
             if let Some(passive) = item.data["_ru"]["passiveDescription"]
                 .as_str()
                 .or_else(|| item.data["passiveDescription"].as_str())
             {
                 card = card
-                    .child(div().text_lg().child("Пассивная способность"))
-                    .child(div().text_sm().child(clean(passive)));
+                    .child(div().text_lg().child(tr("Пассивная способность")))
+                    .child(div().text_sm().child(tr(clean(passive))));
             }
             for (key, label) in [
                 ("type", "Тип"),
@@ -863,20 +878,20 @@ impl Nexus {
                             .justify_between()
                             .gap_2()
                             .text_sm()
-                            .child(label)
-                            .child(value),
+                            .child(tr(label))
+                            .child(tr(value)),
                     );
                 }
             }
             if let Some(tradable) = item.data["tradable"].as_bool() {
-                card = card.child(div().text_sm().child(if tradable {
+                card = card.child(div().text_sm().child(tr(if tradable {
                     "Можно обменивать между игроками"
                 } else {
                     "Не обменивается между игроками"
-                }));
+                })));
             }
             if let Some(abilities) = item.data["abilities"].as_array() {
-                card = card.child(div().text_lg().child("Способности"));
+                card = card.child(div().text_lg().child(tr("Способности")));
                 for ability in abilities {
                     let translation = item.data["_ru"]["abilities"].as_array().and_then(|list| {
                         list.iter()
@@ -895,13 +910,13 @@ impl Nexus {
                             div()
                                 .text_sm()
                                 .text_color(rgb(theme.accent))
-                                .child(title.to_owned()),
+                                .child(tr(title.to_owned())),
                         )
-                        .child(div().text_xs().child(clean(description)));
+                        .child(div().text_xs().child(tr(clean(description))));
                 }
             }
             if let Some(damage) = item.data["damage"].as_object() {
-                card = card.child(div().text_lg().child("Базовый урон"));
+                card = card.child(div().text_lg().child(tr("Базовый урон")));
                 for (key, value) in damage
                     .iter()
                     .filter(|(_, v)| v.as_f64().is_some_and(|n| n > 0.))
@@ -909,7 +924,7 @@ impl Nexus {
                     card = card.child(
                         div()
                             .text_sm()
-                            .child(format!("{key}: {:.2}", value.as_f64().unwrap())),
+                            .child(tr(format!("{key}: {:.2}", value.as_f64().unwrap()))),
                     );
                 }
             }
@@ -917,7 +932,7 @@ impl Nexus {
                 .as_array()
                 .or_else(|| item.data["levelStats"].as_array());
             if let Some(ranks) = ranks.filter(|r| !r.is_empty()) {
-                card = card.child(div().text_lg().child("Эффекты по рангам"));
+                card = card.child(div().text_lg().child(tr("Эффекты по рангам")));
                 for (rank, effects) in ranks.iter().enumerate() {
                     if let Some(stats) = effects["stats"].as_array() {
                         let text = stats
@@ -926,22 +941,23 @@ impl Nexus {
                             .map(clean)
                             .collect::<Vec<_>>()
                             .join("\n");
-                        card = card.child(div().text_xs().child(format!("Ранг {rank}: {text}")));
+                        card =
+                            card.child(div().text_xs().child(tr(format!("Ранг {rank}: {text}"))));
                     }
                 }
             }
             if let Some(rewards) = item.data["rewards"].as_array() {
-                card = card.child(div().text_lg().child("Награды реликвии"));
+                card = card.child(div().text_lg().child(tr("Награды реликвии")));
                 for reward in rewards {
                     let title = reward["item"]["name"].as_str().unwrap_or("Награда");
                     let chance = reward["chance"].as_f64().unwrap_or_default();
-                    card = card.child(div().text_sm().child(format!("{title} · {chance:.2}%")));
+                    card = card.child(div().text_sm().child(tr(format!("{title} · {chance:.2}%"))));
                 }
             }
         }
         if full && self.core.detail_tab == 2 {
-            card = card.child(div().text_lg().child("Изготовление"));
-            card = card.child(div().text_sm().child(format!(
+            card = card.child(div().text_lg().child(tr("Изготовление")));
+            card = card.child(div().text_sm().child(tr(format!(
                     "Кредиты: {} · время: {} с",
                     item.data["buildPrice"]
                         .as_u64()
@@ -951,9 +967,9 @@ impl Nexus {
                         .as_u64()
                         .map(|n| n.to_string())
                         .unwrap_or_else(|| "неизвестно".into())
-                )));
+                ))));
             if let Some(components) = item.data["components"].as_array().filter(|c| !c.is_empty()) {
-                card = card.child(div().text_lg().child("Рецепт · компоненты"));
+                card = card.child(div().text_lg().child(tr("Рецепт · компоненты")));
                 for (index, component) in components.iter().enumerate() {
                     if let Some(id) = component["uniqueName"].as_str() {
                         let id = id.to_owned();
@@ -964,11 +980,11 @@ impl Nexus {
                             button(theme, false)
                                 .id(("component", index))
                                 .text_xs()
-                                .child(format!(
+                                .child(tr(format!(
                                     "{} × {} →",
                                     label,
                                     component["itemCount"].as_u64().unwrap_or(1)
-                                ))
+                                )))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if this.core.full_page {
                                         this.open_full_item(id.clone(), cx)
@@ -980,30 +996,27 @@ impl Nexus {
                     }
                 }
             } else {
-                card = card.child("Рецепт изготовления в каталоге отсутствует.");
+                card = card.child(tr("Рецепт изготовления в каталоге отсутствует."));
             }
         }
         if full && self.core.detail_tab == 4 {
             card = card.child(
                 button(theme, false)
                     .id("all-source-data")
-                    .child(if self.core.show_raw {
+                    .child(tr(if self.core.show_raw {
                         "Скрыть все данные источника ↑"
                     } else {
                         "Все данные источника ↓"
-                    })
+                    }))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.core.show_raw = !this.core.show_raw;
                         cx.notify();
                     })),
             );
             if self.core.show_raw {
-                card = card.child(
-                    div()
-                        .font_family("Consolas")
-                        .text_xs()
-                        .child(serde_json::to_string_pretty(&item.data).unwrap_or_default()),
-                );
+                card = card.child(div().font_family("Consolas").text_xs().child(tr(
+                    serde_json::to_string_pretty(&item.data).unwrap_or_default(),
+                )));
             }
         }
         if let Some(wiki) = item.data["wikiaUrl"]
@@ -1015,11 +1028,11 @@ impl Nexus {
                 button(theme, false)
                     .id("open-wiki")
                     .on_click(move |_, _, cx| cx.open_url(&wiki))
-                    .child("Открыть в Wiki ↗"),
+                    .child(tr("Открыть в Wiki ↗")),
             );
         }
         card.child(div().h(px(1.)).bg(rgba(theme.border)))
-            .child(div().text_xs().text_color(rgb(theme.muted)).child("Источник: WFCD / warframe-items. Данные сообщества; игровые материалы принадлежат Digital Extremes."))
-            .child(button(theme,false).id("copy-item-name").on_click({let text=item.name.clone();move |_,_,cx|cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))}).child("Скопировать название"))
+            .child(div().text_xs().text_color(rgb(theme.muted)).child(tr("Источник: WFCD / warframe-items. Данные сообщества; игровые материалы принадлежат Digital Extremes.")))
+            .child(button(theme,false).id("copy-item-name").on_click({let text=item.name.clone();move |_,_,cx|cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))}).child(tr("Скопировать название")))
     }
 }

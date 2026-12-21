@@ -1,3 +1,4 @@
+use crate::i18n::child as tr;
 use crate::{
     FocusSearch, GoBack, ICONS, NavigateBack, NavigateForward, Nexus, SECTIONS, ToggleFullscreen,
 };
@@ -30,14 +31,14 @@ impl Nexus {
                         .font_family("Segoe MDL2 Assets")
                         .text_size(px(21.))
                         .text_color(rgb(t.accent))
-                        .child(ICONS[index]),
+                        .child(tr(ICONS[index])),
                 )
                 .when(!collapsed, |el| {
-                    el.child(div().whitespace_nowrap().text_sm().child(if index == 3 {
+                    el.child(div().whitespace_nowrap().text_sm().child(tr(if index == 3 {
                         "Мир"
                     } else {
                         SECTIONS[index]
-                    }))
+                    })))
                 })
                 .tooltip(move |_, cx| cx.new(|_| NavTooltip(SECTIONS[index])).into())
                 .on_click(cx.listener(move |this, _, _, cx| this.navigate(index, cx)))
@@ -62,9 +63,9 @@ impl Nexus {
                         div()
                             .font_family("Segoe MDL2 Assets")
                             .text_size(px(21.))
-                            .child("\u{e700}"),
+                            .child(tr("\u{e700}")),
                     )
-                    .when(!collapsed, |el| el.child("Меню"))
+                    .when(!collapsed, |el| el.child(tr("Меню")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.sidebar_collapsed = !this.sidebar_collapsed;
                         this.save_preferences();
@@ -82,7 +83,7 @@ impl Nexus {
                     .gap_1()
                     .children((0..10).map(nav_button)),
             )
-            .child(nav_button(10));
+            .child(tr(nav_button(10)));
         let header = div()
             .flex()
             .items_center()
@@ -102,13 +103,13 @@ impl Nexus {
                             .gap_2()
                             .text_color(rgb(t.accent))
                             .child(img(self.icon.clone()).size(px(28.)))
-                            .when(!self.compact, |el| el.child("WARFRAME NEXUS")),
+                            .when(!self.compact, |el| el.child(tr("WARFRAME NEXUS"))),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(t.muted))
-                            .child(SECTIONS[self.section]),
+                            .child(tr(SECTIONS[self.section])),
                     ),
             )
             .when(
@@ -122,7 +123,7 @@ impl Nexus {
                             .border_1()
                             .border_color(rgba(t.border))
                             .bg(rgba(t.surface))
-                            .child(self.search.clone()),
+                            .child(tr(self.search.clone())),
                     )
                 },
             )
@@ -130,95 +131,94 @@ impl Nexus {
                 button(t, false)
                     .id("minimize")
                     .px_3()
-                    .child("—")
+                    .child(tr("—"))
                     .on_click(|_, window, _| window.minimize_window()),
             )
             .child(
                 button(t, false)
                     .id("maximize")
                     .px_3()
-                    .child(if window.is_maximized() { "❐" } else { "□" })
+                    .child(tr(if window.is_maximized() { "❐" } else { "□" }))
                     .on_click(|_, window, _| toggle_maximize(window)),
             )
             .child(
                 button(t, false)
                     .id("fullscreen")
                     .px_3()
-                    .child(if window.is_fullscreen() { "↙" } else { "⛶" })
+                    .child(tr(if window.is_fullscreen() { "↙" } else { "⛶" }))
                     .on_click(|_, window, _| window.toggle_fullscreen()),
             )
             .child(
                 button(t, false)
                     .id("close")
                     .px_3()
-                    .child("×")
+                    .child(tr("×"))
                     .on_click(|_, window, _| window.remove_window()),
             );
-        let workspace =
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(header)
-                .when(
-                    self.section != 10 && self.updates.available.is_some(),
-                    |el| {
-                        el.child(
-                            button(t, true)
-                                .id("update-notice")
-                                .child("Доступна новая версия Nexus · открыть обновления →")
-                                .on_click(cx.listener(|this, _, _, cx| this.navigate(10, cx))),
-                        )
-                    },
-                )
-                .when(self.foundry_ready() > 0, |el| {
+        let workspace = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(header)
+            .when(
+                self.section != 10 && self.updates.available.is_some(),
+                |el| {
                     el.child(
                         button(t, true)
-                            .id("foundry-notification")
-                            .text_sm()
-                            .child(format!(
-                                "Кузница: готово {} · открыть →",
-                                self.foundry_ready()
-                            ))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.foundry.filter = 1;
-                                this.open_foundry(cx);
-                            })),
+                            .id("update-notice")
+                            .child(tr("Доступна новая версия Nexus · открыть обновления →"))
+                            .on_click(cx.listener(|this, _, _, cx| this.navigate(10, cx))),
                     )
-                })
-                .child(
-                    div()
-                        .id("content")
-                        .track_scroll(if self.comparison.open {
-                            &self.comparison.outer_scroll
-                        } else if self.core.full_page {
-                            &self.core.full_outer_scroll
-                        } else {
-                            &self.section_scroll[self.section]
-                        })
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .overflow_y_scroll()
-                        .overflow_x_hidden()
-                        .child(
-                            content.with_animation(
-                                ("section-enter", self.transition),
-                                Animation::new(std::time::Duration::from_millis(
-                                    if self.performance { 1 } else { 220 },
-                                ))
-                                .with_easing(gpui::ease_out_quint()),
-                                |el, delta| el.opacity(delta).relative().top(px((1. - delta) * 8.)),
-                            ),
-                        ),
+                },
+            )
+            .when(self.foundry_ready() > 0, |el| {
+                el.child(
+                    button(t, true)
+                        .id("foundry-notification")
+                        .text_sm()
+                        .child(tr(format!(
+                            "Кузница: готово {} · открыть →",
+                            self.foundry_ready()
+                        )))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.foundry.filter = 1;
+                            this.open_foundry(cx);
+                        })),
                 )
-                .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
-                    "NEXUS CORE · {} предметов · Ctrl+K — поиск · F11 — полный экран",
-                    self.core.stats.count
-                )));
+            })
+            .child(
+                div()
+                    .id("content")
+                    .track_scroll(if self.comparison.open {
+                        &self.comparison.outer_scroll
+                    } else if self.core.full_page {
+                        &self.core.full_outer_scroll
+                    } else {
+                        &self.section_scroll[self.section]
+                    })
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .overflow_x_hidden()
+                    .child(tr(content.with_animation(
+                        ("section-enter", self.transition),
+                        Animation::new(std::time::Duration::from_millis(if self.performance {
+                            1
+                        } else {
+                            220
+                        }))
+                        .with_easing(gpui::ease_out_quint()),
+                        |el, delta| el.opacity(delta).relative().top(px((1. - delta) * 8.)),
+                    ))),
+            )
+            .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
+                "NEXUS CORE · {} предметов · Ctrl+K — поиск · F11 — полный экран",
+                self.core.stats.count
+            ))));
         div()
             .id("nexus-root")
             .key_context("Nexus")
@@ -284,7 +284,7 @@ impl gpui::Render for NavTooltip {
             .bg(rgb(0x202832))
             .text_color(rgb(0xf0f2f4))
             .text_sm()
-            .child(self.0)
+            .child(tr(self.0))
     }
 }
 

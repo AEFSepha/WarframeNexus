@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{Div, div, img, prelude::*, px, rgb, rgba};
 use nexus_domain::live::MarketItem;
 use nexus_glass::THEMES;
@@ -31,7 +32,7 @@ impl Nexus {
                     .object_fit(gpui::ObjectFit::Contain),
             );
         } else {
-            visual = visual.child(div().text_xs().text_color(rgb(t.muted)).child("◇"));
+            visual = visual.child(div().text_xs().text_color(rgb(t.muted)).child(tr("◇")));
         }
         visual
     }

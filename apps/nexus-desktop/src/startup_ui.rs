@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{Animation, AnimationExt, Context, Div, Window, div, img, prelude::*, px, rgb, rgba};
 use nexus_data_sync::startup::StartupEvent;
 use nexus_glass::{THEMES, button};
@@ -177,12 +178,12 @@ impl Nexus {
                             .h(px(48.))
                             .window_control_area(gpui::WindowControlArea::Drag)
                             .text_color(rgb(t.accent))
-                            .child("WARFRAME NEXUS"),
+                            .child(tr("WARFRAME NEXUS")),
                     )
                     .child(
                         button(t, false)
                             .id("startup-close")
-                            .child("×")
+                            .child(tr("×"))
                             .on_click(|_, window, _| window.remove_window()),
                     ),
             )
@@ -218,18 +219,23 @@ impl Nexus {
                                         },
                                     ),
                             )
-                            .child(div().text_3xl().text_color(rgb(t.accent)).child("NEXUS"))
+                            .child(
+                                div()
+                                    .text_3xl()
+                                    .text_color(rgb(t.accent))
+                                    .child(tr("NEXUS")),
+                            )
                             .child(
                                 div()
                                     .text_sm()
                                     .text_color(rgb(t.muted))
-                                    .child(self.startup.message(self.core.stats.count > 0)),
+                                    .child(tr(self.startup.message(self.core.stats.count > 0))),
                             )
                             .child(
                                 div()
                                     .text_2xl()
                                     .text_color(rgb(t.accent))
-                                    .child(format!("{percent}%")),
+                                    .child(tr(format!("{percent}%"))),
                             )
                             .child(
                                 div()

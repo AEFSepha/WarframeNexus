@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{Context, Div, Pixels, Point, ScrollHandle, div, prelude::*, rgb};
 use nexus_domain::{catalog::CatalogItem, live::MarketItem};
 use nexus_glass::{THEMES, button, panel};
@@ -292,14 +293,14 @@ impl Nexus {
                 .child(
                     button(t, false)
                         .id("item-back")
-                        .child("← Назад")
+                        .child(tr("← Назад"))
                         .on_click(cx.listener(|this, _, _, cx| this.back_item(cx))),
                 )
                 .child(
                     div()
                         .text_sm()
                         .text_color(rgb(t.muted))
-                        .child("Энциклопедия · полная карточка"),
+                        .child(tr("Энциклопедия · полная карточка")),
                 ),
         );
         root = root.child(
@@ -316,7 +317,7 @@ impl Nexus {
                 .map(|(tab, label)| {
                     button(t, self.core.detail_tab == tab)
                         .id(("item-tab", tab))
-                        .child(label)
+                        .child(tr(label))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.core.detail_tab = tab;
                             this.core.full_scroll.set_offset(Default::default());
@@ -328,14 +329,14 @@ impl Nexus {
         let body = if let Some(item) = &self.core.selected {
             self.item_card(item, true, cx)
         } else {
-            panel(t).w_full().child("Загрузка полной карточки…")
+            panel(t).w_full().child(tr("Загрузка полной карточки…"))
         };
         if let Some(error) = &self.core.error {
             root = root.child(
                 div()
                     .text_sm()
                     .text_color(rgb(t.accent))
-                    .child(error.clone()),
+                    .child(tr(error.clone())),
             );
         }
         root.child(

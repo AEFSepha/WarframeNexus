@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use crate::i18n::child as tr;
+
 mod acquisition_ui;
 mod app_icon;
 mod builds_mods_ui;
@@ -11,6 +13,7 @@ mod editor_boosts_ui;
 mod editor_ui;
 mod editor_upgrades_ui;
 mod foundry_ui;
+mod i18n;
 mod import_ui;
 mod library_ui;
 mod live_ui;
@@ -112,6 +115,8 @@ struct Nexus {
 
 impl Nexus {
     fn new(cx: &mut Context<Self>) -> Self {
+        let preferences = settings_ui::Preferences::load();
+        i18n::select(preferences.language);
         let search = cx.new(|cx| {
             let mut input = search_input::TextInput::new(cx);
             input.clearable = true;
@@ -354,7 +359,6 @@ impl Nexus {
         let subscription = cx.subscribe(&search, |this, _, event: &search_input::Changed, cx| {
             this.query_changed(event.0.clone(), cx)
         });
-        let preferences = settings_ui::Preferences::load();
         let update_source_input = cx.new(|cx| {
             let mut input = search_input::TextInput::new(cx);
             input.placeholder = "Репозиторий GitHub · автор/Nexus".into();
@@ -483,19 +487,19 @@ impl Render for Nexus {
                         div()
                             .text_color(rgb(theme.accent))
                             .text_sm()
-                            .child("NEXUS CORE · ТВОЙ ЛОКАЛЬНЫЙ КАТАЛОГ"),
+                            .child(tr("NEXUS CORE · ТВОЙ ЛОКАЛЬНЫЙ КАТАЛОГ")),
                     )
-                    .child(div().text_3xl().child("Твоя следующая цель — ближе."))
+                    .child(div().text_3xl().child(tr("Твоя следующая цель — ближе.")))
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(theme.muted))
-                            .child(self.startup.status.clone()),
+                            .child(tr(self.startup.status.clone())),
                     )
-                    .child(div().text_color(rgb(theme.muted)).child(format!(
+                    .child(div().text_color(rgb(theme.muted)).child(tr(format!(
                         "{} предметов · {}",
                         self.core.stats.count, self.core.status
-                    )))
+                    ))))
                     .child(
                         div()
                             .flex()
@@ -507,21 +511,26 @@ impl Render for Nexus {
                                         this.navigate(1, cx);
                                         this.search_now(cx);
                                     }))
-                                    .child("Открыть энциклопедию →"),
+                                    .child(tr("Открыть энциклопедию →")),
                             )
                             .child(
                                 button(theme, false)
                                     .id("home-sync")
                                     .on_click(cx.listener(|this, _, _, cx| this.sync_catalog(cx)))
-                                    .child(if self.core.syncing {
+                                    .child(tr(if self.core.syncing {
                                         "Обновление…"
                                     } else {
                                         "Обновить каталог"
-                                    }),
+                                    })),
                             ),
                     )
                     .when_some(self.core.error.clone(), |content, error| {
-                        content.child(div().text_sm().text_color(rgb(theme.accent)).child(error))
+                        content.child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(theme.accent))
+                                .child(tr(error)),
+                        )
                     });
             }
             1 => {
@@ -568,10 +577,10 @@ impl Render for Nexus {
                     6 => "Рецепты, зависимости, цели и таймеры кузницы — этап Nexus Intelligence.",
                     _ => "Локальный помощник с проверяемыми источниками — этап Nexus Companion.",
                 };
-                content = content.child(div().text_2xl().child(SECTIONS[section]))
-                    .child(div().text_color(rgb(theme.accent)).child("Запланировано · раздел ещё не реализован"))
-                    .child(description)
-                    .child("Статус этого окна: технический прототип. Игровые данные и цены здесь пока не загружаются.");
+                content = content.child(div().text_2xl().child(tr(SECTIONS[section])))
+                    .child(div().text_color(rgb(theme.accent)).child(tr("Запланировано · раздел ещё не реализован")))
+                    .child(tr(description))
+                    .child(tr("Статус этого окна: технический прототип. Игровые данные и цены здесь пока не загружаются."));
             }
         }
         if self.core.full_page {

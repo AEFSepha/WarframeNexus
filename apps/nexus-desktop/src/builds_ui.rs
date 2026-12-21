@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{Context, Div, Pixels, Point, div, prelude::*, px, rgb, rgba};
 use nexus_data_sync::{
     Command,
@@ -218,13 +219,13 @@ impl Nexus {
             return self.build_detail_view(cx);
         }
         let t = THEMES[self.theme];
-        let mut root=panel(t).w_full().gap_3().child(div().flex().justify_between().items_center().child(div().text_2xl().child("Билды сообщества"))
-   .child(button(t,false).id("builds-refresh").child(if self.builds.loading{"Загрузка…"}else{"Обновить"}).on_click(cx.listener(|this,_,_,cx|this.builds_load(true,cx)))))
-   .child(div().text_xs().text_color(rgb(t.muted)).child("Источник: Arsenyx · публичные билды игроков. Сначала новые — по дате публикации; обновление старого билда не делает его новым. Авторские пояснения доступны в оригинале."));
+        let mut root=panel(t).w_full().gap_3().child(div().flex().justify_between().items_center().child(div().text_2xl().child(tr("Билды сообщества")))
+   .child(button(t,false).id("builds-refresh").child(tr(if self.builds.loading{"Загрузка…"}else{"Обновить"})).on_click(cx.listener(|this,_,_,cx|this.builds_load(true,cx)))))
+   .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Источник: Arsenyx · публичные билды игроков. Сначала новые — по дате публикации; обновление старого билда не делает его новым. Авторские пояснения доступны в оригинале.")));
         root = root.child(
             button(t, true)
                 .id("my-builds-editor")
-                .child("Открыть конструктор билдов →")
+                .child(tr("Открыть конструктор билдов →"))
                 .on_click(cx.listener(|this, _, _, cx| this.editor_library(cx))),
         );
         if let Some(error) = &self.builds.error {
@@ -232,7 +233,7 @@ impl Nexus {
                 div()
                     .text_sm()
                     .text_color(rgb(t.accent))
-                    .child(error.clone()),
+                    .child(tr(error.clone())),
             );
         }
         let mut sorts = div().flex().flex_wrap().gap_2();
@@ -241,21 +242,21 @@ impl Nexus {
                 button(t, self.builds.query.sort == sort)
                     .id(("build-sort", i))
                     .text_xs()
-                    .child(sort.label())
+                    .child(tr(sort.label()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.builds.query.sort = sort;
                         this.builds_filter(cx);
                     })),
             );
         }
-        root = root.child(sorts);
+        root = root.child(tr(sorts));
         let mut cats = div().flex().flex_wrap().gap_2();
         for (i, (key, label)) in CATEGORIES.into_iter().enumerate() {
             cats = cats.child(
                 button(t, self.builds.query.category == key)
                     .id(("build-category", i))
                     .text_xs()
-                    .child(label)
+                    .child(tr(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.builds.query.category = key.into();
                         this.builds.query.item = None;
@@ -264,7 +265,7 @@ impl Nexus {
                     })),
             );
         }
-        root = root.child(cats);
+        root = root.child(tr(cats));
         root = root.child(
             div()
                 .flex()
@@ -274,7 +275,7 @@ impl Nexus {
                     button(t, self.builds.query.guide)
                         .id("builds-guide")
                         .text_xs()
-                        .child("Только с гайдом")
+                        .child(tr("Только с гайдом"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.builds.query.guide = !this.builds.query.guide;
                             this.builds_filter(cx);
@@ -284,39 +285,39 @@ impl Nexus {
                     button(t, false)
                         .id("builds-provider")
                         .text_xs()
-                        .child("Arsenyx ↗")
+                        .child(tr("Arsenyx ↗"))
                         .on_click(|_, _, cx| cx.open_url("https://www.arsenyx.com/builds")),
                 )
                 .child(
                     button(t, false)
                         .id("builds-overframe")
                         .text_xs()
-                        .child("Overframe · внешний сайт ↗")
+                        .child(tr("Overframe · внешний сайт ↗"))
                         .on_click(|_, _, cx| cx.open_url("https://overframe.gg/builds/")),
                 ),
         );
         root = root.child(div().flex().gap_2().items_center()
-            .child(div().flex_1().min_w_0().border_1().border_color(rgba(t.border)).rounded_lg().child(self.builds_query.clone()))
-            .child(button(t, false).id("builds-find").child("Найти")
+            .child(div().flex_1().min_w_0().border_1().border_color(rgba(t.border)).rounded_lg().child(tr(self.builds_query.clone())))
+            .child(button(t, false).id("builds-find").child(tr("Найти"))
                 .on_click(cx.listener(|this, _, _, cx| this.builds_submit(cx)))))
-            .child(div().text_xs().text_color(rgb(t.muted)).child("Поиск билдов на Arsenyx: Enter или «Найти». Для русского названия снаряжения используй поле ниже."));
+            .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Поиск билдов на Arsenyx: Enter или «Найти». Для русского названия снаряжения используй поле ниже.")));
         root = root.child(
             div()
                 .border_1()
                 .border_color(rgba(t.border))
                 .rounded_lg()
-                .child(self.builds_input.clone()),
+                .child(tr(self.builds_input.clone())),
         );
         if let Some(error) = &self.builds.picker_error {
-            root = root.child(div().text_xs().child(error.clone()));
+            root = root.child(div().text_xs().child(tr(error.clone())));
         }
         if !self.builds.picker_query.trim().is_empty() {
             if self.builds.items.is_empty() {
-                root=root.child(div().text_xs().text_color(rgb(t.muted)).child("Поиск снаряжения в локальной базе · до 16 результатов. Название билда и автор здесь не ищутся."));
+                root=root.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Поиск снаряжения в локальной базе · до 16 результатов. Название билда и автор здесь не ищутся.")));
             }
             for (i, item) in self.builds.items.iter().enumerate() {
                 let id = item.id.clone();
-                let name = if item.name_ru.is_empty() {
+                let name = if crate::i18n::is_english() || item.name_ru.is_empty() {
                     item.name.clone()
                 } else {
                     item.name_ru.clone()
@@ -328,9 +329,9 @@ impl Nexus {
                         .flex()
                         .items_center()
                         .gap_3()
-                        .child(self.item_image(&item.id, 48.))
+                        .child(tr(self.item_image(&item.id, 48.)))
                         .text_xs()
-                        .child(format!("{name} · {} → билды", item.name))
+                        .child(tr(format!("{name} · {} → билды", item.name)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.builds.query.item = Some(id.clone());
                             this.builds.item_label = Some(selected.clone());
@@ -350,15 +351,15 @@ impl Nexus {
                     .flex()
                     .gap_2()
                     .items_center()
-                    .child(format!(
+                    .child(tr(format!(
                         "Предмет: {}",
                         self.builds.item_label.as_deref().unwrap_or(item)
-                    ))
+                    )))
                     .child(
                         button(t, false)
                             .id("build-clear-item")
                             .text_xs()
-                            .child("Все предметы")
+                            .child(tr("Все предметы"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.builds.query.item = None;
                                 this.builds.item_label = None;
@@ -368,7 +369,7 @@ impl Nexus {
             );
         }
         let Some(snapshot) = &self.builds.snapshot else {
-            return root.child(if self.builds.loading {
+            return root.child(tr(if self.builds.loading {
                 if self.builds.query.search.is_empty() {
                     "Загружаем публичные билды…"
                 } else {
@@ -376,20 +377,20 @@ impl Nexus {
                 }
             } else {
                 "Список не загружен. Повторите обновление."
-            });
+            }));
         };
         let page = &snapshot.data;
         let pages = page.total.div_ceil(page.limit).max(1);
-        root = root.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+        root = root.child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
             "{} билдов · страница {} / {} · снимок {} · возраст {} с",
             page.total,
             page.page,
             pages,
             display_date(snapshot.fetched_at * 1000),
             now().saturating_sub(snapshot.fetched_at)
-        )));
+        ))));
         if page.builds.is_empty() {
-            root = root.child("Публичных билдов с такими фильтрами нет.");
+            root = root.child(tr("Публичных билдов с такими фильтрами нет."));
         }
         for (i, b) in page.builds.iter().enumerate() {
             let slug = b.slug.clone();
@@ -398,14 +399,14 @@ impl Nexus {
                     panel(t)
                         .p_4()
                         .gap_2()
-                        .child(self.item_image(&b.item_id, 80.))
+                        .child(tr(self.item_image(&b.item_id, 80.)))
                         .child(
                             div()
                                 .text_lg()
                                 .text_color(rgb(t.accent))
                                 .child(b.title.clone()),
                         )
-                        .child(format!(
+                        .child(tr(format!(
                             "{} · {}{}",
                             b.item_name,
                             b.author,
@@ -413,25 +414,25 @@ impl Nexus {
                                 .as_ref()
                                 .map(|n| format!(" · {n}"))
                                 .unwrap_or_default()
-                        ))
-                        .child(div().text_sm().child(format!(
+                        )))
+                        .child(div().text_sm().child(tr(format!(
                             "Опубликован: {} · обновлён: {}",
                             display_date(b.created_ms),
                             display_date(b.updated_ms)
-                        )))
-                        .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                        ))))
+                        .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
                             "Форм: {} · голосов: {} · просмотров: {}{}{}",
                             b.forma,
                             b.likes,
                             b.views,
                             if b.guide { " · есть гайд" } else { "" },
                             if b.shards { " · осколки" } else { "" }
-                        )))
+                        ))))
                         .child(
                             button(t, true)
                                 .id(("build-open", i))
                                 .active(|style| style.opacity(0.72))
-                                .child("Открыть билд →")
+                                .child(tr("Открыть билд →"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.build_open(slug.clone(), cx)
                                 })),
@@ -442,12 +443,12 @@ impl Nexus {
             .flex()
             .gap_2()
             .items_center()
-            .child(format!("Страница {} / {}", page.page, pages));
+            .child(tr(format!("Страница {} / {}", page.page, pages)));
         if page.page > 1 {
             paging = paging.child(
                 button(t, false)
                     .id("builds-prev")
-                    .child("← Назад")
+                    .child(tr("← Назад"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.builds.query.page -= 1;
                         this.builds.snapshot = None;
@@ -460,7 +461,7 @@ impl Nexus {
             paging = paging.child(
                 button(t, false)
                     .id("builds-next")
-                    .child("Далее →")
+                    .child(tr("Далее →"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.builds.query.page += 1;
                         this.builds.snapshot = None;
@@ -469,7 +470,7 @@ impl Nexus {
                     })),
             );
         }
-        root.child(paging).child(div().text_xs().text_color(rgb(t.muted)).child("Сортировка применяется ко всей выдаче источника. Дата публикации указана по времени создания билда на сайте; отдельное время открытия публичного доступа источник не сообщает. При новых публикациях страницы могут сдвигаться. Overframe открывается отдельно."))
+        root.child(tr(paging)).child(div().text_xs().text_color(rgb(t.muted)).child(tr("Сортировка применяется ко всей выдаче источника. Дата публикации указана по времени создания билда на сайте; отдельное время открытия публичного доступа источник не сообщает. При новых публикациях страницы могут сдвигаться. Overframe открывается отдельно.")))
     }
     fn build_detail_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
@@ -481,14 +482,14 @@ impl Nexus {
                 button(t, false)
                     .id("build-back")
                     .text_xs()
-                    .child("← Назад")
+                    .child(tr("← Назад"))
                     .on_click(cx.listener(|this, _, _, cx| this.build_back(cx))),
             )
             .child(
                 button(t, false)
                     .id("build-detail-refresh")
                     .text_xs()
-                    .child("Обновить билд")
+                    .child(tr("Обновить билд"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(slug) = this.builds.slug.clone() {
                             this.builds.detail_generation += 1;
@@ -516,19 +517,19 @@ impl Nexus {
                         button(t, false)
                             .id("build-original")
                             .text_xs()
-                            .child("Оригинал и гайд ↗")
+                            .child(tr("Оригинал и гайд ↗"))
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     )
                 },
             );
         if let Some(d) = &self.builds.detail {
-            actions = actions.child(self.item_image(&d.data.summary.item_id, 72.));
+            actions = actions.child(tr(self.item_image(&d.data.summary.item_id, 72.)));
             let id = d.data.summary.item_id.clone();
             actions = actions.child(
                 button(t, false)
                     .id("build-item-details")
                     .text_xs()
-                    .child("Предмет в энциклопедии →")
+                    .child(tr("Предмет в энциклопедии →"))
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.open_full_item(id.clone(), cx)),
                     ),
@@ -538,19 +539,19 @@ impl Nexus {
             button(t, true)
                 .id("edit-community-copy")
                 .text_xs()
-                .child("Редактировать копию →")
+                .child(tr("Редактировать копию →"))
                 .on_click(cx.listener(|this, _, _, cx| this.editor_from_community(cx))),
         );
         let mut root = panel(t).p_4().gap_2().w_full().child(actions);
         if let Some(error) = &self.builds.detail_error {
-            root = root.child(div().text_color(rgb(t.accent)).child(error.clone()));
+            root = root.child(div().text_color(rgb(t.accent)).child(tr(error.clone())));
         }
         let Some(snapshot) = &self.builds.detail else {
-            return root.child(if self.builds.detail_loading {
+            return root.child(tr(if self.builds.detail_loading {
                 "Загружаем состав билда…"
             } else {
                 "Конфигурация недоступна. Можно открыть оригинал."
-            });
+            }));
         };
         let d = &snapshot.data;
         let b = &d.summary;
@@ -558,23 +559,23 @@ impl Nexus {
             .child(
                 div()
                     .text_xl()
-                    .child(format!("УЛУЧШЕНИЯ: {}", b.item_name.to_uppercase())),
+                    .child(tr(format!("УЛУЧШЕНИЯ: {}", b.item_name.to_uppercase()))),
             )
             .child(div().text_sm().child(b.title.clone()))
-            .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+            .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
                 "{} · {} · Форм: {} · голосов: {}",
                 b.item_name, b.author, b.forma, b.likes
-            )))
+            ))))
             .child(
                 div()
                     .text_size(px(11.))
                     .text_color(rgb(t.muted))
-                    .child(format!(
+                    .child(tr(format!(
                         "Опубликован: {} · обновлён: {} · Arsenyx, снимок {}",
                         display_date(b.created_ms),
                         display_date(b.updated_ms),
                         display_date(snapshot.fetched_at * 1000)
-                    )),
+                    ))),
             );
         let variants = d.config["variants"].as_array().filter(|v| !v.is_empty());
         if let Some(variants) = variants {
@@ -585,7 +586,7 @@ impl Nexus {
                     button(t, self.builds.variant == i)
                         .id(("build-variant", i))
                         .text_xs()
-                        .child(format!("КОНФИГУРАЦИЯ {} · {label}", i + 1))
+                        .child(tr(format!("КОНФИГУРАЦИЯ {} · {label}", i + 1)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.builds.variant = i;
                             this.builds.hovered_mod = None;
@@ -594,7 +595,7 @@ impl Nexus {
                         })),
                 );
             }
-            root = root.child(tabs);
+            root = root.child(tr(tabs));
         } else {
             root = root.child(
                 div()
@@ -603,7 +604,7 @@ impl Nexus {
                     .pb_2()
                     .border_b_1()
                     .border_color(rgb(t.accent))
-                    .child("КОНФИГУРАЦИЯ A"),
+                    .child(tr("КОНФИГУРАЦИЯ A")),
             );
         }
         let variant = variants
@@ -622,9 +623,9 @@ impl Nexus {
             .and_then(Value::as_array)
             .filter(|s| !s.is_empty())
         {
-            root = root.child(div().text_lg().child("Осколки Архонта"));
+            root = root.child(div().text_lg().child(tr("Осколки Архонта")));
             for s in shards.iter().filter(|s| !s.is_null()).take(16) {
-                root = root.child(format!(
+                root = root.child(tr(format!(
                     "{} · {}{}",
                     value(s, "color"),
                     value(s, "stat"),
@@ -633,28 +634,28 @@ impl Nexus {
                     } else {
                         ""
                     }
-                ));
+                )));
             }
         }
         if let Some(abilities) = variant["helminth"].as_object().filter(|m| !m.is_empty()) {
-            root = root.child(div().text_lg().child("Гельминт"));
+            root = root.child(div().text_lg().child(tr("Гельминт")));
             for (slot, a) in abilities.iter().take(8) {
-                root = root.child(format!(
+                root = root.child(tr(format!(
                     "Слот {slot}: {} · {}",
                     value(a, "name"),
                     value(a, "source")
-                ));
+                )));
             }
         }
         if variant["incarnonEnabled"].as_bool() == Some(true) {
-            root = root.child(div().text_lg().child("Инкарнон"));
+            root = root.child(div().text_lg().child(tr("Инкарнон")));
             if let Some(perks) = variant["incarnonPerks"].as_array() {
                 for (i, p) in perks.iter().enumerate().take(8) {
-                    root = root.child(format!(
+                    root = root.child(tr(format!(
                         "Эволюция {}: {}",
                         i + 1,
                         p.as_str().unwrap_or("не выбрана")
-                    ));
+                    )));
                 }
             }
         }
@@ -664,9 +665,9 @@ impl Nexus {
             ("deploymentContext", "Контекст"),
         ] {
             if let Some(s) = variant[key].as_str() {
-                root = root.child(format!("{label}: {s}"));
+                root = root.child(tr(format!("{label}: {s}")));
             }
         }
-        root.child(div().text_xs().text_color(rgb(t.muted)).child("Варианты и дополнительные условия могут содержать особенности, которые этот просмотр ещё не интерпретирует. Полный авторский гайд и актуальная конфигурация доступны по ссылке на оригинал."))
+        root.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Варианты и дополнительные условия могут содержать особенности, которые этот просмотр ещё не интерпретирует. Полный авторский гайд и актуальная конфигурация доступны по ссылке на оригинал.")))
     }
 }

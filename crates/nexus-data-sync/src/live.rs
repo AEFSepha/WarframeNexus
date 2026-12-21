@@ -42,6 +42,7 @@ pub enum LiveCommand {
     },
     World {
         force: bool,
+        language: &'static str,
     },
     RelicSearch {
         generation: u64,
@@ -76,7 +77,10 @@ pub enum LiveEvent {
         generation: u64,
         item: Option<MarketItem>,
     },
-    World(Snapshot<Value>),
+    World {
+        language: &'static str,
+        snapshot: Snapshot<Value>,
+    },
     RelicResults {
         generation: u64,
         items: Vec<CatalogItem>,
@@ -137,6 +141,7 @@ pub struct Service {
     pub(crate) http: Http,
     manifest: Arc<Mutex<()>>,
     world: Arc<Mutex<()>>,
+    world_en: Arc<Mutex<()>>,
     pub(crate) orders: Arc<Mutex<()>>,
     pub(crate) price_generation: Arc<AtomicU64>,
 }
@@ -147,6 +152,7 @@ impl Service {
             http,
             manifest: Arc::default(),
             world: Arc::default(),
+            world_en: Arc::default(),
             orders: Arc::default(),
             price_generation: Arc::default(),
         }
@@ -170,7 +176,7 @@ impl Service {
         let (op, generation) = match &command {
             LiveCommand::RewardPrices { .. } => unreachable!(),
             LiveCommand::Manifest { .. } => ("manifest", None),
-            LiveCommand::World { .. } => ("world", None),
+            LiveCommand::World { language, .. } => ("world", Some(u64::from(*language == "en"))),
             LiveCommand::MarketSearch { generation, .. } => ("market-search", Some(*generation)),
             LiveCommand::Orders { generation, .. } => ("orders", Some(*generation)),
             LiveCommand::Link { generation, .. } => ("link", Some(*generation)),
@@ -266,27 +272,39 @@ impl Service {
                         });
                     }
                 }
-                LiveCommand::World { force } => {
-                    let Ok(_guard) = self.world.try_lock() else {
+                LiveCommand::World { force, language } => {
+                    let language = if language == "en" { "en" } else { "ru" };
+                    let key = world_cache_key(language);
+                    let lock = if language == "en" {
+                        &self.world_en
+                    } else {
+                        &self.world
+                    };
+                    let Ok(_guard) = lock.try_lock() else {
                         return Ok(());
                     };
-                    let old = self.db.cached::<Value>("world:pc").await?;
+                    let old = self.db.cached::<Value>(key).await?;
                     if let Some(old) = &old {
-                        emit(LiveEvent::World(old.clone()));
+                        emit(LiveEvent::World {
+                            language,
+                            snapshot: old.clone(),
+                        });
                     }
                     if force || old.as_ref().is_none_or(|s| s.stale(now(), 60)) {
                         let data = parse_world(
                             &self
                                 .http
-                                .get("https://api.warframestat.us/pc?language=ru")
+                                .get(&format!(
+                                    "https://api.warframestat.us/pc?language={language}"
+                                ))
                                 .await?,
                         )?;
                         let snapshot = Snapshot {
                             fetched_at: now(),
                             data,
                         };
-                        self.db.cache("world:pc", &snapshot).await?;
-                        emit(LiveEvent::World(snapshot));
+                        self.db.cache(key, &snapshot).await?;
+                        emit(LiveEvent::World { language, snapshot });
                     }
                 }
                 LiveCommand::RelicSearch {
@@ -314,9 +332,25 @@ impl Service {
         }
     }
 }
+/// Preserve the existing Russian cache while keeping English snapshots separate.
+pub(crate) fn world_cache_key(language: &str) -> &'static str {
+    if language == "en" {
+        "world:pc:en"
+    } else {
+        "world:pc"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn world_languages_keep_separate_cache_keys() {
+        assert_eq!(world_cache_key("ru"), "world:pc");
+        assert_eq!(world_cache_key("en"), "world:pc:en");
+        assert_ne!(world_cache_key("en"), world_cache_key("ru"));
+        assert_eq!(world_cache_key("unknown"), "world:pc");
+    }
     #[test]
     fn rejects_bad_envelopes_and_preserves_empty_orders() {
         assert!(parse_manifest(br#"{"data":[],"error":null}"#).is_err());

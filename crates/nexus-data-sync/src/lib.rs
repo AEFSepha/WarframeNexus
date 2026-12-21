@@ -81,6 +81,7 @@ pub enum Command {
     },
 }
 pub enum Event {
+    DisplayNames(Vec<(String, String)>),
     Library {
         state: nexus_database::library::LibraryShortcuts,
         favorite_finished: bool,
@@ -350,6 +351,16 @@ pub fn start(
     tokio::sync::mpsc::UnboundedSender<Command>,
     mpsc::Receiver<Event>,
 ) {
+    start_with_language(data_dir, "ru")
+}
+
+pub fn start_with_language(
+    data_dir: PathBuf,
+    language: &'static str,
+) -> (
+    tokio::sync::mpsc::UnboundedSender<Command>,
+    mpsc::Receiver<Event>,
+) {
     let (commands, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     let (events, output) = mpsc::channel();
     std::thread::Builder::new()
@@ -370,6 +381,9 @@ pub fn start(
                         .with_images(data_dir.clone());
                     let stats = db.stats().await?;
                     let _ = events.send(Event::Ready(stats));
+                    if let Ok(names) = db.display_names().await {
+                        let _ = events.send(Event::DisplayNames(names));
+                    }
                     let syncing = Arc::new(AtomicBool::new(true));
                     tokio::spawn(startup::run(
                         db.clone(),
@@ -380,6 +394,7 @@ pub fn start(
                         events.clone(),
                         syncing.clone(),
                         std::env::var("NEXUS_STARTUP_OFFLINE").as_deref() == Ok("1"),
+                        language,
                     ));
                     let thumbnails = media::start_queue(
                         db.clone(),
@@ -600,6 +615,9 @@ fn spawn_sync(db: Database, http: Http, events: mpsc::Sender<Event>, syncing: Ar
         match result {
             Ok(stats) => {
                 let _ = events.send(Event::Synced(stats));
+                if let Ok(names) = db.display_names().await {
+                    let _ = events.send(Event::DisplayNames(names));
+                }
             }
             Err(e) => {
                 let _ = events.send(Event::Error {

@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{Context, Div, div, prelude::*, px, rgb};
 use nexus_data_sync::{
     Command,
@@ -186,7 +187,9 @@ impl Nexus {
             LiveEvent::Link { generation, item } if generation == self.core.detail_generation => {
                 self.core.market_link = item;
             }
-            LiveEvent::World(snapshot) => {
+            LiveEvent::World { language, snapshot }
+                if language == crate::i18n::choose("ru", "en") =>
+            {
                 self.live.world_loading = snapshot.stale(now(), 60);
                 self.live.world = Some(snapshot);
             }
@@ -214,7 +217,7 @@ impl Nexus {
                 generation,
                 message,
             } => match operation {
-                "world" => {
+                "world" if generation == Some(u64::from(crate::i18n::is_english())) => {
                     self.live.world_loading = false;
                     self.live.world_error = Some(message);
                 }
@@ -278,7 +281,10 @@ impl Nexus {
         self.live.world_loading = true;
         self.live.world_error = None;
         self.live.world_attempt = now();
-        self.live_send(LiveCommand::World { force });
+        self.live_send(LiveCommand::World {
+            force,
+            language: crate::i18n::choose("ru", "en"),
+        });
         cx.notify();
     }
     pub fn link_selected(&mut self) {
@@ -347,24 +353,24 @@ impl Nexus {
                     .items_center()
                     .child(
                         div()
-                            .child(div().text_2xl().child("Warframe Market"))
-                            .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
-                                    "Публичные ордера · каталог {}",
-                                    self.live
-                                        .manifest_time
-                                        .map(age)
-                                        .unwrap_or_else(|| "ещё не загружен".into())
-                                ))),
+                            .child(div().text_2xl().child(tr("Warframe Market")))
+                            .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
+                                        "Публичные ордера · каталог {}",
+                                        self.live
+                                            .manifest_time
+                                            .map(age)
+                                            .unwrap_or_else(|| "ещё не загружен".into())
+                                    )))),
                     )
                     .child(
                         button(t, false)
                             .id("market-manifest-refresh")
                             .on_click(cx.listener(|this, _, _, cx| this.refresh_manifest(true, cx)))
-                            .child(if self.live.market_loading {
+                            .child(tr(if self.live.market_loading {
                                 "Загрузка…"
                             } else {
                                 "Обновить каталог"
-                            }),
+                            })),
                     ),
             )
             .child(
@@ -378,7 +384,7 @@ impl Nexus {
                             .rounded_lg()
                             .border_1()
                             .border_color(gpui::rgba(t.border))
-                            .child(self.market_input.clone()),
+                            .child(tr(self.market_input.clone())),
                     )
                     .child(
                         button(t, false)
@@ -388,7 +394,7 @@ impl Nexus {
                                 this.live.orders = None;
                                 this.refresh_orders(false, cx);
                             }))
-                            .child(format!("Платформа: {}", PLATFORMS[self.live.platform])),
+                            .child(tr(format!("Платформа: {}", PLATFORMS[self.live.platform]))),
                     )
                     .child(
                         button(t, self.live.crossplay)
@@ -398,7 +404,7 @@ impl Nexus {
                                 this.live.orders = None;
                                 this.refresh_orders(false, cx);
                             }))
-                            .child("Crossplay"),
+                            .child(tr("Crossplay")),
                     ),
             );
         if let Some(e) = &self.live.market_error {
@@ -406,12 +412,14 @@ impl Nexus {
                 div()
                     .text_sm()
                     .text_color(rgb(t.accent))
-                    .child(format!("{e} · Сохранённые данные доступны ниже.")),
+                    .child(tr(format!("{e} · Сохранённые данные доступны ниже."))),
             );
         }
         let mut list = div().flex().flex_col().gap_2();
         if self.live.market_items.is_empty() {
-            list = list.child("Нет результатов. Дождитесь каталога или измените запрос.");
+            list = list.child(tr(
+                "Нет результатов. Дождитесь каталога или измените запрос.",
+            ));
         }
         for (index, item) in self.live.market_items.iter().take(48).enumerate() {
             let item = item.clone();
@@ -430,128 +438,128 @@ impl Nexus {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(self.item_image(&crate::media_ui::market_image_key(&item), 48.))
+                .child(tr(
+                    self.item_image(&crate::media_ui::market_image_key(&item), 48.)
+                ))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .child(item.name().to_owned())
+                        .child(tr(
+                            crate::i18n::choose(item.name(), item.english()).to_owned()
+                        ))
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(rgb(t.muted))
-                                .child(item.english().to_owned()),
+                                .child(tr(item.english().to_owned())),
                         ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.market_open(item.clone(), cx))),
             );
         }
-        list =
-            list.child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .when(self.live.market_offset > 0, |r| {
-                        r.child(button(t, false).id("market-prev").child("←").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.live.market_offset =
-                                    this.live.market_offset.saturating_sub(48);
-                                this.market_search_now(cx);
-                            }),
-                        ))
-                    })
-                    .child(format!("{}", self.live.market_offset / 48 + 1))
-                    .when(self.live.market_items.len() > 48, |r| {
-                        r.child(button(t, false).id("market-next").child("→").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.live.market_offset += 48;
-                                this.market_search_now(cx);
-                            }),
-                        ))
-                    }),
-            );
+        list = list.child(
+            div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .when(self.live.market_offset > 0, |r| {
+                    r.child(button(t, false).id("market-prev").child(tr("←")).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.live.market_offset = this.live.market_offset.saturating_sub(48);
+                            this.market_search_now(cx);
+                        }),
+                    ))
+                })
+                .child(tr(format!("{}", self.live.market_offset / 48 + 1)))
+                .when(self.live.market_items.len() > 48, |r| {
+                    r.child(button(t, false).id("market-next").child(tr("→")).on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.live.market_offset += 48;
+                            this.market_search_now(cx);
+                        }),
+                    ))
+                }),
+        );
         let mut details = div().flex().flex_col().gap_3();
         if let Some(item) = &self.live.market_item {
-            details = details
-                .child(self.item_image(&crate::media_ui::market_image_key(item), 112.))
-                .child(
-                    div()
-                        .text_xl()
-                        .text_color(rgb(t.accent))
-                        .child(item.name().to_owned()),
-                )
-                .child(div().text_xs().child(item.english().to_owned()))
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .flex_wrap()
-                        .child(
-                            button(t, false)
-                                .id("market-orders-refresh")
-                                .child(if self.live.orders_loading {
-                                    "Обновление…"
-                                } else {
-                                    "Обновить ордера"
-                                })
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.refresh_orders(true, cx)),
-                                ),
-                        )
-                        .child(
-                            button(t, false)
-                                .id("market-status")
-                                .child(
-                                    ["Все статусы", "Онлайн + в игре", "Только в игре"]
-                                        [self.live.status],
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.live.status = (this.live.status + 1) % 3;
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            button(t, false)
-                                .id("market-side")
-                                .child(["Покупка и продажа", "Продажа", "Покупка"][self.live.side])
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.live.side = (this.live.side + 1) % 3;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .children(self.market_filters.iter().enumerate().map(|(i, input)| {
+            details =
+                details
+                    .child(tr(
+                        self.item_image(&crate::media_ui::market_image_key(item), 112.)
+                    ))
+                    .child(div().text_xl().text_color(rgb(t.accent)).child(tr(
+                        crate::i18n::choose(item.name(), item.english()).to_owned(),
+                    )))
+                    .child(div().text_xs().child(tr(item.english().to_owned())))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(
+                                button(t, false)
+                                    .id("market-orders-refresh")
+                                    .child(tr(if self.live.orders_loading {
+                                        "Обновление…"
+                                    } else {
+                                        "Обновить ордера"
+                                    }))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.refresh_orders(true, cx)),
+                                    ),
+                            )
+                            .child(
+                                button(t, false)
+                                    .id("market-status")
+                                    .child(tr(["Все статусы", "Онлайн + в игре", "Только в игре"]
+                                        [self.live.status]))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.status = (this.live.status + 1) % 3;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                button(t, false)
+                                    .id("market-side")
+                                    .child(tr(
+                                        ["Покупка и продажа", "Продажа", "Покупка"][self.live.side]
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.side = (this.live.side + 1) % 3;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(div().flex().gap_2().children(
+                        self.market_filters.iter().enumerate().map(|(i, input)| {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(
-                                    div().text_xs().child(
-                                        ["Цена от", "Цена до", "Количество от", "Ранг ="][i],
-                                    ),
-                                )
+                                .child(div().text_xs().child(tr([
+                                    "Цена от",
+                                    "Цена до",
+                                    "Количество от",
+                                    "Ранг =",
+                                ][i])))
                                 .child(
                                     div()
                                         .border_1()
                                         .border_color(gpui::rgba(t.border))
                                         .rounded_lg()
-                                        .child(input.clone()),
+                                        .child(tr(input.clone())),
                                 )
-                        })),
-                );
+                        }),
+                    ));
             if let Some(snapshot) = &self.live.orders {
                 let stale = snapshot.stale(now(), 60);
                 details = details.child(
                     div()
                         .text_sm()
                         .text_color(rgb(if stale { t.accent } else { t.muted }))
-                        .child(format!(
+                        .child(tr(format!(
                             "{} · {} · {} · Crossplay {}",
                             if stale {
                                 "Кеш устарел — обновите ордера"
@@ -565,10 +573,10 @@ impl Nexus {
                             } else {
                                 "выкл."
                             }
-                        )),
+                        ))),
                 );
                 match self.order_filter() {
-                    Err(e) => details = details.child(e),
+                    Err(e) => details = details.child(tr(e)),
                     Ok(filter) => {
                         let mut orders: Vec<_> =
                             snapshot.data.iter().filter(|o| filter.matches(o)).collect();
@@ -585,11 +593,11 @@ impl Nexus {
                         let price = |p: Option<u64>| {
                             p.map(|n| format!("{n} p")).unwrap_or_else(|| "—".into())
                         };
-                        details=details.child(div().text_sm().child(format!("Продажа от {} · Покупка до {} · {} предложений",price(summary.min_sell),price(summary.max_buy),summary.count)))
-                            .child(div().text_xs().text_color(rgb(t.muted)).child(format!("Медиана продаж: {} · Средняя: {}",summary.median_sell.map(|p|format!("{p:.1} p")).unwrap_or_else(||"—".into()),summary.mean_sell.map(|p|format!("{p:.1} p")).unwrap_or_else(||"—".into()))))
-                            .child(div().text_xs().text_color(rgb(t.muted)).child("Цены выставленных ордеров, не завершённых сделок. Варианты и количество за сделку указаны в строке. Трейд доступен по правилам платформы и Crossplay."));
+                        details=details.child(div().text_sm().child(tr(format!("Продажа от {} · Покупка до {} · {} предложений",price(summary.min_sell),price(summary.max_buy),summary.count))))
+                            .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!("Медиана продаж: {} · Средняя: {}",summary.median_sell.map(|p|format!("{p:.1} p")).unwrap_or_else(||"—".into()),summary.mean_sell.map(|p|format!("{p:.1} p")).unwrap_or_else(||"—".into())))))
+                            .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Цены выставленных ордеров, не завершённых сделок. Варианты и количество за сделку указаны в строке. Трейд доступен по правилам платформы и Crossplay.")));
                         if orders.is_empty() {
-                            details = details.child("По этим фильтрам предложений нет.");
+                            details = details.child(tr("По этим фильтрам предложений нет."));
                         }
                         details = details.child(
                             div()
@@ -597,10 +605,10 @@ impl Nexus {
                                 .gap_2()
                                 .text_xs()
                                 .text_color(rgb(t.muted))
-                                .child(div().w(px(90.)).child("Ордер"))
-                                .child(div().w(px(75.)).child("Платина"))
-                                .child(div().w(px(60.)).child("Кол-во"))
-                                .child(div().flex_1().child("Игрок · статус / варианты")),
+                                .child(div().w(px(90.)).child(tr("Ордер")))
+                                .child(div().w(px(75.)).child(tr("Платина")))
+                                .child(div().w(px(60.)).child(tr("Кол-во")))
+                                .child(div().flex_1().child(tr("Игрок · статус / варианты"))),
                         );
                         for (index, order) in orders.iter().take(100).enumerate() {
                             let text = whisper(item, order);
@@ -641,25 +649,25 @@ impl Nexus {
                                             .flex()
                                             .gap_2()
                                             .items_center()
-                                            .child(div().w(px(90.)).text_sm().child(
+                                            .child(div().w(px(90.)).text_sm().child(tr(
                                                 if order.side == "sell" {
                                                     "Продажа"
                                                 } else {
                                                     "Покупка"
                                                 },
-                                            ))
+                                            )))
                                             .child(
                                                 div()
                                                     .w(px(75.))
                                                     .text_sm()
                                                     .text_color(rgb(t.accent))
-                                                    .child(order.platinum.to_string()),
+                                                    .child(tr(order.platinum.to_string())),
                                             )
                                             .child(
                                                 div()
                                                     .w(px(60.))
                                                     .text_sm()
-                                                    .child(order.quantity.to_string()),
+                                                    .child(tr(order.quantity.to_string())),
                                             )
                                             .child(
                                                 div()
@@ -677,19 +685,19 @@ impl Nexus {
                                             .justify_between()
                                             .items_center()
                                             .child(div().text_xs().text_color(rgb(t.muted)).child(
-                                                format!(
+                                                tr(format!(
                                                     "{} · {} · за сделку {}{}",
                                                     order.user.status,
                                                     order.user.platform,
                                                     order.per_trade.unwrap_or(1),
                                                     variants
-                                                ),
+                                                )),
                                             ))
                                             .child(
                                                 button(t, false)
                                                     .id(("copy-whisper", index))
                                                     .text_xs()
-                                                    .child("Копировать /w")
+                                                    .child(tr("Копировать /w"))
                                                     .on_click(move |_, _, cx| {
                                                         cx.write_to_clipboard(
                                                             gpui::ClipboardItem::new_string(
@@ -702,28 +710,30 @@ impl Nexus {
                             );
                         }
                         if orders.len() > 100 {
-                            details = details.child(
+                            details = details.child(tr(
                                 "Показаны первые 100 ордеров. Уточните фильтры для остальных.",
-                            );
+                            ));
                         }
                     }
                 }
             } else {
-                details = details.child(if self.live.orders_loading {
+                details = details.child(tr(if self.live.orders_loading {
                     "Загрузка реальных ордеров…"
                 } else {
                     "Ордеров пока нет в кеше."
-                });
+                }));
             }
             let url = format!("https://warframe.market/items/{}", item.slug);
             details = details.child(
                 button(t, false)
                     .id("market-browser")
-                    .child("Открыть на warframe.market ↗")
+                    .child(tr("Открыть на warframe.market ↗"))
                     .on_click(move |_, _, cx| cx.open_url(&url)),
             );
         } else {
-            details = details.child("Выберите предмет слева — появятся реальные ордера и фильтры.");
+            details = details.child(tr(
+                "Выберите предмет слева — появятся реальные ордера и фильтры.",
+            ));
         }
         root.child(
             div()
@@ -759,15 +769,15 @@ impl Nexus {
                 .flex()
                 .justify_between()
                 .items_center()
-                .child(div().text_2xl().child("Состояние мира · PC"))
+                .child(div().text_2xl().child(tr("Состояние мира · PC")))
                 .child(
                     button(t, false)
                         .id("world-refresh")
-                        .child(if self.live.world_loading {
+                        .child(tr(if self.live.world_loading {
                             "Обновление…"
                         } else {
                             "Обновить мир"
-                        })
+                        }))
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_world(true, cx))),
                 ),
         );
@@ -776,11 +786,11 @@ impl Nexus {
                 div()
                     .text_sm()
                     .text_color(rgb(t.accent))
-                    .child(format!("{e} · Показан последний сохранённый снимок.")),
+                    .child(tr(format!("{e} · Показан последний сохранённый снимок."))),
             );
         }
         let Some(snapshot) = &self.live.world else {
-            return root.child("Загрузка Worldstate… Сохранённого снимка пока нет.");
+            return root.child(tr("Загрузка Worldstate… Сохранённого снимка пока нет."));
         };
         let data = &snapshot.data;
         let server = data["timestamp"].as_str().and_then(timestamp);
@@ -789,7 +799,7 @@ impl Nexus {
             div()
                 .text_sm()
                 .text_color(rgb(if stale { t.accent } else { t.muted }))
-                .child(format!(
+                .child(tr(format!(
                     "{} · загружено {} · время источника {}",
                     if stale {
                         "Устаревший снимок — активность не подтверждена"
@@ -798,7 +808,7 @@ impl Nexus {
                     },
                     age(snapshot.fetched_at),
                     string(data, "timestamp")
-                )),
+                ))),
         );
         let mut cycles = div().flex().flex_wrap().gap_3();
         for (key, label) in [
@@ -817,8 +827,8 @@ impl Nexus {
                         .w(px(230.))
                         .p_3()
                         .gap_2()
-                        .child(div().text_lg().child(label))
-                        .child(div().text_color(rgb(t.accent)).child(if active {
+                        .child(div().text_lg().child(tr(label)))
+                        .child(div().text_color(rgb(t.accent)).child(tr(if active {
                             match string(cycle, "state") {
                                 "day" => "День",
                                 "night" => "Ночь",
@@ -838,14 +848,14 @@ impl Nexus {
                             .to_owned()
                         } else {
                             "Переход завершён · ожидаем обновления".into()
-                        }))
-                        .child(if active { left(cycle) } else { "—".into() }),
+                        })))
+                        .child(tr(if active { left(cycle) } else { "—".into() })),
                 );
             }
         }
         root = root
-            .child(cycles)
-            .child(div().text_xl().child("Разломы Бездны"));
+            .child(tr(cycles))
+            .child(div().text_xl().child(tr("Разломы Бездны")));
         let fissures: Vec<_> = data["fissures"]
             .as_array()
             .into_iter()
@@ -853,7 +863,7 @@ impl Nexus {
             .filter(|f| is_active(f, now))
             .collect();
         if fissures.is_empty() {
-            root = root.child("В сохранённом снимке нет неистёкших разломов.");
+            root = root.child(tr("В сохранённом снимке нет неистёкших разломов."));
         }
         for fissure in fissures {
             let tier = string(fissure, "tier").to_owned();
@@ -867,7 +877,7 @@ impl Nexus {
                             .flex()
                             .justify_between()
                             .items_center()
-                            .child(format!(
+                            .child(tr(format!(
                                 "{} · {} · {}{}{}",
                                 tier,
                                 string(fissure, "node"),
@@ -882,7 +892,7 @@ impl Nexus {
                                 } else {
                                     ""
                                 }
-                            ))
+                            )))
                             .child(
                                 button(t, false)
                                     .id(gpui::SharedString::from(format!(
@@ -890,14 +900,14 @@ impl Nexus {
                                         string(fissure, "id")
                                     )))
                                     .text_xs()
-                                    .child("Подобрать реликвии →")
+                                    .child(tr("Подобрать реликвии →"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.set_relic_query(query.clone(), cx);
                                         this.navigate(2, cx);
                                     })),
                             ),
                     )
-                    .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                    .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
                         "До окончания {}{}",
                         left(fissure),
                         if stale {
@@ -905,7 +915,7 @@ impl Nexus {
                         } else {
                             ""
                         }
-                    ))),
+                    )))),
             );
         }
         for (key, label) in [
@@ -918,29 +928,29 @@ impl Nexus {
                 let mut card = panel(t)
                     .p_3()
                     .gap_2()
-                    .child(div().text_lg().child(label))
-                    .child(format!(
+                    .child(div().text_lg().child(tr(label)))
+                    .child(tr(format!(
                         "{} · до окончания {}",
                         event["boss"]
                             .as_str()
                             .or_else(|| event["node"].as_str())
                             .unwrap_or(""),
                         left(event)
-                    ));
+                    )));
                 for mission in event["variants"]
                     .as_array()
                     .or_else(|| event["missions"].as_array())
                     .into_iter()
                     .flatten()
                 {
-                    card = card.child(div().text_sm().child(format!(
+                    card = card.child(div().text_sm().child(tr(format!(
                             "{} · {}",
                             string(mission, "node"),
                             mission["missionType"]
                                 .as_str()
                                 .or_else(|| mission["type"].as_str())
                                 .unwrap_or("—")
-                        )));
+                        ))));
                 }
                 root = root.child(card);
             }
@@ -957,16 +967,16 @@ impl Nexus {
             let mut card = panel(t)
                 .p_3()
                 .gap_2()
-                .child(div().text_lg().child(format!(
+                .child(div().text_lg().child(tr(format!(
                     "{} · {}",
                     string(mission, "description"),
                     string(mission, "node")
-                )))
-                .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                ))))
+                .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
                     "{} · до окончания {}",
                     string(mission, "type"),
                     left(alert)
-                )));
+                ))));
             for (reward_index, reward) in mission["reward"]["countedItems"]
                 .as_array()
                 .into_iter()
@@ -983,12 +993,12 @@ impl Nexus {
                         .flex()
                         .items_center()
                         .gap_3()
-                        .child(self.item_image(&id, 56.))
-                        .child(div().flex_1().min_w_0().child(format!(
+                        .child(tr(self.item_image(&id, 56.)))
+                        .child(div().flex_1().min_w_0().child(tr(format!(
                             "{} ×{}",
                             string(reward, "type"),
                             reward["count"].as_u64().unwrap_or(1)
-                        )))
+                        ))))
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.open_full_item(id.clone(), cx)),
                         ),
@@ -1002,8 +1012,8 @@ impl Nexus {
             root = root.child(
                 panel(t)
                     .p_3()
-                    .child(div().text_lg().child("Баро Ки’Тиир"))
-                    .child(format!(
+                    .child(div().text_lg().child(tr("Баро Ки’Тиир")))
+                    .child(tr(format!(
                         "{} · {}",
                         string(trader, "location"),
                         if is_active(trader, now) {
@@ -1013,11 +1023,11 @@ impl Nexus {
                         } else {
                             "Расписание требует обновления".into()
                         }
-                    )),
+                    ))),
             );
         }
         if let Some(invasions) = data["invasions"].as_array() {
-            root = root.child(div().text_xl().child("Вторжения"));
+            root = root.child(div().text_xl().child(tr("Вторжения")));
             for entry in invasions
                 .iter()
                 .filter(|e| e["completed"].as_bool() != Some(true))
@@ -1030,7 +1040,7 @@ impl Nexus {
                         .p_3()
                         .rounded_lg()
                         .bg(gpui::rgba(t.surface))
-                        .child(div().text_sm().child(format!(
+                        .child(div().text_sm().child(tr(format!(
                             "{} · {} · {:.1}%{}",
                             string(entry, "node"),
                             string(entry, "desc"),
@@ -1040,7 +1050,7 @@ impl Nexus {
                             } else {
                                 ""
                             }
-                        )))
+                        ))))
                         .children(["attacker", "defender"].into_iter().map(|side| {
                             let reward = &entry[side]["reward"];
                             let names = reward["countedItems"]
@@ -1067,10 +1077,10 @@ impl Nexus {
                                 .flex()
                                 .items_center()
                                 .gap_3()
-                                .child(
-                                    self.item_image(crate::media_ui::world_reward_key(reward), 48.),
-                                )
-                                .child(div().flex_1().min_w_0().text_sm().child(format!(
+                                .child(tr(
+                                    self.item_image(crate::media_ui::world_reward_key(reward), 48.)
+                                ))
+                                .child(div().flex_1().min_w_0().text_sm().child(tr(format!(
                                     "{} · {}{}",
                                     string(&entry[side], "faction"),
                                     names,
@@ -1079,14 +1089,14 @@ impl Nexus {
                                     } else {
                                         String::new()
                                     }
-                                )))
+                                ))))
                         })),
                 );
             }
         }
         let nightwave = &data["nightwave"];
         if is_active(nightwave, now) {
-            root = root.child(div().text_xl().child("Ночная волна"));
+            root = root.child(div().text_xl().child(tr("Ночная волна")));
             for task in nightwave["activeChallenges"]
                 .as_array()
                 .into_iter()
@@ -1097,18 +1107,18 @@ impl Nexus {
                     panel(t)
                         .p_3()
                         .gap_1()
-                        .child(string(task, "title").to_owned())
-                        .child(div().text_sm().child(string(task, "desc").to_owned()))
-                        .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                        .child(tr(string(task, "title").to_owned()))
+                        .child(div().text_sm().child(tr(string(task, "desc").to_owned())))
+                        .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
                             "{} репутации · {}",
                             task["reputation"],
                             left(task)
-                        ))),
+                        )))),
                 );
             }
         }
         if let Some(news) = data["news"].as_array() {
-            root = root.child(div().text_xl().child("Новости Warframe"));
+            root = root.child(div().text_xl().child(tr("Новости Warframe")));
             for (index, n) in news.iter().take(5).enumerate() {
                 if let Some(url) = n["link"].as_str().filter(|u| {
                     u.starts_with("https://www.warframe.com/")
@@ -1121,13 +1131,15 @@ impl Nexus {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(self.item_image(n["imageLink"].as_str().unwrap_or(""), 88.))
-                            .child(n["message"].as_str().unwrap_or("Новость").to_owned())
+                            .child(tr(
+                                self.item_image(n["imageLink"].as_str().unwrap_or(""), 88.)
+                            ))
+                            .child(tr(n["message"].as_str().unwrap_or("Новость").to_owned()))
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     );
                 }
             }
         }
-        root.child(div().text_xs().text_color(rgb(t.muted)).child("Источник: WFCD / api.warframestat.us. Истёкшие события скрываются. Обновление раз в минуту при открытом разделе."))
+        root.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Источник: WFCD / api.warframestat.us. Истёкшие события скрываются. Обновление раз в минуту при открытом разделе.")))
     }
 }

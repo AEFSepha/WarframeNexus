@@ -1,3 +1,4 @@
+use crate::i18n::child as tr;
 // Adapted from GPUI 0.3.0 examples/input.rs (Apache-2.0). See licenses/GPUI-APACHE-2.0.txt.
 use std::ops::Range;
 
@@ -510,7 +511,10 @@ impl Element for TextElement {
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), rgb(input.theme.muted).into())
+            (
+                crate::i18n::text(&input.placeholder).into(),
+                rgb(input.theme.muted).into(),
+            )
         } else {
             (content, style.color)
         };
@@ -672,7 +676,7 @@ impl Render for TextInput {
                     .min_w_0()
                     .p(px(4.))
                     .overflow_hidden()
-                    .child(TextElement { input: cx.entity() }),
+                    .child(tr(TextElement { input: cx.entity() })),
             )
             .when(self.clearable && !self.content.is_empty(), |el| {
                 el.child(
@@ -687,7 +691,7 @@ impl Render for TextInput {
                         .cursor_pointer()
                         .rounded_md()
                         .hover(|style| style.bg(rgba(self.theme.border)))
-                        .child("×")
+                        .child(tr("×"))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.set_text(String::new(), cx);

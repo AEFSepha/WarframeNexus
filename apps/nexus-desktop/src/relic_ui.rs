@@ -1,3 +1,4 @@
+use crate::i18n::child as tr;
 use crate::{
     Nexus,
     live_ui::{PLATFORMS, age},
@@ -178,18 +179,22 @@ impl Nexus {
             .w_full()
             .when(!self.compact, |el| el.h_full().min_h_0())
             .gap_3()
-            .child(div().text_2xl().child("Реликвии · смешанный отряд и EV"))
+            .child(
+                div()
+                    .text_2xl()
+                    .child(tr("Реликвии · смешанный отряд и EV")),
+            )
             .child(
                 div()
                     .flex()
                     .gap_2()
                     .flex_wrap()
                     .items_center()
-                    .child("Игроков:")
+                    .child(tr("Игроков:"))
                     .children((1..=4).map(|n| {
                         button(t, self.players == n)
                             .id(("squad-size", n))
-                            .child(n.to_string())
+                            .child(tr(n.to_string()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.players = n;
                                 this.live.active_slot = this.live.active_slot.min(n - 1);
@@ -207,7 +212,7 @@ impl Nexus {
                     button(t, active == index)
                         .id(("squad-slot", index))
                         .text_xs()
-                        .child(format!(
+                        .child(tr(format!(
                             "Игрок {} · {}",
                             index + 1,
                             if s.loading {
@@ -217,7 +222,7 @@ impl Nexus {
                                     .map(|r| r.name.as_str())
                                     .unwrap_or("выбрать реликвию")
                             }
-                        ))
+                        )))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.live.active_slot = index;
                             cx.notify();
@@ -229,23 +234,28 @@ impl Nexus {
                 .border_1()
                 .border_color(gpui::rgba(t.border))
                 .rounded_lg()
-                .child(self.relic_input.clone()),
+                .child(tr(self.relic_input.clone())),
         );
         if let Some(e) = &self.live.relic_error {
-            root = root.child(div().text_sm().text_color(rgb(t.accent)).child(e.clone()));
+            root = root.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.accent))
+                    .child(tr(e.clone())),
+            );
         }
         let mut list = div().flex().flex_col().gap_2().child(
             div()
                 .text_xs()
                 .text_color(rgb(t.accent))
-                .child(format!("Выбор для игрока {}", active + 1)),
+                .child(tr(format!("Выбор для игрока {}", active + 1))),
         );
         if self.live.relic_items.is_empty() {
-            list = list.child(if self.live.relic_loading {
+            list = list.child(tr(if self.live.relic_loading {
                 "Поиск…"
             } else {
                 "Реликвии не найдены"
-            });
+            }));
         }
         for (index, item) in self.live.relic_items.iter().take(48).enumerate() {
             let id = item.id.clone();
@@ -258,76 +268,71 @@ impl Nexus {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(self.item_image(&item.id, 48.))
+                    .child(tr(self.item_image(&item.id, 48.)))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(item.name.clone())
+                            .child(tr(item.name.clone()))
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(rgb(t.muted))
-                                    .child(item.name_ru.clone()),
+                                    .child(tr(item.name_ru.clone())),
                             ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.open_relic(id.clone(), cx))),
             );
         }
-        list = list.child(
-            div()
-                .flex()
-                .gap_2()
-                .items_center()
-                .when(self.live.relic_offset > 0, |r| {
-                    r.child(
-                        button(t, false)
-                            .id("relic-prev")
-                            .child("←")
-                            .on_click(cx.listener(|this, _, _, cx| {
+        list =
+            list.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .when(self.live.relic_offset > 0, |r| {
+                        r.child(button(t, false).id("relic-prev").child(tr("←")).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 this.live.relic_offset = this.live.relic_offset.saturating_sub(48);
                                 this.relic_search_now(cx);
-                            })),
-                    )
-                })
-                .child(format!("{}", self.live.relic_offset / 48 + 1))
-                .when(self.live.relic_items.len() > 48, |r| {
-                    r.child(
-                        button(t, false)
-                            .id("relic-next")
-                            .child("→")
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            }),
+                        ))
+                    })
+                    .child(tr(format!("{}", self.live.relic_offset / 48 + 1)))
+                    .when(self.live.relic_items.len() > 48, |r| {
+                        r.child(button(t, false).id("relic-next").child(tr("→")).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 this.live.relic_offset += 48;
                                 this.relic_search_now(cx);
-                            })),
-                    )
-                }),
-        );
+                            }),
+                        ))
+                    }),
+            );
         let mut calc = div().flex().flex_col().gap_3();
         if let Some(e) = &slot.error {
-            calc = calc.child(div().text_color(rgb(t.accent)).child(e.clone()));
+            calc = calc.child(div().text_color(rgb(t.accent)).child(tr(e.clone())));
         }
         if let Some(item) = slot.item() {
             calc = calc
-                .child(self.item_image(&item.id, 88.))
-                .child(div().text_lg().text_color(rgb(t.accent)).child(format!(
+                .child(tr(self.item_image(&item.id, 88.)))
+                .child(div().text_lg().text_color(rgb(t.accent)).child(tr(format!(
                     "Игрок {} · {}",
                     active + 1,
                     family_name(&item.name).unwrap_or(&item.name)
-                )))
+                ))))
                 .child(div().flex().gap_2().flex_wrap().children(
                     Refinement::ALL.into_iter().enumerate().map(|(index, q)| {
                         let exists = slot.family.iter().any(|r| r.name.ends_with(q.label()));
                         button(t, slot.quality == q)
                             .id(("quality", index))
                             .text_xs()
-                            .child(if exists {
+                            .child(tr(if exists {
                                 q.label().to_owned()
                             } else {
                                 format!("{} · нет данных", q.label())
-                            })
+                            }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if exists {
                                     this.live.relic_slots[this.live.active_slot].quality = q;
@@ -340,7 +345,7 @@ impl Nexus {
                     button(t, false)
                         .id("copy-squad")
                         .text_xs()
-                        .child("Всем как у этого игрока")
+                        .child(tr("Всем как у этого игрока"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             let template = this.live.relic_slots[this.live.active_slot].clone();
                             for s in &mut this.live.relic_slots {
@@ -355,17 +360,17 @@ impl Nexus {
                 button(t, false)
                     .id("relic-full-info")
                     .text_xs()
-                    .child("Полная информация →")
+                    .child(tr("Полная информация →"))
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.open_full_item(id.clone(), cx)),
                     ),
             );
         } else {
-            calc = calc.child(if slot.loading {
+            calc = calc.child(tr(if slot.loading {
                 "Загружаем варианты…"
             } else {
                 "Выбери реликвию слева для этого игрока."
-            });
+            }));
         }
         calc = calc.child(
             div()
@@ -376,7 +381,7 @@ impl Nexus {
                     button(t, false)
                         .id("ev-platform")
                         .text_xs()
-                        .child(format!("Платформа: {}", PLATFORMS[self.live.platform]))
+                        .child(tr(format!("Платформа: {}", PLATFORMS[self.live.platform])))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.live.platform = (this.live.platform + 1) % PLATFORMS.len();
                             this.live.reward_quotes.clear();
@@ -389,7 +394,7 @@ impl Nexus {
                     button(t, self.live.crossplay)
                         .id("ev-crossplay")
                         .text_xs()
-                        .child("Crossplay")
+                        .child(tr("Crossplay"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.live.crossplay = !this.live.crossplay;
                             this.live.reward_quotes.clear();
@@ -402,7 +407,7 @@ impl Nexus {
                     button(t, false)
                         .id("ev-method")
                         .text_xs()
-                        .child(self.live.price_method.label())
+                        .child(tr(self.live.price_method.label()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.live.price_method =
                                 if this.live.price_method == PriceMethod::MedianSell {
@@ -418,11 +423,11 @@ impl Nexus {
                     button(t, false)
                         .id("ev-refresh")
                         .text_xs()
-                        .child(if self.live.price_loading {
+                        .child(tr(if self.live.price_loading {
                             "Цены загружаются…"
                         } else {
                             "Обновить цены"
-                        })
+                        }))
                         .on_click(
                             cx.listener(|this, _, _, cx| this.refresh_reward_prices(true, cx)),
                         ),
@@ -434,7 +439,7 @@ impl Nexus {
             .filter_map(|r| self.live.reward_quotes.get(&r.id))
             .collect::<Vec<_>>();
         if let Some(oldest) = current_quotes.iter().filter_map(|q| q.fetched_at).min() {
-            calc = calc.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+            calc = calc.child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
                 "Market · {} · Crossplay {} · самый старый снимок: {}",
                 PLATFORMS[self.live.platform],
                 if self.live.crossplay {
@@ -443,23 +448,20 @@ impl Nexus {
                     "выкл."
                 },
                 age(oldest)
-            )));
+            ))));
             if now().saturating_sub(oldest) >= 60 {
                 calc = calc.child(
                     div()
                         .text_sm()
                         .text_color(rgb(t.accent))
-                        .child("EV использует устаревшие цены — обнови снимок."),
+                        .child(tr("EV использует устаревшие цены — обнови снимок.")),
                 );
             }
         }
         if current_quotes.iter().any(|q| q.error.is_some()) {
-            calc = calc.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(t.accent))
-                    .child("Не все цены удалось обновить. Подробности у наград ниже."),
-            );
+            calc = calc.child(div().text_sm().text_color(rgb(t.accent)).child(tr(
+                "Не все цены удалось обновить. Подробности у наград ниже.",
+            )));
         }
         let distributions: Result<Vec<_>, _> = self
             .live
@@ -473,7 +475,7 @@ impl Nexus {
             })
             .collect();
         match distributions {
-            Err(e) => calc = calc.child(div().text_color(rgb(t.accent)).child(e)),
+            Err(e) => calc = calc.child(div().text_color(rgb(t.accent)).child(tr(e))),
             Ok(rows) => {
                 let prices = |ducats: bool| {
                     rows.iter()
@@ -495,7 +497,7 @@ impl Nexus {
                     if let Ok(ev) = best_reward_ev(&prices(ducats)) {
                         calc =
                             calc.child(panel(t).p_4().text_2xl().text_color(rgb(t.accent)).child(
-                                if ev.complete {
+                                tr(if ev.complete {
                                     format!(
                                         "EV лучшей награды: {:.2} {label} / игрок / заход",
                                         ev.lower_bound
@@ -505,10 +507,10 @@ impl Nexus {
                                         "Нижняя оценка EV: ≥{:.2} {label} · цены неполные",
                                         ev.lower_bound
                                     )
-                                },
+                                }),
                             ));
                         if !ev.complete {
-                            calc=calc.child(div().text_xs().text_color(rgb(t.muted)).child(format!("Вероятность встретить награду без оценки: {:.2}%. Полный EV пока неизвестен.",ev.unknown_probability*100.)));
+                            calc=calc.child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!("Вероятность встретить награду без оценки: {:.2}%. Полный EV пока неизвестен.",ev.unknown_probability*100.))));
                         }
                         if !ducats {
                             let singles = prices(false)
@@ -529,16 +531,16 @@ impl Nexus {
                             calc = calc.child(
                                 div()
                                     .text_xs()
-                                    .child(format!("EV одиночных открытий: {singles}")),
+                                    .child(tr(format!("EV одиночных открытий: {singles}"))),
                             );
                             calc = calc.child(
                                 button(t, self.economy.expanded)
                                     .id("toggle-relic-economy")
-                                    .child(if self.economy.expanded {
+                                    .child(tr(if self.economy.expanded {
                                         "Скрыть личные затраты и время ↑"
                                     } else {
                                         "Рассчитать личные затраты и время ↓"
-                                    })
+                                    }))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.economy.expanded = !this.economy.expanded;
                                         cx.notify();
@@ -572,22 +574,20 @@ impl Nexus {
                         .map(|n| n.to_string())
                         .unwrap_or_else(|| "Недостижимо".into());
                     calc = calc
-                        .child(div().text_lg().child(format!("Цель: {}", target.name)))
+                        .child(div().text_lg().child(tr(format!("Цель: {}", target.name))))
                         .child(
                             div()
                                 .text_2xl()
                                 .text_color(rgb(t.accent))
-                                .child(format!("{:.2}% за заход отрядом", p * 100.)),
+                                .child(tr(format!("{:.2}% за заход отрядом", p * 100.))),
                         )
                         .child(
-                            div().text_xs().child(
-                                chances
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(i, p)| format!("Игрок {}: {:.2}%", i + 1, p * 100.))
-                                    .collect::<Vec<_>>()
-                                    .join(" · "),
-                            ),
+                            div().text_xs().child(tr(chances
+                                .iter()
+                                .enumerate()
+                                .map(|(i, p)| format!("Игрок {}: {:.2}%", i + 1, p * 100.))
+                                .collect::<Vec<_>>()
+                                .join(" · "))),
                         )
                         .child(
                             div()
@@ -595,24 +595,24 @@ impl Nexus {
                                 .gap_2()
                                 .flex_wrap()
                                 .items_center()
-                                .child("Заходов:")
+                                .child(tr("Заходов:"))
                                 .children([1usize, 5, 10, 20, 50].into_iter().map(|n| {
                                     button(t, self.live.runs == n)
                                         .id(("runs", n))
                                         .text_xs()
-                                        .child(n.to_string())
+                                        .child(tr(n.to_string()))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.live.runs = n;
                                             cx.notify();
                                         }))
                                 })),
                         )
-                        .child(format!(
+                        .child(tr(format!(
                             "За выбранные заходы: {:.2}% · до ≥90%: {attempts}",
                             total * 100.
-                        ));
+                        )));
                     if p > 0. {
-                        calc = calc.child(format!("Среднее ожидание: {:.2} захода", 1. / p));
+                        calc = calc.child(tr(format!("Среднее ожидание: {:.2} захода", 1. / p)));
                     }
                 }
                 let traces: u32 = self
@@ -622,9 +622,9 @@ impl Nexus {
                     .take(self.players)
                     .map(|s| s.quality.traces())
                     .sum();
-                calc=calc.child(format!("Следов на отряд: {traces} за заход / {} за выбранные заходы",traces as usize*self.live.runs))
-                    .child(div().text_xs().text_color(rgb(t.muted)).child("EV — средняя стоимость одной лучшей награды на игрока, не сумма наград отряда. Платина и дукаты оптимизируются отдельно. Онлайн-ордера не гарантируют продажу. Шансы источника округлены; для EV распределения нормированы. Вероятность не гарантирует выпадение."))
-                    .child(div().text_lg().child("Награды · нажми, чтобы выбрать цель"));
+                calc=calc.child(tr(format!("Следов на отряд: {traces} за заход / {} за выбранные заходы",traces as usize*self.live.runs)))
+                    .child(div().text_xs().text_color(rgb(t.muted)).child(tr("EV — средняя стоимость одной лучшей награды на игрока, не сумма наград отряда. Платина и дукаты оптимизируются отдельно. Онлайн-ордера не гарантируют продажу. Шансы источника округлены; для EV распределения нормированы. Вероятность не гарантирует выпадение.")))
+                    .child(div().text_lg().child(tr("Награды · нажми, чтобы выбрать цель")));
                 let squad_rewards = self.squad_rewards();
                 let goals_incomplete = self
                     .profile
@@ -672,24 +672,25 @@ impl Nexus {
                     })
                     .max_by(|a, b| a.1.total_cmp(&b.1))
                 {
-                    calc = calc.child(div().text_sm().text_color(rgb(t.accent)).child(format!(
-                        "Самая дорогая по Market: {} · {price:.2} пл. за награду",
-                        reward.name
-                    )));
+                    calc =
+                        calc.child(div().text_sm().text_color(rgb(t.accent)).child(tr(format!(
+                            "Самая дорогая по Market: {} · {price:.2} пл. за награду",
+                            reward.name
+                        ))));
                 }
                 if let Some((id, price)) = &best_sale
                     && let Some(reward) = squad_rewards.iter().find(|r| &r.id == id)
                 {
-                    calc = calc.child(panel(t).p_3().gap_1().child(div().text_color(rgb(t.accent)).child(format!("К продаже среди дубликатов: {} · {price:.2} пл.", reward.name))).child(div().text_xs().child("Сравнение одной новой награды: уже есть в коллекции, нет нехватки по рассчитанным целям и блокировки. Это цена ордеров выбранного метода, продажа не гарантирована.")));
+                    calc = calc.child(panel(t).p_3().gap_1().child(div().text_color(rgb(t.accent)).child(tr(format!("К продаже среди дубликатов: {} · {price:.2} пл.", reward.name)))).child(div().text_xs().child(tr("Сравнение одной новой награды: уже есть в коллекции, нет нехватки по рассчитанным целям и блокировки. Это цена ордеров выбранного метода, продажа не гарантирована."))));
                 }
-                calc = calc.child(div().text_xs().text_color(rgb(t.muted)).child("Коллекция учитывается по ручному локальному учёту. Нехватка включает детали для активных целей, в том числе ещё не собранные компоненты. Запасы, отложенные для целей, не предлагаются к продаже. Неизвестная цена не считается нулём."));
+                calc = calc.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Коллекция учитывается по ручному локальному учёту. Нехватка включает детали для активных целей, в том числе ещё не собранные компоненты. Запасы, отложенные для целей, не предлагаются к продаже. Неизвестная цена не считается нулём.")));
                 if self
                     .profile
                     .view
                     .as_ref()
                     .is_some_and(|v| v.plan.goals.iter().any(|g| !g.issues.is_empty()))
                 {
-                    calc = calc.child(div().text_xs().text_color(rgb(t.accent)).child("В рецептах целей есть неполные данные. Проверь планировщик перед продажей: рассчитанная потребность может быть неполной."));
+                    calc = calc.child(div().text_xs().text_color(rgb(t.accent)).child(tr("В рецептах целей есть неполные данные. Проверь планировщик перед продажей: рассчитанная потребность может быть неполной.")));
                 }
                 for (index, r) in squad_rewards.iter().enumerate() {
                     let quote = self.live.reward_quotes.get(&r.id);
@@ -726,15 +727,15 @@ impl Nexus {
                                 .flex()
                                 .items_center()
                                 .gap_3()
-                                .child(self.item_image(&r.id, 56.))
+                                .child(tr(self.item_image(&r.id, 56.)))
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .child(format!("{} · {value}", r.name)),
+                                        .child(tr(format!("{} · {value}", r.name))),
                                 ),
                         )
-                        .child(div().text_xs().child(chances));
+                        .child(div().text_xs().child(tr(chances)));
                     if let Some(view) = &self.profile.view {
                         let usefulness =
                             nexus_domain::relic::collection_use(&view.profile, &view.plan, &r.id);
@@ -765,10 +766,10 @@ impl Nexus {
                                 } else {
                                     t.foreground
                                 }))
-                                .child(status),
+                                .child(tr(status)),
                         );
                         if reward_plan_unknown && !goals_incomplete {
-                            row = row.child(div().text_xs().text_color(rgb(t.accent)).child("Связь этого чертежа с компонентами целей отсутствует в рецептах: потребность неизвестна."));
+                            row = row.child(div().text_xs().text_color(rgb(t.accent)).child(tr("Связь этого чертежа с компонентами целей отсутствует в рецептах: потребность неизвестна.")));
                         }
                         let goals = view
                             .plan
@@ -786,79 +787,80 @@ impl Nexus {
                             })
                             .collect::<Vec<_>>();
                         if !goals.is_empty() {
-                            row = row
-                                .child(div().text_xs().child(format!("Для: {}", goals.join(", "))));
+                            row = row.child(
+                                div()
+                                    .text_xs()
+                                    .child(tr(format!("Для: {}", goals.join(", ")))),
+                            );
                         }
                         if usefulness.reserved > 0
                             || usefulness.protected > 0
                             || usefulness.building > 0
                         {
-                            row = row.child(div().text_xs().child(format!(
+                            row = row.child(div().text_xs().child(tr(format!(
                                 "В целях зарезервировано: {} · защищено: {} · в изготовлении: {}",
                                 usefulness.reserved, usefulness.protected, usefulness.building
-                            )));
+                            ))));
                         }
                         if best_sale.as_ref().is_some_and(|(id, _)| id == &r.id) {
                             row = row.child(
                                 div()
                                     .text_xs()
                                     .text_color(rgb(t.accent))
-                                    .child("↑ Самый дорогой дубликат без нехватки для целей"),
+                                    .child(tr("↑ Самый дорогой дубликат без нехватки для целей")),
                             );
                         }
                     } else {
                         row = row.child(
                             div()
                                 .text_xs()
-                                .child("Коллекция ещё не загружена · потребность неизвестна"),
+                                .child(tr("Коллекция ещё не загружена · потребность неизвестна")),
                         );
                     }
                     if goals_incomplete {
-                        row = row.child(div().text_xs().text_color(rgb(t.accent)).child("Неполные рецепты целей: отсутствие рассчитанной нехватки не означает, что награду можно продать."));
+                        row = row.child(div().text_xs().text_color(rgb(t.accent)).child(tr("Неполные рецепты целей: отсутствие рассчитанной нехватки не означает, что награду можно продать.")));
                     }
                     if let Some(q) = quote {
-                        row = row.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
-                                "{}{}{}",
-                                q.note,
-                                q.fetched_at
-                                    .map(|time| format!(
-                                        " · {}{}",
-                                        age(time),
-                                        if now().saturating_sub(time) >= 60 {
-                                            " · УСТАРЕЛО"
-                                        } else {
-                                            ""
-                                        }
-                                    ))
-                                    .unwrap_or_default(),
-                                q.ducats
-                                    .map(|v| format!(" · {v:.0} дукатов"))
-                                    .unwrap_or_default()
-                            )));
+                        row =
+                            row.child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
+                                    "{}{}{}",
+                                    q.note,
+                                    q.fetched_at
+                                        .map(|time| format!(
+                                            " · {}{}",
+                                            age(time),
+                                            if now().saturating_sub(time) >= 60 {
+                                                " · УСТАРЕЛО"
+                                            } else {
+                                                ""
+                                            }
+                                        ))
+                                        .unwrap_or_default(),
+                                    q.ducats
+                                        .map(|v| format!(" · {v:.0} дукатов"))
+                                        .unwrap_or_default()
+                                ))));
                         if let Some(e) = &q.error {
                             row = row.child(
                                 div()
                                     .text_xs()
                                     .text_color(rgb(t.accent))
-                                    .child(format!("Ошибка обновления: {e}")),
+                                    .child(tr(format!("Ошибка обновления: {e}"))),
                             );
                         }
                     }
-                    calc = calc.child(row.on_click(cx.listener(move |this, _, _, cx| {
+                    calc = calc.child(tr(row.on_click(cx.listener(move |this, _, _, cx| {
                         this.live.reward_id = id.clone();
                         cx.notify();
-                    })));
+                    }))));
                 }
                 if self.live.reward_quotes.values().any(|q| {
                     q.fetched_at
                         .is_some_and(|time| now().saturating_sub(time) >= 60)
                 }) {
-                    calc = calc.child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(t.accent))
-                            .child("Есть устаревшие цены. Обнови снимок перед сравнением EV."),
-                    );
+                    calc = calc.child(div().text_sm().text_color(rgb(t.accent)).child(tr(
+                        "Есть устаревшие цены. Обнови снимок перед сравнением EV.",
+                    )));
                 }
             }
         }
@@ -883,7 +885,7 @@ impl Nexus {
                         .when(!self.compact, |el| el.flex_1().overflow_y_scroll())
                         .when(self.compact, |el| el.w_full())
                         .min_w_0()
-                        .child(calc),
+                        .child(tr(calc)),
                 ),
         )
     }

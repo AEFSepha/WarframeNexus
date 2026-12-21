@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{Context, Div, PathPromptOptions, div, prelude::*, rgb};
 use nexus_data_sync::profile::ProfileCommand;
 use nexus_glass::{THEMES, button, panel};
@@ -82,26 +83,26 @@ impl Nexus {
         let t = THEMES[self.theme];
         let p = self.profile.import_preview.as_ref().unwrap();
         let mut root=panel(t).w_full().h_full().min_h_0().gap_3()
-            .child(div().text_2xl().child("Предпросмотр импорта"))
-            .child(div().text_xs().text_color(rgb(t.muted)).child(p.source.clone()))
-            .child(format!("Новых: {} · изменённых: {} · без изменений: {} · остаются вне файла: {}",p.added,p.changed,p.unchanged,p.untouched))
-            .child(format!("Целей добавится: {} · совпадающих целей пропущено: {}",p.new_goals,p.skipped_goals))
-            .child(div().text_xs().child("Совпадающие предмет и ранг заменяются целиком: количество, отметки и заметка. Отсутствующие записи сохраняются. Перед записью создаётся JSON-копия."));
+            .child(div().text_2xl().child(tr("Предпросмотр импорта")))
+            .child(div().text_xs().text_color(rgb(t.muted)).child(tr(p.source.clone())))
+            .child(tr(format!("Новых: {} · изменённых: {} · без изменений: {} · остаются вне файла: {}",p.added,p.changed,p.unchanged,p.untouched)))
+            .child(tr(format!("Целей добавится: {} · совпадающих целей пропущено: {}",p.new_goals,p.skipped_goals)))
+            .child(div().text_xs().child(tr("Совпадающие предмет и ранг заменяются целиком: количество, отметки и заметка. Отсутствующие записи сохраняются. Перед записью создаётся JSON-копия.")));
         if let Some(m) = &p.profile.mastery {
-            root=root.child(div().text_xs().child(format!("Мастерство: {} изменений записей · {} записей в файле · пройденный {} · дополнительный XP {}{}",p.mastery_changes,m.records.len(),nexus_domain::mastery::rank_name(m.passed_rank),m.extra_xp,if p.mastery_settings_changed {" · настройки изменятся"} else {""})));
+            root=root.child(div().text_xs().child(tr(format!("Мастерство: {} изменений записей · {} записей в файле · пройденный {} · дополнительный XP {}{}",p.mastery_changes,m.records.len(),nexus_domain::mastery::rank_name(m.passed_rank),m.extra_xp,if p.mastery_settings_changed {" · настройки изменятся"} else {""}))));
         }
         if p.settings_changed {
-            root = root.child(format!(
+            root = root.child(tr(format!(
                 "Рецепты ресурсов после импорта: {}",
                 if p.profile.expand_resources {
                     "раскрывать"
                 } else {
                     "оставлять конечными"
                 }
-            ));
+            )));
         }
         if let Some(error) = &self.profile.error {
-            root = root.child(div().text_color(rgb(t.accent)).child(error.clone()));
+            root = root.child(div().text_color(rgb(t.accent)).child(tr(error.clone())));
         }
         root = root.child(
             div()
@@ -110,17 +111,17 @@ impl Nexus {
                 .child(
                     button(t, true)
                         .id("import-apply")
-                        .child(if self.profile.busy {
+                        .child(tr(if self.profile.busy {
                             "Сохраняем…"
                         } else {
                             "Применить импорт"
-                        })
+                        }))
                         .on_click(cx.listener(|this, _, _, cx| this.apply_import(cx))),
                 )
                 .child(
                     button(t, false)
                         .id("import-cancel")
-                        .child("← Отмена")
+                        .child(tr("← Отмена"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if !this.profile.busy {
                                 this.profile.import_preview = None;
@@ -137,11 +138,11 @@ impl Nexus {
             .map(|m| m.records.as_slice())
             .unwrap_or_default();
         let jobs = p.profile.foundry.as_deref().unwrap_or_default();
-        root = root.child(div().text_xs().child(format!(
+        root = root.child(div().text_xs().child(tr(format!(
             "Кузница: {} записей в файле · {} новых/изменённых; отсутствующие записи сохраняются",
             jobs.len(),
             p.foundry_changes
-        )));
+        ))));
         let total = p.rows.len() + p.profile.goals.len() + mastery_records.len() + jobs.len();
         let mut list = div().flex().flex_col().gap_3();
         for index in (self.profile.import_offset..total).take(50) {
@@ -158,22 +159,22 @@ impl Nexus {
                     .child(
                         div()
                             .text_color(rgb(t.accent))
-                            .child(format!("{label} · {} · ранг {}", row.name, a.rank)),
+                            .child(tr(format!("{label} · {} · ранг {}", row.name, a.rank))),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(t.muted))
-                            .child(a.item_id.clone()),
+                            .child(tr(a.item_id.clone())),
                     )
-                    .child(format!(
+                    .child(tr(format!(
                         "Количество: {} → {}",
                         row.before
                             .as_ref()
                             .map(|b| b.quantity.to_string())
                             .unwrap_or_else(|| "—".into()),
                         a.quantity
-                    ));
+                    )));
                 let flags = |i: &nexus_domain::profile::Owned| {
                     let yes = |flag| if flag { "да" } else { "нет" };
                     let status = match i.build_status.as_str() {
@@ -190,19 +191,19 @@ impl Nexus {
                     )
                 };
                 if let Some(b) = &row.before {
-                    card = card.child(div().text_xs().child(format!("Было: {}", flags(b))));
+                    card = card.child(div().text_xs().child(tr(format!("Было: {}", flags(b)))));
                 }
-                card = card.child(div().text_xs().child(format!("Будет: {}", flags(a))));
+                card = card.child(div().text_xs().child(tr(format!("Будет: {}", flags(a)))));
                 if let Some(b) = &row.before
                     && b.notes != a.notes
                 {
                     card = card.child(
                         div()
                             .text_xs()
-                            .child(format!("Прежняя заметка: {}", b.notes)),
+                            .child(tr(format!("Прежняя заметка: {}", b.notes))),
                     );
                 }
-                card.child(div().text_xs().child(format!("Заметка: {}", a.notes)))
+                card.child(div().text_xs().child(tr(format!("Заметка: {}", a.notes))))
             } else if index < p.rows.len() + p.profile.goals.len() {
                 let g = &p.profile.goals[index - p.rows.len()];
                 let name = p
@@ -215,14 +216,14 @@ impl Nexus {
                 panel(t)
                     .p_3()
                     .gap_1()
-                    .child(format!(
+                    .child(tr(format!(
                         "Цель · {name} × {} · приоритет {} · активна {} · завершена {}",
                         g.quantity,
                         g.priority,
                         if g.active { "да" } else { "нет" },
                         if g.completed { "да" } else { "нет" }
-                    ))
-                    .child(div().text_xs().child(g.item_id.clone()))
+                    )))
+                    .child(div().text_xs().child(tr(g.item_id.clone())))
             } else if index < p.rows.len() + p.profile.goals.len() + mastery_records.len() {
                 let r = &mastery_records[index - p.rows.len() - p.profile.goals.len()];
                 let old = self
@@ -241,14 +242,14 @@ impl Nexus {
                 panel(t)
                     .p_3()
                     .gap_1()
-                    .child(format!(
+                    .child(tr(format!(
                         "Мастерство · {name} · высший ранг {} → {} · после золочения: {}",
                         old.map(|r| r.rank.to_string())
                             .unwrap_or_else(|| "из коллекции".into()),
                         r.rank,
                         if r.gilded { "да" } else { "нет" }
-                    ))
-                    .child(div().text_xs().child(r.item_id.clone()))
+                    )))
+                    .child(div().text_xs().child(tr(r.item_id.clone())))
             } else {
                 let j = &jobs[index - p.rows.len() - p.profile.goals.len() - mastery_records.len()];
                 let old = self
@@ -271,7 +272,7 @@ impl Nexus {
                 let mut card = panel(t)
                     .p_3()
                     .gap_1()
-                    .child(format!(
+                    .child(tr(format!(
                         "Кузница · {} × {} · {} → {} · {} с{}",
                         j.name,
                         j.output,
@@ -283,20 +284,20 @@ impl Nexus {
                         } else {
                             " · время WFCD"
                         }
-                    ))
+                    )))
                     .child(
                         div()
                             .text_xs()
-                            .child(format!("ID: {} · предмет: {}", j.id, j.item_id)),
+                            .child(tr(format!("ID: {} · предмет: {}", j.id, j.item_id))),
                     );
-                card = card.child(div().text_xs().child(format!(
+                card = card.child(div().text_xs().child(tr(format!(
                     "Начало: {} · окончание: {} · в истории: {} (UTC)",
                     date(j.started_at),
                     date(j.ends_at),
                     date(j.finished_at)
-                )));
+                ))));
                 for m in &j.materials {
-                    card = card.child(div().text_xs().child(format!(
+                    card = card.child(div().text_xs().child(tr(format!(
                         "{} × {}{} · {}",
                         m.name,
                         m.quantity,
@@ -306,14 +307,14 @@ impl Nexus {
                             " (не расходуется)"
                         },
                         m.id
-                    )));
+                    ))));
                 }
                 card
             };
             list = list.child(row);
         }
         if total == 0 {
-            list = list.child("В файле нет записей коллекции или целей.");
+            list = list.child(tr("В файле нет записей коллекции или целей."));
         }
         root.child(
             div()
@@ -331,23 +332,23 @@ impl Nexus {
                 .child(
                     button(t, false)
                         .id("import-prev")
-                        .child("←")
+                        .child(tr("←"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.profile.import_offset =
                                 this.profile.import_offset.saturating_sub(50);
                             cx.notify();
                         })),
                 )
-                .child(format!(
+                .child(tr(format!(
                     "Страница {} / {} · {} записей",
                     self.profile.import_offset / 50 + 1,
                     total.div_ceil(50).max(1),
                     total
-                ))
+                )))
                 .child(
                     button(t, false)
                         .id("import-next")
-                        .child("→")
+                        .child(tr("→"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.profile.import_offset + 50 < total {
                                 this.profile.import_offset += 50;

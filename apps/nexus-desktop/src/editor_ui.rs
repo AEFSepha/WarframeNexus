@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{Context, Div, Pixels, Point, Render, Window, div, prelude::*, px, rgb};
 use nexus_data_sync::{
     Command,
@@ -67,7 +68,7 @@ impl Render for DragMod {
                 .border_1()
                 .border_color(rgb(0xe7cd85))
                 .text_color(rgb(0xe7cd85))
-                .child(self.name.clone()),
+                .child(tr(self.name.clone())),
         )
     }
 }
@@ -221,7 +222,7 @@ impl Nexus {
                         revision: 0,
                         title: format!(
                             "{} · мой билд",
-                            if item.name_ru.is_empty() {
+                            if crate::i18n::is_english() || item.name_ru.is_empty() {
                                 &item.name
                             } else {
                                 &item.name_ru
@@ -247,7 +248,7 @@ impl Nexus {
                 for m in &mods {
                     self.builds.assets.entry(m.id.clone()).or_insert_with(|| {
                         crate::builds_ui::BuildAsset {
-                            name: if m.name_ru.is_empty() {
+                            name: if crate::i18n::is_english() || m.name_ru.is_empty() {
                                 m.name.clone()
                             } else {
                                 m.name_ru.clone()
@@ -480,12 +481,12 @@ impl Nexus {
     }
     pub(crate) fn editor_library_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let mut root=panel(t).child(div().flex().gap_2().child(button(t,false).id("editor-community-back").child("← Билды сообщества").on_click(cx.listener(|this,_,_,cx|{this.navigate(7,cx);}))).child(div().text_xl().child("КОНСТРУКТОР БИЛДОВ"))).child(self.editor_item_query.clone()).child(div().text_xs().text_color(rgb(t.muted)).child("Найди снаряжение и создай конфигурацию. Также можно редактировать копию любого билда сообщества."));
+        let mut root=panel(t).child(div().flex().gap_2().child(button(t,false).id("editor-community-back").child(tr("← Билды сообщества")).on_click(cx.listener(|this,_,_,cx|{this.navigate(7,cx);}))).child(div().text_xl().child(tr("КОНСТРУКТОР БИЛДОВ")))).child(tr(self.editor_item_query.clone())).child(div().text_xs().text_color(rgb(t.muted)).child(tr("Найди снаряжение и создай конфигурацию. Также можно редактировать копию любого билда сообщества.")));
         if let Some(e) = &self.editor.error {
-            root = root.child(e.clone());
+            root = root.child(tr(e.clone()));
         }
         if let Some(error) = &self.editor.item_error {
-            root = root.child(div().text_xs().child(error.clone()));
+            root = root.child(div().text_xs().child(tr(error.clone())));
         }
         for (i, item) in self.editor.items.iter().enumerate() {
             if editor::category(item) == "unsupported" {
@@ -499,15 +500,15 @@ impl Nexus {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(self.item_image(&item.id, 56.))
-                    .child(format!(
+                    .child(tr(self.item_image(&item.id, 56.)))
+                    .child(tr(format!(
                         "Создать: {}",
-                        if item.name_ru.is_empty() {
+                        if crate::i18n::is_english() || item.name_ru.is_empty() {
                             &item.name
                         } else {
                             &item.name_ru
                         }
-                    ))
+                    )))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_open(id.clone(), None, None, cx)
                     })),
@@ -522,13 +523,13 @@ impl Nexus {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(self.item_image(&d.item.id, 56.))
-                    .child(format!(
+                    .child(tr(self.item_image(&d.item.id, 56.)))
+                    .child(tr(format!(
                         "{} · {} · {} конфиг.",
                         d.title,
                         d.item.name,
                         d.configs.len()
-                    ))
+                    )))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_open(draft.item.id.clone(), None, Some(draft.clone()), cx)
                     })),
@@ -539,7 +540,7 @@ impl Nexus {
             root = root.child(
                 button(t, true)
                     .id("resume-editor")
-                    .child("Продолжить текущий черновик →")
+                    .child(tr("Продолжить текущий черновик →"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor.active = true;
                         this.editor.library = false;
@@ -563,48 +564,48 @@ impl Nexus {
                         button(t, false)
                             .id("editor-back")
                             .text_xs()
-                            .child("← Мои билды")
+                            .child(tr("← Мои билды"))
                             .on_click(cx.listener(|this, _, _, cx| this.editor_library(cx))),
                     )
                     .child(
                         button(t, true)
                             .id("editor-save")
                             .text_xs()
-                            .child(if self.editor.saving {
+                            .child(tr(if self.editor.saving {
                                 "Сохранение…"
                             } else {
                                 "Сохранить"
-                            })
+                            }))
                             .on_click(cx.listener(|this, _, _, cx| this.editor_save(cx))),
                     )
                     .child(
                         button(t, false)
                             .id("editor-undo")
                             .text_xs()
-                            .child("↶ Отменить")
+                            .child(tr("↶ Отменить"))
                             .on_click(cx.listener(|this, _, _, cx| this.editor_history(false, cx))),
                     )
                     .child(
                         button(t, false)
                             .id("editor-redo")
                             .text_xs()
-                            .child("↷ Повторить")
+                            .child(tr("↷ Повторить"))
                             .on_click(cx.listener(|this, _, _, cx| this.editor_history(true, cx))),
                     ),
             )
-            .child(self.editor_title.clone());
+            .child(tr(self.editor_title.clone()));
         if self.editor.loading {
-            return root.child("Загрузка снаряжения и локального каталога модов…");
+            return root.child(tr("Загрузка снаряжения и локального каталога модов…"));
         }
         let Some(d) = &self.editor.draft else {
-            return root.child("Выбери снаряжение в «Моих билдах»");
+            return root.child(tr("Выбери снаряжение в «Моих билдах»"));
         };
         let Some(c) = d.configs.get(self.editor.index) else {
             return root;
         };
         let cap = editor::capacity(&d.item, c);
         let stats = editor::stats(&d.item, c);
-        root = root.child(div().flex().gap_2().text_xs().child(format!(
+        root = root.child(div().flex().gap_2().text_xs().child(tr(format!(
             "{} · {} · {}",
             d.item.name,
             if self.editor.dirty {
@@ -613,9 +614,14 @@ impl Nexus {
                 "Сохранено"
             },
             self.editor.notice
-        )));
+        ))));
         if let Some(e) = &self.editor.error {
-            root = root.child(div().text_color(rgb(0xee8877)).text_sm().child(e.clone()));
+            root = root.child(
+                div()
+                    .text_color(rgb(0xee8877))
+                    .text_sm()
+                    .child(tr(e.clone())),
+            );
         }
         let mut tabs = div().flex().flex_wrap().gap_2();
         for (i, v) in d.configs.iter().enumerate() {
@@ -623,7 +629,7 @@ impl Nexus {
                 button(t, self.editor.index == i)
                     .id(("editor-config", i))
                     .text_xs()
-                    .child(v["label"].as_str().unwrap_or("Конфигурация").to_owned())
+                    .child(tr(v["label"].as_str().unwrap_or("Конфигурация").to_owned()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor.index = i;
                         this.editor.selected = Some("normal-0".into());
@@ -638,7 +644,7 @@ impl Nexus {
             button(t, false)
                 .id("editor-copy-config")
                 .text_xs()
-                .child("+ Копия конфигурации")
+                .child(tr("+ Копия конфигурации"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(d) = &mut this.editor.draft
                         && d.configs.len() < 12
@@ -655,7 +661,7 @@ impl Nexus {
                     cx.notify();
                 })),
         );
-        root = root.child(tabs);
+        root = root.child(tr(tabs));
         let mut settings = div()
             .flex()
             .flex_wrap()
@@ -669,17 +675,17 @@ impl Nexus {
                     } else {
                         0xee8877
                     }))
-                    .child(format!(
+                    .child(tr(format!(
                         "Вместимость: {} / {} · свободно {}",
                         cap.used,
                         cap.available,
                         cap.available - cap.used
-                    )),
+                    ))),
             )
-            .child(div().text_xs().child(format!(
+            .child(div().text_xs().child(tr(format!(
                 "Минимум Форм: {} обычн. · {} Умбра · {} универс.",
                 cap.forma, cap.umbra, cap.universal
-            )));
+            ))));
         for (key, label) in [
             ("reactor", "Реактор / катализатор"),
             ("exilusUnlocked", "Эксилус"),
@@ -689,7 +695,7 @@ impl Nexus {
                 button(t, c[&key].as_bool() == Some(true))
                     .id(format!("editor-{key}"))
                     .text_xs()
-                    .child(label)
+                    .child(tr(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_change(
                             |_, c| {
@@ -701,7 +707,7 @@ impl Nexus {
                     })),
             );
         }
-        root = root.child(settings);
+        root = root.child(tr(settings));
         let mut rank = div().flex().flex_wrap().gap_2().items_center().text_xs();
         for (key, label, max) in [
             (
@@ -712,14 +718,14 @@ impl Nexus {
             ("masteryRank", "MR для вместимости", 40),
             ("historicalForma", "Уже применено Форм", 20),
         ] {
-            rank = rank.child(format!("{label}: {}", c[key].as_u64().unwrap_or(0)));
+            rank = rank.child(tr(format!("{label}: {}", c[key].as_u64().unwrap_or(0))));
             for delta in [-1, 1] {
                 let k = key.to_owned();
                 rank = rank.child(
                     button(t, false)
                         .id(format!("editor-{key}-{delta}"))
                         .text_xs()
-                        .child(if delta < 0 { "−" } else { "+" })
+                        .child(tr(if delta < 0 { "−" } else { "+" }))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.editor_change(
                                 |_, c| {
@@ -733,7 +739,7 @@ impl Nexus {
                 );
             }
         }
-        root = root.child(rank).child(self.editor_boosts_view(c, cx));
+        root = root.child(tr(rank)).child(self.editor_boosts_view(c, cx));
         let mut left = div().flex_1().min_w_0().flex().flex_col().gap_2();
         for (r, row) in builds::mod_rows(&d.category, c).iter().enumerate() {
             let special = row
@@ -748,22 +754,22 @@ impl Nexus {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(tile)
-                        .child(div().text_size(px(10.)).child(format!(
+                        .child(tr(tile))
+                        .child(div().text_size(px(10.)).child(tr(format!(
                             "{p} · {} {cost}",
                             if cost < 0 {
                                 "бонус"
                             } else {
                                 "расход"
                             }
-                        )));
-                line = line.child(if special {
-                    div().w(px(170.)).child(cell)
+                        ))));
+                line = line.child(tr(if special {
+                    div().w(px(170.)).child(tr(cell))
                 } else {
-                    div().flex_1().min_w_0().child(cell)
-                });
+                    div().flex_1().min_w_0().child(tr(cell))
+                }));
             }
-            left = left.child(line);
+            left = left.child(tr(line));
         }
         let selected = self.editor.selected.as_deref().unwrap_or("normal-0");
         let p = &c["slots"][selected];
@@ -773,21 +779,21 @@ impl Nexus {
             .gap_2()
             .items_center()
             .text_xs()
-            .child(format!(
+            .child(tr(format!(
                 "Выбран: {selected} · ранг {}",
                 p["rank"].as_u64().unwrap_or(0)
-            ));
+            )));
         for delta in [-1i64, 1] {
             let slot = selected.to_owned();
             controls = controls.child(
                 button(t, false)
                     .id(format!("editor-mod-rank-{delta}"))
                     .text_xs()
-                    .child(if delta < 0 {
+                    .child(tr(if delta < 0 {
                         "Ранг −"
                     } else {
                         "Ранг +"
-                    })
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_change(
                             |_, c| {
@@ -810,7 +816,7 @@ impl Nexus {
             button(t, false)
                 .id("editor-remove-mod")
                 .text_xs()
-                .child("Снять мод")
+                .child(tr("Снять мод"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.editor_change(
                         |_, c| {
@@ -826,13 +832,13 @@ impl Nexus {
             button(t, false)
                 .id("editor-slot-polarity")
                 .text_xs()
-                .child(format!(
+                .child(tr(format!(
                     "Полярность: {} ↻",
                     c["formaPolarities"][selected]
                         .as_str()
                         .filter(|s| !s.is_empty())
                         .unwrap_or("нет")
-                ))
+                )))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.editor_change(
                         |_, c| {
@@ -856,12 +862,12 @@ impl Nexus {
                 button(t, false)
                     .id("editor-riven-edit")
                     .text_xs()
-                    .child("Riven: создать / изменить")
+                    .child(tr("Riven: создать / изменить"))
                     .on_click(cx.listener(|this, _, _, cx| this.editor_riven_begin(cx))),
             );
         }
         left = left.child(controls).child(self.editor_riven_view(cx));
-        let mut palette=div().when(!self.compact, |el| el.w(px(230.))).when(self.compact, |el| el.w_full()).flex_shrink_0().flex().flex_col().gap_2().child(self.editor_mod_query.clone()).child(div().text_xs().text_color(rgb(t.muted)).child("Перетащи мод в слот или нажми, чтобы установить в выбранный слот. Между слотами моды меняются местами."));
+        let mut palette=div().when(!self.compact, |el| el.w(px(230.))).when(self.compact, |el| el.w_full()).flex_shrink_0().flex().flex_col().gap_2().child(tr(self.editor_mod_query.clone())).child(div().text_xs().text_color(rgb(t.muted)).child(tr("Перетащи мод в слот или нажми, чтобы установить в выбранный слот. Между слотами моды меняются местами.")));
         let q = nexus_domain::catalog::normalize(&self.editor.query);
         let found: Vec<_> = self
             .editor
@@ -877,7 +883,7 @@ impl Nexus {
         palette = palette.child(
             div()
                 .text_xs()
-                .child(format!("Подходящих модов: {}", found.len())),
+                .child(tr(format!("Подходящих модов: {}", found.len()))),
         );
         let mut list = div()
             .id("editor-palette")
@@ -898,16 +904,16 @@ impl Nexus {
                 button(t, false)
                     .id(("editor-palette-mod", i))
                     .text_xs()
-                    .child(if m.name_ru.is_empty() {
+                    .child(tr(if crate::i18n::is_english() || m.name_ru.is_empty() {
                         m.name.clone()
                     } else {
                         m.name_ru.clone()
-                    })
+                    }))
                     .child(
                         div()
                             .text_size(px(10.))
                             .text_color(rgb(t.muted))
-                            .child(m.name.clone()),
+                            .child(tr(m.name.clone())),
                     )
                     .on_drag(drag, |drag: &DragMod, pos, _, cx| {
                         cx.new(|_| {
@@ -923,20 +929,25 @@ impl Nexus {
         }
         palette = palette
             .child(list)
-            .child(div().text_xs().text_color(rgb(t.muted)).child(
+            .child(div().text_xs().text_color(rgb(t.muted)).child(tr(
             "Показано до 100 совпадений; уточни поиск. Ауры/стойки доступны при выборе их слота.",
-        ));
+        )));
         let workspace = div()
             .flex()
             .flex_col()
             .gap_3()
             .flex_1()
             .min_w_0()
-            .child(div().text_lg().child("Моды · выбранная конфигурация"))
-            .child(left)
-            .child(palette.w_full());
+            .child(div().text_lg().child(tr("Моды · выбранная конфигурация")))
+            .child(tr(left))
+            .child(tr(palette.w_full()));
         for e in &cap.errors {
-            root = root.child(div().text_sm().text_color(rgb(0xee8877)).child(e.clone()));
+            root = root.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0xee8877))
+                    .child(tr(e.clone())),
+            );
         }
         let mut results = div()
             .flex()
@@ -945,19 +956,19 @@ impl Nexus {
             .p_3()
             .border_t_1()
             .border_color(rgb(t.accent))
-            .child(div().text_lg().child(if stats.warnings.is_empty() {
+            .child(div().text_lg().child(tr(if stats.warnings.is_empty() {
                 "Итоговые параметры · выбранный сценарий"
             } else {
                 "Параметры · неполный расчёт эффектов"
-            }));
+            })));
         for (name, n, unit) in &stats.values {
             results = results.child(
                 div()
                     .flex()
                     .justify_between()
                     .text_sm()
-                    .child(name.clone())
-                    .child(format!("{n:.2}{unit}")),
+                    .child(tr(name.clone()))
+                    .child(tr(format!("{n:.2}{unit}"))),
             );
         }
         if let Some(a) = d.item.data["attacks"].as_array().filter(|a| !a.is_empty()) {
@@ -967,7 +978,7 @@ impl Nexus {
                     button(t, c["attack"].as_u64().unwrap_or(0) == i as u64)
                         .id(("editor-attack", i))
                         .text_xs()
-                        .child(v["name"].as_str().unwrap_or("Режим").to_owned())
+                        .child(tr(v["name"].as_str().unwrap_or("Режим").to_owned()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.editor_change(
                                 |_, c| {
@@ -979,19 +990,19 @@ impl Nexus {
                         })),
                 );
             }
-            results = results.child(attacks);
+            results = results.child(tr(attacks));
         }
         for (element, n) in &stats.damage {
-            results = results.child(div().text_xs().child(format!("{element}: {n:.2}")));
+            results = results.child(div().text_xs().child(tr(format!("{element}: {n:.2}"))));
         }
-        results=results.child(div().text_xs().text_color(rgb(t.muted)).child("Статы на базовом ранге каталога; ранг снаряжения выше меняет вместимость. Burst DPS: непрерывная стрельба, средний крит, без брони, сопротивлений, урона статусов и перезарядки. Условия/стаки заданы вручную; это активное состояние, не средний DPS за бой. Не оценка реального боя."));
-        results = results.child(div().text_sm().child("Учтённые усиления"));
+        results=results.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Статы на базовом ранге каталога; ранг снаряжения выше меняет вместимость. Burst DPS: непрерывная стрельба, средний крит, без брони, сопротивлений, урона статусов и перезарядки. Условия/стаки заданы вручную; это активное состояние, не средний DPS за бой. Не оценка реального боя.")));
+        results = results.child(div().text_sm().child(tr("Учтённые усиления")));
         for applied in &stats.applied {
             results = results.child(
                 div()
                     .text_xs()
                     .text_color(rgb(t.accent))
-                    .child(applied.clone()),
+                    .child(tr(applied.clone())),
             );
         }
         for warning in &stats.warnings {
@@ -999,14 +1010,14 @@ impl Nexus {
                 div()
                     .text_xs()
                     .text_color(rgb(t.accent))
-                    .child(format!("Не учтено: {warning}")),
+                    .child(tr(format!("Не учтено: {warning}"))),
             );
         }
-        results = results.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+        results = results.child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
             "Правила: {} · текущие {}",
             d.rules,
             editor::RULES
-        )));
+        ))));
         root.child(
             div()
                 .flex()
@@ -1014,11 +1025,9 @@ impl Nexus {
                 .items_start()
                 .when(self.compact, |el| el.flex_col())
                 .child(workspace)
-                .child(
-                    results
-                        .when(!self.compact, |el| el.w(px(270.)).flex_shrink_0())
-                        .when(self.compact, |el| el.w_full()),
-                ),
+                .child(tr(results
+                    .when(!self.compact, |el| el.w(px(270.)).flex_shrink_0())
+                    .when(self.compact, |el| el.w_full()))),
         )
     }
 }

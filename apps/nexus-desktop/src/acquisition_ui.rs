@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{Context, Div, div, prelude::*, px, rgb, rgba};
 use nexus_domain::{acquisition, catalog::CatalogItem};
 use nexus_glass::{THEMES, button};
@@ -23,29 +24,28 @@ impl Nexus {
                 div()
                     .text_lg()
                     .text_color(rgb(t.accent))
-                    .child(format!("Где добыть · источников: {}", rows.len())),
+                    .child(tr(format!("Где добыть · источников: {}", rows.len()))),
             );
         if let Some(warning) = item.data["_acquisitionWarning"].as_str() {
             panel = panel.child(
                 div()
                     .text_xs()
                     .text_color(rgb(t.accent))
-                    .child(warning.to_owned()),
+                    .child(tr(warning.to_owned())),
             );
         }
         if let Some(at) = item.data["_acquisitionAt"].as_i64() {
-            panel = panel.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+            panel = panel.child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
                 "Таблицы DE / WFCD · загружены {}",
                 nexus_domain::foundry::utc(at)
-            )));
+            ))));
         } else {
-            panel =
-                panel.child(div().text_xs().text_color(rgb(t.muted)).child(
-                    "Справка каталога WFCD. Полные таблицы загружаются при открытии карточки.",
-                ));
+            panel = panel.child(div().text_xs().text_color(rgb(t.muted)).child(tr(
+                "Справка каталога WFCD. Полные таблицы загружаются при открытии карточки.",
+            )));
         }
         if rows.is_empty() {
-            panel = panel.child(div().text_sm().child("В доступных таблицах нет точного источника. Это не означает, что предмет нельзя получить: он может продаваться, выдаваться за квест или создаваться из компонентов."));
+            panel = panel.child(div().text_sm().child(tr("В доступных таблицах нет точного источника. Это не означает, что предмет нельзя получить: он может продаваться, выдаваться за квест или создаваться из компонентов.")));
         } else {
             let mut list = div()
                 .id("acquisition-sources")
@@ -72,31 +72,31 @@ impl Nexus {
                                     .flex_1()
                                     .min_w_0()
                                     .text_sm()
-                                    .child(row.location.clone()),
+                                    .child(tr(row.location.clone())),
                             )
                             .child(
                                 div()
                                     .flex_shrink_0()
                                     .text_sm()
                                     .text_color(rgb(t.accent))
-                                    .child(acquisition::percent(row.chance)),
+                                    .child(tr(acquisition::percent(row.chance))),
                             ),
                     )
                     .child(
                         div()
                             .text_xs()
                             .text_color(rgb(t.muted))
-                            .child(format!("Награда: {}", row.reward)),
+                            .child(tr(format!("Награда: {}", row.reward))),
                     );
                 if !row.detail.is_empty() {
                     entry = entry.child(
                         div()
                             .text_xs()
                             .text_color(rgb(t.muted))
-                            .child(row.detail.clone()),
+                            .child(tr(row.detail.clone())),
                     );
                 }
-                list = list.child(entry);
+                list = list.child(tr(entry));
             }
             panel = panel.child(list);
             if !full && rows.len() > 5 {
@@ -105,14 +105,14 @@ impl Nexus {
                     button(t, false)
                         .id("all-acquisition")
                         .text_xs()
-                        .child(format!("Все источники ({}) →", rows.len()))
+                        .child(tr(format!("Все источники ({}) →", rows.len())))
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.open_full_item(id.clone(), cx)),
                         ),
                 );
             }
         }
-        panel.child(div().text_xs().text_color(rgb(t.muted)).child("Шанс относится к указанной награде, ротации или этапу, без усилителей. Реликвия в таблице не подтверждает её текущую доступность. «—» — покупка или неизвестный шанс."))
-            .child(button(t,false).id("official-drop-tables").text_xs().child("Официальные таблицы выпадения ↗").on_click(|_,_,cx|cx.open_url("https://www.warframe.com/droptables")))
+        panel.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Шанс относится к указанной награде, ротации или этапу, без усилителей. Реликвия в таблице не подтверждает её текущую доступность. «—» — покупка или неизвестный шанс.")))
+            .child(button(t,false).id("official-drop-tables").text_xs().child(tr("Официальные таблицы выпадения ↗")).on_click(|_,_,cx|cx.open_url("https://www.warframe.com/droptables")))
     }
 }

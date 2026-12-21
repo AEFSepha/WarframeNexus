@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{
     Animation, AnimationExt, Context, Div, ObjectFit, deferred, div, img, prelude::*, px, relative,
     rgb, rgba, svg,
@@ -153,15 +154,13 @@ impl Nexus {
                 .on_hover(cx.listener(move |this, entered, _, cx| {
                     this.build_hover(key.clone(), *entered, cx)
                 }))
-                .child(
-                    svg()
-                        .data(FRAME)
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                        .text_color(rgb(color)),
-                );
+                .child(tr(svg()
+                    .data(FRAME)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .text_color(rgb(color))));
         let drain = m["baseDrain"].as_i64().map(|n| n.unsigned_abs() + rank);
         card = card.child(
             div()
@@ -170,16 +169,16 @@ impl Nexus {
                 .px_1()
                 .text_size(px(11.))
                 .text_color(rgb(color))
-                .child(if self.builds.pinned_mod.as_deref() == Some(slot) {
+                .child(tr(if self.builds.pinned_mod.as_deref() == Some(slot) {
                     "ЗАКРЕПЛЕНО".into()
                 } else {
                     label(slot)
-                })
-                .child(format!(
+                }))
+                .child(tr(format!(
                     "{} {}",
                     drain.map(|n| n.to_string()).unwrap_or_else(|| "◇".into()),
                     polarity(m["polarity"].as_str().unwrap_or(""))
-                )),
+                ))),
         );
         if let Some(path) = self.mod_art(m) {
             card = card.child(
@@ -197,7 +196,7 @@ impl Nexus {
                     .justify_center()
                     .text_3xl()
                     .text_color(rgb(color))
-                    .child("◇"),
+                    .child(tr("◇")),
             );
         }
         card = card.child(
@@ -208,7 +207,7 @@ impl Nexus {
                 .text_size(px(16.))
                 .line_height(px(19.))
                 .text_color(rgb(color))
-                .child(self.mod_name(m)),
+                .child(tr(self.mod_name(m))),
         );
         let mut stats = div()
             .h(px(81.))
@@ -218,10 +217,10 @@ impl Nexus {
             .line_height(px(14.));
         let lines = effects(placed, kind);
         if lines.is_empty() {
-            stats = stats.child("Эффекты ранга не переданы источником");
+            stats = stats.child(tr("Эффекты ранга не переданы источником"));
         }
         for s in lines.iter().take(5) {
-            stats = stats.child(div().child(s.clone()));
+            stats = stats.child(div().child(tr(s.clone())));
         }
         card = card
             .child(stats)
@@ -230,16 +229,16 @@ impl Nexus {
                     .text_center()
                     .text_size(px(10.))
                     .text_color(rgb(0xb9c5cb))
-                    .child(format!(
+                    .child(tr(format!(
                         "{} · РАНГ {rank}/{}",
                         m["compatName"].as_str().unwrap_or("МОД"),
                         m["fusionLimit"]
                             .as_u64()
                             .map(|n| n.to_string())
                             .unwrap_or_else(|| "—".into())
-                    )),
+                    ))),
             )
-            .child(rank_marks(m, rank));
+            .child(tr(rank_marks(m, rank)));
         if let Some(id) = m["uniqueName"]
             .as_str()
             .filter(|id| id.starts_with("/Lotus/") && id.len() <= 1024)
@@ -250,7 +249,7 @@ impl Nexus {
                     .id(format!("acquire-{slot}"))
                     .mt_2()
                     .text_size(px(11.))
-                    .child("Где добыть · карточка →")
+                    .child(tr("Где добыть · карточка →"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_full_item(id.clone(), cx)
@@ -323,15 +322,13 @@ impl Nexus {
                     .opacity(0.4),
             );
         }
-        tile = tile.child(
-            svg()
-                .data(SLOT_FRAME)
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .text_color(rgb(color)),
-        );
+        tile = tile.child(tr(svg()
+            .data(SLOT_FRAME)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .text_color(rgb(color))));
         let drain = m["baseDrain"].as_i64().map(|n| n.unsigned_abs() + rank);
         tile = tile.child(
             div()
@@ -341,7 +338,7 @@ impl Nexus {
                 .px_1()
                 .bg(rgba(0x0b121ce8))
                 .text_size(px(11.))
-                .child(if filled {
+                .child(tr(if filled {
                     format!(
                         "{} {}",
                         drain.map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
@@ -349,7 +346,7 @@ impl Nexus {
                     )
                 } else {
                     "◇".into()
-                }),
+                })),
         );
         tile = tile.child(
             div()
@@ -359,13 +356,13 @@ impl Nexus {
                 .overflow_hidden()
                 .text_size(px(12.))
                 .line_height(px(15.))
-                .child(if filled {
+                .child(tr(if filled {
                     self.mod_name(m)
                 } else {
                     label(slot)
-                }),
+                })),
         );
-        tile = tile.child(rank_marks(m, rank));
+        tile = tile.child(tr(rank_marks(m, rank)));
         if self.editor.active {
             let target = slot.to_owned();
             tile = tile.on_drop(cx.listener(
@@ -388,28 +385,26 @@ impl Nexus {
                 .absolute()
                 .left_0()
                 .top(px(if bottom { 106. } else { 0. }))
-                .child(
-                    gpui::anchored()
-                        .anchor(if bottom {
-                            gpui::Anchor::BottomLeft
-                        } else {
-                            gpui::Anchor::TopLeft
-                        })
-                        .snap_to_window_with_margin(px(12.))
-                        .child(
-                            self.mod_portrait(slot, placed, "mod", cx).with_animation(
-                                format!("reveal-{slot}-{}", self.builds.variant),
-                                Animation::new(Duration::from_millis(if self.performance {
-                                    1
-                                } else {
-                                    160
-                                }))
-                                .with_easing(gpui::ease_out_quint()),
-                                |d, p| d.opacity(p),
-                            ),
+                .child(tr(gpui::anchored()
+                    .anchor(if bottom {
+                        gpui::Anchor::BottomLeft
+                    } else {
+                        gpui::Anchor::TopLeft
+                    })
+                    .snap_to_window_with_margin(px(12.))
+                    .child(
+                        self.mod_portrait(slot, placed, "mod", cx).with_animation(
+                            format!("reveal-{slot}-{}", self.builds.variant),
+                            Animation::new(Duration::from_millis(if self.performance {
+                                1
+                            } else {
+                                160
+                            }))
+                            .with_easing(gpui::ease_out_quint()),
+                            |d, p| d.opacity(p),
                         ),
-                );
-            tile = tile.child(deferred(portrait).with_priority(3));
+                    )));
+            tile = tile.child(tr(deferred(portrait).with_priority(3)));
         }
         tile.when(filled, |d| d.cursor_pointer())
     }
@@ -435,13 +430,13 @@ impl Nexus {
                     r + 1 == rows.len(),
                     cx,
                 );
-                line = line.child(if special {
-                    div().w(relative(0.245)).child(tile)
+                line = line.child(tr(if special {
+                    div().w(relative(0.245)).child(tr(tile))
                 } else {
-                    div().flex_1().min_w_0().child(tile)
-                });
+                    div().flex_1().min_w_0().child(tr(tile))
+                }));
             }
-            grid = grid.child(line);
+            grid = grid.child(tr(line));
         }
         let mut equipment = div()
             .w(px(158.))
@@ -459,7 +454,7 @@ impl Nexus {
                 div()
                     .text_size(px(12.))
                     .text_color(rgb(0xe7cd85))
-                    .child(b.item_name.to_uppercase()),
+                    .child(tr(b.item_name.to_uppercase())),
             );
             if let Some(asset) = self.builds.assets.get(&b.item_id) {
                 if let Some(path) = &asset.path {
@@ -474,7 +469,7 @@ impl Nexus {
                     div()
                         .text_size(px(10.))
                         .text_color(rgb(0x9ba8ac))
-                        .child("БАЗОВЫЕ ПАРАМЕТРЫ"),
+                        .child(tr("БАЗОВЫЕ ПАРАМЕТРЫ")),
                 );
                 for (key, name) in [
                     ("armor", "Броня"),
@@ -492,18 +487,16 @@ impl Nexus {
                                 .flex()
                                 .justify_between()
                                 .text_size(px(11.))
-                                .child(name)
-                                .child(
-                                    format!("{v:.2}")
-                                        .trim_end_matches('0')
-                                        .trim_end_matches('.')
-                                        .to_owned(),
-                                ),
+                                .child(tr(name))
+                                .child(tr(format!("{v:.2}")
+                                    .trim_end_matches('0')
+                                    .trim_end_matches('.')
+                                    .to_owned())),
                         );
                     }
                 }
             }
-            equipment = equipment.child(div().mt_2().border_t_1().border_color(rgba(0x939d9d35)).pt_2().text_size(px(11.)).child(format!("ФОРМЫ   {}",b.forma))).child(div().text_size(px(10.)).text_color(rgb(0x9ba8ac)).child("Параметры из каталога, без модов. На карточке — стоимость мода до поляризации слота."));
+            equipment = equipment.child(div().mt_2().border_t_1().border_color(rgba(0x939d9d35)).pt_2().text_size(px(11.)).child(tr(format!("ФОРМЫ   {}",b.forma)))).child(div().text_size(px(10.)).text_color(rgb(0x9ba8ac)).child(tr("Параметры из каталога, без модов. На карточке — стоимость мода до поляризации слота.")));
         }
         let mut side = div().w(px(113.)).flex_shrink_0().flex().flex_col().gap_3();
         if let Some(arcanes) = config["arcanes"].as_array() {
@@ -558,23 +551,19 @@ impl Nexus {
                         div()
                             .text_center()
                             .text_size(px(10.))
-                            .child(self.mod_name(m)),
+                            .child(tr(self.mod_name(m))),
                     )
-                    .child(rank_marks(m, a["rank"].as_u64().unwrap_or(0)));
+                    .child(tr(rank_marks(m, a["rank"].as_u64().unwrap_or(0))));
                 if active {
-                    arcane = arcane.child(
-                        deferred(
-                            div().absolute().right_0().top_0().child(
-                                gpui::anchored()
-                                    .anchor(gpui::Anchor::TopRight)
-                                    .snap_to_window_with_margin(px(12.))
-                                    .child(self.mod_portrait(&slot, a, "arcane", cx)),
-                            ),
-                        )
-                        .with_priority(3),
-                    );
+                    arcane = arcane.child(tr(deferred(
+                        div().absolute().right_0().top_0().child(tr(gpui::anchored()
+                            .anchor(gpui::Anchor::TopRight)
+                            .snap_to_window_with_margin(px(12.))
+                            .child(self.mod_portrait(&slot, a, "arcane", cx)))),
+                    )
+                    .with_priority(3)));
                 }
-                side = side.child(arcane);
+                side = side.child(tr(arcane));
             }
         }
         div()
@@ -586,27 +575,23 @@ impl Nexus {
             .border_t_1()
             .border_b_1()
             .border_color(rgba(0xa6bec755))
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(rgb(0xcbbf9d))
-                    .child("УЛУЧШЕНИЯ     /     НАВЕДИ НА МОД ДЛЯ ПРОСМОТРА · КЛИК — ЗАКРЕПИТЬ"),
-            )
+            .child(div().text_size(px(11.)).text_color(rgb(0xcbbf9d)).child(tr(
+                "УЛУЧШЕНИЯ     /     НАВЕДИ НА МОД ДЛЯ ПРОСМОТРА · КЛИК — ЗАКРЕПИТЬ",
+            )))
             .child(
                 div()
                     .flex()
                     .items_start()
                     .gap_4()
                     .when(self.compact, |el| el.flex_col())
-                    .child(equipment.when(self.compact, |el| el.w_full()))
-                    .child(grid.when(self.compact, |el| el.w_full()))
-                    .child(side.when(self.compact, |el| el.w_full().flex_row().flex_wrap())),
+                    .child(tr(equipment.when(self.compact, |el| el.w_full())))
+                    .child(tr(grid.when(self.compact, |el| el.w_full())))
+                    .child(tr(
+                        side.when(self.compact, |el| el.w_full().flex_row().flex_wrap())
+                    )),
             )
-            .child(
-                div()
-                    .text_size(px(10.))
-                    .text_color(rgb(t.muted))
-                    .child("Состав автора · добыча доступна в раскрытой карточке мода"),
-            )
+            .child(div().text_size(px(10.)).text_color(rgb(t.muted)).child(tr(
+                "Состав автора · добыча доступна в раскрытой карточке мода",
+            )))
     }
 }

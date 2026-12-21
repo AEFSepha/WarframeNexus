@@ -1,3 +1,4 @@
+use crate::i18n::child as tr;
 use crate::{
     Nexus,
     core_ui::{category_name, name},
@@ -45,7 +46,7 @@ impl Nexus {
                 .map(|(index, (shelf, label))| {
                     button(t, self.core.shelf == shelf)
                         .id(("library-shelf", index))
-                        .child(label)
+                        .child(tr(label))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if this.core.shelf != shelf {
                                 this.core.pending = None;
@@ -65,7 +66,7 @@ impl Nexus {
                         button(t, false)
                             .id("library-clear-filters")
                             .text_xs()
-                            .child("Сбросить поиск и категорию")
+                            .child(tr("Сбросить поиск и категорию"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.core.query.clear();
                                 this.core.category.clear();
@@ -98,13 +99,13 @@ impl Nexus {
             } else {
                 1.
             })
-            .child(if compact {
+            .child(tr(if compact {
                 if favorite { "★" } else { "☆" }
             } else if favorite {
                 "★ В избранном"
             } else {
                 "☆ В избранное"
-            })
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.core.shortcuts_ready || this.core.favorite_busy {
                     return;
@@ -141,7 +142,7 @@ impl Nexus {
                     .rounded_lg()
                     .border_1()
                     .border_color(rgba(t.border))
-                    .child(self.search.clone()),
+                    .child(tr(self.search.clone())),
             )
             .children(
                 [(true, "▦ Сетка"), (false, "☷ Список")]
@@ -149,7 +150,7 @@ impl Nexus {
                     .map(|(grid, label)| {
                         button(t, self.core.grid == grid)
                             .id(if grid { "library-grid" } else { "library-list" })
-                            .child(label)
+                            .child(tr(label))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.core.grid = grid;
                                 cx.notify();
@@ -174,7 +175,7 @@ impl Nexus {
                 for _ in chunk.len()..columns {
                     line = line.child(div().flex_1().min_w_0());
                 }
-                results = results.child(line);
+                results = results.child(tr(line));
             }
         } else {
             for (index, item) in items.into_iter().enumerate() {
@@ -215,7 +216,7 @@ impl Nexus {
                     .object_fit(gpui::ObjectFit::Contain),
             );
         } else {
-            visual = visual.child(div().text_2xl().text_color(rgb(t.muted)).child("◇"));
+            visual = visual.child(div().text_2xl().text_color(rgb(t.muted)).child(tr("◇")));
         }
         let title = div()
             .flex()
@@ -226,20 +227,20 @@ impl Nexus {
                 div()
                     .text_sm()
                     .text_color(rgb(t.accent))
-                    .child(name(item).to_owned()),
+                    .child(tr(name(item).to_owned())),
             )
             .child(
                 div()
                     .text_xs()
                     .text_color(rgb(t.muted))
-                    .child(category_name(&item.category).to_owned()),
+                    .child(tr(category_name(&item.category).to_owned())),
             )
             .when_some(owned, |el, o| {
-                el.child(div().text_xs().child(format!(
+                el.child(div().text_xs().child(tr(format!(
                     "В коллекции · {}{}",
                     o.quantity,
                     if o.mastered { " · освоено" } else { "" }
-                )))
+                ))))
             });
         let main = button(
             t,
@@ -256,8 +257,8 @@ impl Nexus {
         .when(!grid, |el| el.flex_1())
         .when(grid, |el| el.flex_col().flex_1())
         .when(!grid, |el| el.flex_row().items_center().gap_3())
-        .child(visual)
-        .child(title)
+        .child(tr(visual))
+        .child(tr(title))
         .on_click(cx.listener(move |this, _, _, cx| {
             if grid {
                 this.open_full_item(id.clone(), cx)
@@ -274,7 +275,7 @@ impl Nexus {
                 |el| el.border_color(rgb(t.accent)),
             )
             .when(!grid, |el| el.flex_row().items_center())
-            .child(main)
+            .child(tr(main))
             .child(
                 div()
                     .flex()
@@ -298,7 +299,7 @@ impl Nexus {
                             .id(("library-open", index))
                             .active(|style| style.opacity(0.72))
                             .text_xs()
-                            .child("Открыть →")
+                            .child(tr("Открыть →"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.open_full_item(full.clone(), cx)
                             })),
@@ -308,11 +309,11 @@ impl Nexus {
                             .id(("library-compare", index))
                             .active(|style| style.opacity(0.72))
                             .text_xs()
-                            .child(if self.comparison.selection.contains(&item.id) {
+                            .child(tr(if self.comparison.selection.contains(&item.id) {
                                 "✓ Сравнение"
                             } else {
                                 "⇄ Сравнить"
-                            })
+                            }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.toggle_compare(compare.clone(), cx)
                             })),

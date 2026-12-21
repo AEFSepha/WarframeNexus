@@ -26,6 +26,8 @@ jobs:
           persist-credentials: false
       - name: Rust Stable
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Version consistency
+        run: python scripts/check-version.py
       - name: Format
         run: cargo +stable fmt --all -- --check
       - name: Clippy

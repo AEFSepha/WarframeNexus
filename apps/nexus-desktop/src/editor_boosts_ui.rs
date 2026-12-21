@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{Context, Div, div, prelude::*, px, rgb};
 use nexus_domain::{editor, editor_effects as fx};
 use nexus_glass::{THEMES, button};
@@ -121,19 +122,19 @@ impl Nexus {
         let Some(form) = &self.editor.riven_form else {
             return div();
         };
-        let mut root=div().flex().flex_col().gap_2().p_3().border_1().border_color(rgb(t.accent)).child("Riven · параметры на максимальном ранге 8").child(div().text_xs().child("Введи фактические проценты для этого оружия: 2–3 бонуса, до одного штрафа. Значения не домножаются на диспозицию. Пустая строка = нет свойства."));
+        let mut root=div().flex().flex_col().gap_2().p_3().border_1().border_color(rgb(t.accent)).child(tr("Riven · параметры на максимальном ранге 8")).child(div().text_xs().child(tr("Введи фактические проценты для этого оружия: 2–3 бонуса, до одного штрафа. Значения не домножаются на диспозицию. Пустая строка = нет свойства.")));
         for i in 0..4 {
             root = root.child(
                 div()
                     .flex()
                     .gap_2()
                     .items_center()
-                    .child(if i == 3 { "Штраф" } else { "Бонус" })
+                    .child(tr(if i == 3 { "Штраф" } else { "Бонус" }))
                     .child(
                         button(t, false)
                             .id(("riven-key", i))
                             .text_xs()
-                            .child(format!("{} ▾", fx::RIVEN_STATS[form.keys[i]]))
+                            .child(tr(format!("{} ▾", fx::RIVEN_STATS[form.keys[i]])))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(f) = &mut this.editor.riven_form {
                                     f.menu = Some(i);
@@ -146,9 +147,9 @@ impl Nexus {
                             .w(px(150.))
                             .border_1()
                             .border_color(rgb(t.muted))
-                            .child(self.editor_riven_fields[i].clone()),
+                            .child(tr(self.editor_riven_fields[i].clone())),
                     )
-                    .child("%"),
+                    .child(tr("%")),
             );
         }
         if let Some(row) = form.menu {
@@ -158,7 +159,7 @@ impl Nexus {
                     button(t, form.keys[row] == index)
                         .id(("riven-property", index))
                         .text_xs()
-                        .child(*key)
+                        .child(tr(*key))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(f) = &mut this.editor.riven_form {
                                 f.keys[row] = index;
@@ -168,7 +169,7 @@ impl Nexus {
                         })),
                 );
             }
-            root = root.child(menu);
+            root = root.child(tr(menu));
         }
         root.child(
             div()
@@ -178,7 +179,7 @@ impl Nexus {
                     button(t, false)
                         .id("riven-polarity")
                         .text_xs()
-                        .child(format!("Полярность мода: {} ↻", form.polarity))
+                        .child(tr(format!("Полярность мода: {} ↻", form.polarity)))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(f) = &mut this.editor.riven_form {
                                 f.polarity = match f.polarity.as_str() {
@@ -195,14 +196,14 @@ impl Nexus {
                     button(t, true)
                         .id("riven-apply")
                         .text_xs()
-                        .child("Применить Riven")
+                        .child(tr("Применить Riven"))
                         .on_click(cx.listener(|this, _, _, cx| this.editor_riven_apply(cx))),
                 )
                 .child(
                     button(t, false)
                         .id("riven-cancel")
                         .text_xs()
-                        .child("Закрыть")
+                        .child(tr("Закрыть"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.editor.riven_form = None;
                             cx.notify();
@@ -224,7 +225,7 @@ impl Nexus {
                     button(t, self.editor.boost_panel == 1)
                         .id("boost-arcanes")
                         .text_xs()
-                        .child("Мистификаторы")
+                        .child(tr("Мистификаторы"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.editor.boost_panel =
                                 if this.editor.boost_panel == 1 { 0 } else { 1 };
@@ -235,7 +236,7 @@ impl Nexus {
                     button(t, self.editor.boost_panel == 2)
                         .id("boost-conditions")
                         .text_xs()
-                        .child("Условия и стаки")
+                        .child(tr("Условия и стаки"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.editor.boost_panel =
                                 if this.editor.boost_panel == 2 { 0 } else { 2 };
@@ -249,7 +250,7 @@ impl Nexus {
                 button(t, self.editor.boost_panel == panel)
                     .id(format!("boost-upgrade-{panel}"))
                     .text_xs()
-                    .child(label)
+                    .child(tr(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor.boost_panel = if this.editor.boost_panel == panel {
                             0
@@ -260,7 +261,7 @@ impl Nexus {
                     })),
             );
         }
-        root = root.child(tabs);
+        root = root.child(tr(tabs));
         if self.editor.boost_panel == 3 {
             return root.child(self.editor_shards_view(c, cx));
         }
@@ -271,7 +272,7 @@ impl Nexus {
             return root;
         }
         if self.editor.boost_panel == 2 {
-            root=root.child(div().text_xs().child("Сценарий задаётся вручную: активное усиление считается с выбранными стаками. Шанс срабатывания и длительность не превращаются в постоянный средний бонус."));
+            root=root.child(div().text_xs().child(tr("Сценарий задаётся вручную: активное усиление считается с выбранными стаками. Шанс срабатывания и длительность не превращаются в постоянный средний бонус.")));
             let mut toggles = div().flex().flex_wrap().gap_2();
             for (key, label) in [
                 ("aiming", "Прицеливание"),
@@ -284,7 +285,7 @@ impl Nexus {
                     button(t, c["scenario"][key] == true)
                         .id(format!("scenario-{key}"))
                         .text_xs()
-                        .child(label)
+                        .child(tr(label))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.editor_change(
                                 |_, c| {
@@ -297,21 +298,26 @@ impl Nexus {
                         })),
                 );
             }
-            root = root.child(toggles);
+            root = root.child(tr(toggles));
             for (key, label, min, max) in [
                 ("combo", "Множитель комбо", 1, 12),
                 ("statusTypes", "Разных статусов на цели", 0, 16),
             ] {
-                let mut row = div().flex().gap_2().items_center().text_xs().child(format!(
-                    "{label}: {}",
-                    c["scenario"][key].as_i64().unwrap_or(min)
-                ));
+                let mut row = div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .text_xs()
+                    .child(tr(format!(
+                        "{label}: {}",
+                        c["scenario"][key].as_i64().unwrap_or(min)
+                    )));
                 for delta in [-1, 1] {
                     row = row.child(
                         button(t, false)
                             .id(format!("scenario-{key}-{delta}"))
                             .text_xs()
-                            .child(if delta < 0 { "−" } else { "+" })
+                            .child(tr(if delta < 0 { "−" } else { "+" }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.editor_change(
                                     |_, c| {
@@ -350,7 +356,7 @@ impl Nexus {
                     .gap_2()
                     .items_center()
                     .text_xs()
-                    .child(format!(
+                    .child(tr(format!(
                         "{} · {} · {} · {}{}",
                         fx.source,
                         fx.trigger,
@@ -365,7 +371,7 @@ impl Nexus {
                         } else {
                             " · условие не выполнено"
                         }
-                    ));
+                    )));
                 if !automatic {
                     for (label, value) in [
                         ("Выкл.", 0),
@@ -378,7 +384,7 @@ impl Nexus {
                             button(t, current == value)
                                 .id(format!("condition-{i}-{label}"))
                                 .text_xs()
-                                .child(label)
+                                .child(tr(label))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let key = key.clone();
                                     this.editor_change(
@@ -399,7 +405,7 @@ impl Nexus {
                     .flex()
                     .gap_2()
                     .text_xs()
-                    .child("GunCO · модель прямого урона:");
+                    .child(tr("GunCO · модель прямого урона:"));
                 for (key, label) in [
                     ("off", "Не учитывать"),
                     ("additive", "Аддитивная"),
@@ -412,7 +418,7 @@ impl Nexus {
                         )
                         .id(format!("gunco-{key}"))
                         .text_xs()
-                        .child(label)
+                        .child(tr(label))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.editor_change(
                                 |_, c| {
@@ -424,16 +430,16 @@ impl Nexus {
                         })),
                     );
                 }
-                root=root.child(row).child(div().text_xs().child("Модель зависит от оружия. Выбирай по проверенной механике; AoE исключается автоматически. Это явно заданное допущение сценария."));
+                root=root.child(row).child(div().text_xs().child(tr("Модель зависит от оружия. Выбирай по проверенной механике; AoE исключается автоматически. Это явно заданное допущение сценария.")));
             }
             if conditions.is_empty() {
-                root = root.child("Установи мод или мистификатор с поддержанным условием.");
+                root = root.child(tr("Установи мод или мистификатор с поддержанным условием."));
             }
             return root.child(
                 button(t, false)
                     .id("conditions-reset")
                     .text_xs()
-                    .child("Сбросить условия")
+                    .child(tr("Сбросить условия"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.editor_change(
                             |_, c| {
@@ -455,11 +461,11 @@ impl Nexus {
             if count == 0 {
                 continue;
             }
-            root = root.child(div().text_xs().child(if is_external {
+            root = root.child(div().text_xs().child(tr(if is_external {
                 "Мистификаторы варфрейма · внешние усиления оружия"
             } else {
                 "Слоты мистификаторов снаряжения"
-            }));
+            })));
             let key = if is_external {
                 "externalArcanes"
             } else {
@@ -474,7 +480,7 @@ impl Nexus {
                     button(t, self.editor.arcane_target == (is_external, i))
                         .id(format!("arcane-target-{key}-{i}"))
                         .text_xs()
-                        .child(format!("{} · {name} · ранг {rank}", i + 1))
+                        .child(tr(format!("{} · {name} · ранг {rank}", i + 1)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.editor.arcane_target = (is_external, i);
                             cx.notify();
@@ -485,11 +491,11 @@ impl Nexus {
                         button(t, false)
                             .id(format!("arcane-rank-{key}-{i}-{delta}"))
                             .text_xs()
-                            .child(if delta < 0 {
+                            .child(tr(if delta < 0 {
                                 "Ранг −"
                             } else {
                                 "Ранг +"
-                            })
+                            }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.editor_change(
                                     |_, c| {
@@ -513,7 +519,7 @@ impl Nexus {
                     button(t, false)
                         .id(format!("arcane-remove-{key}-{i}"))
                         .text_xs()
-                        .child("Снять")
+                        .child(tr("Снять"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.editor_change(
                                 |_, c| {
@@ -539,7 +545,7 @@ impl Nexus {
                                 div()
                                     .text_xs()
                                     .text_color(rgb(t.muted))
-                                    .child(line.to_owned()),
+                                    .child(tr(line.to_owned())),
                             );
                         }
                     }
@@ -547,7 +553,7 @@ impl Nexus {
             }
         }
         let (is_external, index) = self.editor.arcane_target;
-        root = root.child(self.editor_arcane_query.clone());
+        root = root.child(tr(self.editor_arcane_query.clone()));
         let q = nexus_domain::catalog::normalize(&self.editor.arcane_query);
         let mut list = div()
             .id("arcane-search-results")
@@ -576,7 +582,7 @@ impl Nexus {
                 button(t, false)
                     .id(("arcane-option", i))
                     .text_xs()
-                    .child(format!("{} · {}", a.name_ru, a.name))
+                    .child(tr(crate::core_ui::name(a).to_owned()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let data = data.clone();
                         this.editor_change(
@@ -600,6 +606,6 @@ impl Nexus {
                     })),
             );
         }
-        root.child(list).child(div().text_xs().child(format!("Показано: {count} · выбери слот, затем мистификатор. После установки открой «Условия и стаки».")))
+        root.child(list).child(div().text_xs().child(tr(format!("Показано: {count} · выбери слот, затем мистификатор. После установки открой «Условия и стаки»."))))
     }
 }

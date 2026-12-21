@@ -18,6 +18,12 @@ pub struct Database {
 }
 
 impl Database {
+    /// Unambiguous catalog display names only; never includes profile or user text.
+    pub async fn display_names(&self) -> Result<Vec<(String, String)>> {
+        Ok(sqlx::query("SELECT name_ru, min(name) AS name FROM items WHERE active=1 AND name_ru<>'' GROUP BY name_ru HAVING count(DISTINCT name)=1")
+            .fetch_all(&self.pool).await?.into_iter()
+            .map(|r| (r.get("name_ru"), r.get("name"))).collect())
+    }
     pub async fn backup_for_update(&self, destination: &Path) -> Result<()> {
         ensure!(!destination.exists(), "Update backup already exists");
         std::fs::create_dir_all(destination.parent().context("Backup directory missing")?)?;
@@ -181,6 +187,42 @@ fn decode(row: sqlx::sqlite::SqliteRow) -> Result<CatalogItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn localized_names_exclude_ambiguous_and_inactive_catalog_entries() -> Result<()> {
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let items: Vec<_> = [
+            ("a", "Wisp", "Висп"),
+            ("b", "One", "Совпадение"),
+            ("c", "Two", "Совпадение"),
+        ]
+        .into_iter()
+        .map(|(id, en, ru)| CatalogItem {
+            id: id.into(),
+            name: en.into(),
+            name_ru: ru.into(),
+            category: "Misc".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: serde_json::json!({}),
+        })
+        .collect();
+        db.replace_catalog(&items, 1).await?;
+        assert_eq!(
+            db.display_names().await?,
+            vec![("Висп".into(), "Wisp".into())]
+        );
+        let mut replacement = items[0].clone();
+        replacement.name_ru.clear();
+        db.replace_catalog(&[replacement], 2).await?;
+        assert!(db.display_names().await?.is_empty());
+        Ok(())
+    }
     #[tokio::test]
     async fn update_snapshot_includes_committed_wal_and_never_overwrites() -> Result<()> {
         let root = std::env::temp_dir().join(format!(

@@ -1,3 +1,4 @@
+use crate::i18n::child as tr;
 use crate::{
     Nexus,
     updates::{self, Available, Ready},
@@ -334,22 +335,22 @@ impl Nexus {
             .font_family("Segoe UI")
             .bg(rgb(t.background))
             .text_color(rgb(t.foreground))
-            .child(div().text_2xl().child("Готовим обновление Nexus"))
-            .child("Сохраняем твои данные и открываем установщик…")
+            .child(div().text_2xl().child(tr("Готовим обновление Nexus")))
+            .child(tr("Сохраняем твои данные и открываем установщик…"))
     }
     pub(crate) fn updates_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let busy = self.updates.busy;
-        let mut view=panel(t).w_full().gap_3().child(div().text_lg().child("Обновления приложения"))
-            .child(div().text_sm().text_color(rgb(t.muted)).child(format!("Warframe Nexus {} · Windows x64",updates::CURRENT)))
-            .child(div().text_sm().child(if self.updates.repository.is_empty(){"Источник обновлений пока не подключён. Его можно указать после создания репозитория.".to_owned()}else{self.updates.status.clone()}))
-            .child(self.update_source_input.clone())
+        let mut view=panel(t).w_full().gap_3().child(div().text_lg().child(tr("Обновления приложения")))
+            .child(div().text_sm().text_color(rgb(t.muted)).child(tr(format!("Warframe Nexus {} · Windows x64",updates::CURRENT))))
+            .child(div().text_sm().child(tr(if self.updates.repository.is_empty(){"Источник обновлений пока не подключён. Его можно указать после создания репозитория.".to_owned()}else{self.updates.status.clone()})))
+            .child(tr(self.update_source_input.clone()))
             .child(div().flex().flex_wrap().gap_2()
-                .child(button(t,false).id("update-source-save").opacity(if busy{0.5}else{1.}).child("Сохранить источник").on_click(cx.listener(|this,_,_,cx|this.apply_update_source(cx))))
-                .child(button(t,false).id("check-app-update").opacity(if busy{0.5}else{1.}).child("Проверить обновления").on_click(cx.listener(|this,_,_,cx|this.check_updates(cx))))
-                .child(button(t,false).id("local-app-update").opacity(if busy{0.5}else{1.}).child("Из файла…").on_click(cx.listener(|this,_,_,cx|this.choose_update_file(cx)))))
-            .child(button(t,self.updates.auto_check).id("auto-app-update").child(if self.updates.auto_check{"✓ Проверять при запуске"}else{"Проверять при запуске"}).on_click(cx.listener(|this,_,_,cx|{this.updates.auto_check = !this.updates.auto_check;this.save_preferences();cx.notify();})))
-            .child(div().text_xs().text_color(rgb(t.muted)).child("Новая версия устанавливается только по твоей команде. Коллекция, билды и настройки сохраняются; перед обновлением создаётся копия базы."));
+                .child(button(t,false).id("update-source-save").opacity(if busy{0.5}else{1.}).child(tr("Сохранить источник")).on_click(cx.listener(|this,_,_,cx|this.apply_update_source(cx))))
+                .child(button(t,false).id("check-app-update").opacity(if busy{0.5}else{1.}).child(tr("Проверить обновления")).on_click(cx.listener(|this,_,_,cx|this.check_updates(cx))))
+                .child(button(t,false).id("local-app-update").opacity(if busy{0.5}else{1.}).child(tr("Из файла…")).on_click(cx.listener(|this,_,_,cx|this.choose_update_file(cx)))))
+            .child(button(t,self.updates.auto_check).id("auto-app-update").child(tr(if self.updates.auto_check{"✓ Проверять при запуске"}else{"Проверять при запуске"})).on_click(cx.listener(|this,_,_,cx|{this.updates.auto_check = !this.updates.auto_check;this.save_preferences();cx.notify();})))
+            .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Новая версия устанавливается только по твоей команде. Коллекция, билды и настройки сохраняются; перед обновлением создаётся копия базы.")));
         if let Some((done, total)) = self.updates.progress {
             let percent = done
                 .saturating_mul(100)
@@ -357,15 +358,15 @@ impl Nexus {
                 .unwrap_or(0)
                 .min(100);
             view = view
-                .child(div().text_sm().child(format!(
+                .child(div().text_sm().child(tr(format!(
                     "Загрузка: {percent}% · {:.1} / {:.1} МБ",
                     done as f64 / 1048576.,
                     total as f64 / 1048576.
-                )))
+                ))))
                 .child(
                     button(t, false)
                         .id("cancel-app-download")
-                        .child("Отменить загрузку")
+                        .child(tr("Отменить загрузку"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.updates.cancel.store(true, Ordering::Relaxed);
                             cx.notify();
@@ -378,15 +379,15 @@ impl Nexus {
                 .child(
                     div()
                         .text_color(rgb(t.accent))
-                        .child(format!("Новая версия {}", update.version)),
+                        .child(tr(format!("Новая версия {}", update.version))),
                 )
                 .when(!update.notes.is_empty(), |el| {
-                    el.child(div().text_sm().child(update.notes.clone()))
+                    el.child(div().text_sm().child(tr(update.notes.clone())))
                 })
                 .child(
                     button(t, false)
                         .id("open-update-release")
-                        .child("Открыть страницу релиза ↗")
+                        .child(tr("Открыть страницу релиза ↗"))
                         .on_click(move |_, _, cx| cx.open_url(&page)),
                 )
                 .when(self.updates.ready.is_none(), |el| {
@@ -394,21 +395,21 @@ impl Nexus {
                         button(t, true)
                             .id("download-app-update")
                             .opacity(if busy { 0.5 } else { 1. })
-                            .child("Загрузить обновление")
+                            .child(tr("Загрузить обновление"))
                             .on_click(cx.listener(|this, _, _, cx| this.download_update(cx))),
                     )
                 });
         }
         if let Some(ready) = &self.updates.ready {
             view = view
-                .child(div().text_sm().child(format!(
+                .child(div().text_sm().child(tr(format!(
                     "Версия {} проверена и готова к установке",
                     ready.version
-                )))
+                ))))
                 .child(
                     button(t, true)
                         .id("install-app-update")
-                        .child("Установить и перезапустить")
+                        .child(tr("Установить и перезапустить"))
                         .on_click(cx.listener(|this, _, _, cx| this.install_update(cx))),
                 );
         }
@@ -417,7 +418,7 @@ impl Nexus {
                 div()
                     .text_sm()
                     .text_color(rgb(t.accent))
-                    .child(error.clone()),
+                    .child(tr(error.clone())),
             );
         }
         view

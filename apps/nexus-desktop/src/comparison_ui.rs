@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{Context, Div, ScrollHandle, div, prelude::*, px, rgb, rgba};
 use nexus_domain::{
     catalog::CatalogItem,
@@ -16,7 +17,7 @@ pub(crate) struct ComparisonState {
     scroll: ScrollHandle,
 }
 fn name(item: &CatalogItem) -> String {
-    if item.name_ru.is_empty() {
+    if crate::i18n::is_english() || item.name_ru.is_empty() {
         item.name.clone()
     } else {
         item.name_ru.clone()
@@ -69,11 +70,11 @@ impl Nexus {
                         button(t, !items.is_empty())
                             .id("comparison-open")
                             .text_xs()
-                            .child(format!(
+                            .child(tr(format!(
                                 "Сравнить · {}/{} →",
                                 items.len(),
                                 comparison::LIMIT
-                            ))
+                            )))
                             .on_click(cx.listener(|this, _, _, cx| this.open_comparison(cx))),
                     )
                     .when(!items.is_empty(), |el| {
@@ -81,7 +82,7 @@ impl Nexus {
                             button(t, false)
                                 .id("comparison-clear")
                                 .text_xs()
-                                .child("Очистить подборку")
+                                .child(tr("Очистить подборку"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.comparison.selection.clear();
                                     this.comparison.message = None;
@@ -94,14 +95,14 @@ impl Nexus {
                         button(t, false)
                             .id(("comparison-chip", index))
                             .text_xs()
-                            .child(format!("{} ×", name(&item)))
+                            .child(tr(format!("{} ×", name(&item))))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.toggle_compare(item.clone(), cx)
                             }))
                     })),
             )
             .when_some(self.comparison.message.clone(), |el, message| {
-                el.child(div().text_sm().text_color(rgb(t.accent)).child(message))
+                el.child(div().text_sm().text_color(rgb(t.accent)).child(tr(message)))
             })
     }
     pub(crate) fn comparison_view(&self, cx: &mut Context<Self>) -> Div {
@@ -117,7 +118,7 @@ impl Nexus {
                 .bg(rgba(t.surface))
                 .border_b_1()
                 .border_color(rgba(t.border))
-                .child(cell().child("Характеристика"))
+                .child(tr(cell().child(tr("Характеристика"))))
                 .children(items.iter().enumerate().map(|(index, item)| {
                     let baseline_id = item.id.clone();
                     let remove = item.clone();
@@ -126,12 +127,12 @@ impl Nexus {
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(div().text_color(rgb(t.accent)).child(name(item)))
+                        .child(div().text_color(rgb(t.accent)).child(tr(name(item))))
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(rgb(t.muted))
-                                .child(item.name.clone()),
+                                .child(tr(item.name.clone())),
                         )
                         .child(
                             button(t, index == 0)
@@ -139,11 +140,11 @@ impl Nexus {
                                 .px_2()
                                 .py_1()
                                 .text_xs()
-                                .child(if index == 0 {
+                                .child(tr(if index == 0 {
                                     "База сравнения"
                                 } else {
                                     "Сделать базой"
-                                })
+                                }))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.comparison.selection.baseline(&baseline_id);
                                     cx.notify();
@@ -159,7 +160,7 @@ impl Nexus {
                                         .px_2()
                                         .py_1()
                                         .text_xs()
-                                        .child("Карточка →")
+                                        .child(tr("Карточка →"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.open_full_item(detail_id.clone(), cx)
                                         })),
@@ -170,7 +171,7 @@ impl Nexus {
                                         .px_2()
                                         .py_1()
                                         .text_xs()
-                                        .child("Убрать")
+                                        .child(tr("Убрать"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.toggle_compare(remove.clone(), cx)
                                         })),
@@ -184,16 +185,18 @@ impl Nexus {
                     .flex()
                     .border_b_1()
                     .border_color(rgba(t.border))
-                    .child(cell().text_color(rgb(t.muted)).child(row.label))
+                    .child(tr(cell().text_color(rgb(t.muted)).child(tr(row.label))))
                     .children(row.cells.iter().enumerate().map(|(index, value)| {
                         cell()
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(value.display())
+                            .child(tr(value.display()))
                             .when(index > 0, |el| {
                                 el.when_some(value.delta(&row.cells[0]), |el, delta| {
-                                    el.child(div().text_xs().text_color(rgb(t.accent)).child(delta))
+                                    el.child(
+                                        div().text_xs().text_color(rgb(t.accent)).child(tr(delta)),
+                                    )
                                 })
                             })
                     })),
@@ -201,27 +204,25 @@ impl Nexus {
         }
         let mut body=panel(t).w_full().h_full().min_h(px(540.)).gap_3()
             .child(div().flex().flex_wrap().gap_2().items_center()
-                .child(button(t,false).id("comparison-back").child("← Назад")
+                .child(button(t,false).id("comparison-back").child(tr("← Назад"))
                     .on_click(cx.listener(|this,_,_,cx|this.close_comparison(cx))))
-                .child(div().text_2xl().child("Сравнение предметов"))
+                .child(div().text_2xl().child(tr("Сравнение предметов")))
                 .child(button(t,self.comparison.differences_only).id("comparison-differences")
-                    .child(if self.comparison.differences_only {"Только различия · вкл."}else{"Только различия"})
+                    .child(tr(if self.comparison.differences_only {"Только различия · вкл."}else{"Только различия"}))
                     .on_click(cx.listener(|this,_,_,cx| {
                         this.comparison.differences_only= !this.comparison.differences_only;cx.notify();
                     })))
-                .child(button(t,false).id("comparison-left").px_3().py_1().child("←")
+                .child(button(t,false).id("comparison-left").px_3().py_1().child(tr("←"))
                     .on_click(cx.listener(|this,_,_,cx|this.scroll_comparison(200.,cx))))
-                .child(button(t,false).id("comparison-right").px_3().py_1().child("→")
+                .child(button(t,false).id("comparison-right").px_3().py_1().child(tr("→"))
                     .on_click(cx.listener(|this,_,_,cx|this.scroll_comparison(-200.,cx)))))
-            .child(div().text_sm().text_color(rgb(t.muted)).child(
-                "Базовые поля каталога без модов. Разница — относительно первой колонки; «—» — нет данных. Режимы атак не объединяются. Плюс и минус не означают «лучше/хуже»."))
+            .child(div().text_sm().text_color(rgb(t.muted)).child(tr(
+                "Базовые поля каталога без модов. Разница — относительно первой колонки; «—» — нет данных. Режимы атак не объединяются. Плюс и минус не означают «лучше/хуже».")))
             .child(self.comparison_tray(cx));
         if items.len() < 2 {
-            body = body.child(
-                div()
-                    .text_sm()
-                    .child("Добавь хотя бы два предмета кнопкой «+ Сравнить» в энциклопедии."),
-            );
+            body = body.child(div().text_sm().child(tr(
+                "Добавь хотя бы два предмета кнопкой «+ Сравнить» в энциклопедии.",
+            )));
         }
         if !items.is_empty() {
             body = body.child(
@@ -232,17 +233,17 @@ impl Nexus {
                     .min_w_0()
                     .overflow_scroll()
                     .track_scroll(&self.comparison.scroll)
-                    .child(table),
+                    .child(tr(table)),
             );
             if rows.is_empty() {
-                body = body.child(div().text_sm().child(if self.comparison.differences_only {
+                body = body.child(div().text_sm().child(tr(if self.comparison.differences_only {
                     "Различий в поддержанных полях нет. Отключи фильтр, чтобы увидеть все значения."
                 } else {
                     "В этих карточках нет поддержанных параметров для таблицы."
-                }));
+                })));
             }
         }
-        body.child(div().text_xs().text_color(rgb(t.muted)).child(
-            "← / → — прокрутка колонок. Снимки хранятся до закрытия приложения; после обновления каталога выбери предметы заново."))
+        body.child(div().text_xs().text_color(rgb(t.muted)).child(tr(
+            "← / → — прокрутка колонок. Снимки хранятся до закрытия приложения; после обновления каталога выбери предметы заново.")))
     }
 }

@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::i18n::child as tr;
 use gpui::{Context, Div, div, prelude::*, px};
 use nexus_domain::{editor, editor_upgrades as upgrades};
 use nexus_glass::{THEMES, button};
@@ -11,13 +12,13 @@ impl Nexus {
             return div();
         };
         if !upgrades::supported(&d.item) {
-            return div().text_xs().child("Осколки доступны для варфреймов и внешних усилений основного, вторичного и ближнего оружия.");
+            return div().text_xs().child(tr("Осколки доступны для варфреймов и внешних усилений основного, вторичного и ближнего оружия."));
         }
         let key = upgrades::shard_key(&d.item);
         let slot = self.editor.shard_slot.min(4);
         let current = &c[key][slot];
         let color = upgrades::COLORS[self.editor.shard_color.min(5)].0;
-        let mut root=div().flex().flex_col().gap_2().text_xs().child(if editor::category(&d.item)=="warframes" {"Пять осколков варфрейма. Плоские прибавки применяются после модов; Тау усиливает эффект в 1,5 раза."} else {"Внешние осколки варфрейма: на оружие действуют только подходящие бонусы. Это отдельный сценарий, не связанный автоматически с другим билдом."});
+        let mut root=div().flex().flex_col().gap_2().text_xs().child(tr(if editor::category(&d.item)=="warframes" {"Пять осколков варфрейма. Плоские прибавки применяются после модов; Тау усиливает эффект в 1,5 раза."} else {"Внешние осколки варфрейма: на оружие действуют только подходящие бонусы. Это отдельный сценарий, не связанный автоматически с другим билдом."}));
         let mut slots = div().flex().flex_wrap().gap_2();
         for i in 0..5 {
             let v = &c[key][i];
@@ -34,7 +35,7 @@ impl Nexus {
                 button(t, slot == i)
                     .id(format!("shard-slot-{i}"))
                     .text_xs()
-                    .child(format!(
+                    .child(tr(format!(
                         "{} · {}{}",
                         i + 1,
                         label,
@@ -43,7 +44,7 @@ impl Nexus {
                         } else {
                             ""
                         }
-                    ))
+                    )))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor.shard_slot = i;
                         if let Some(index) = upgrades::COLORS.iter().position(|(id, _)| {
@@ -59,28 +60,28 @@ impl Nexus {
                     })),
             );
         }
-        root = root.child(slots);
+        root = root.child(tr(slots));
         let mut colors = div().flex().flex_wrap().gap_2();
         for (i, (_, label)) in upgrades::COLORS.iter().enumerate() {
             colors = colors.child(
                 button(t, self.editor.shard_color == i)
                     .id(format!("shard-color-{i}"))
                     .text_xs()
-                    .child(*label)
+                    .child(tr(*label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor.shard_color = i;
                         cx.notify();
                     })),
             );
         }
-        root = root.child(colors);
+        root = root.child(tr(colors));
         let mut effects = div().flex().flex_col().gap_2();
         for (_, id, label) in upgrades::EFFECTS.iter().filter(|(col, _, _)| *col == color) {
             effects = effects.child(
                 button(t, current["effect"] == *id && current["color"] == color)
                     .id(format!("shard-effect-{id}"))
                     .text_xs()
-                    .child(*label)
+                    .child(tr(*label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_change(
                             |item, c| {
@@ -98,14 +99,14 @@ impl Nexus {
                     })),
             );
         }
-        root = root.child(effects);
+        root = root.child(tr(effects));
         let mut controls = div().flex().gap_2();
         if current["nexusShard"] == true {
             controls = controls.child(
                 button(t, current["tauforged"] == true)
                     .id("shard-tau")
                     .text_xs()
-                    .child("Тау-кованый ×1,5")
+                    .child(tr("Тау-кованый ×1,5"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_change(
                             |_, c| {
@@ -122,7 +123,7 @@ impl Nexus {
             button(t, false)
                 .id("shard-clear")
                 .text_xs()
-                .child("Убрать осколок")
+                .child(tr("Убрать осколок"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.editor_change(
                         |_, c| {
@@ -177,7 +178,7 @@ impl Nexus {
                 button(t, c["scenario"][flag] == true)
                     .id(format!("shard-{flag}"))
                     .text_xs()
-                    .child(label)
+                    .child(tr(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_change(
                             |_, c| {
@@ -190,7 +191,7 @@ impl Nexus {
                     })),
             );
         }
-        root.child(targets).child("Восстановление за события, тики, урон способностей и предел Коррозии показаны отдельно; эти события не добавляются к burst DPS.")
+        root.child(tr(targets)).child(tr("Восстановление за события, тики, урон способностей и предел Коррозии показаны отдельно; эти события не добавляются к burst DPS."))
     }
     #[allow(clippy::too_many_arguments)]
     fn upgrade_counter(
@@ -222,16 +223,16 @@ impl Nexus {
             .gap_2()
             .items_center()
             .text_xs()
-            .child(format!(
+            .child(tr(format!(
                 "{label}: {}",
                 value.as_f64().unwrap_or(default as f64)
-            ));
+            )));
         for delta in [-step, -1, 1, step] {
             row = row.child(
                 button(t, false)
                     .id(format!("upgrade-{key}-{field}-{delta}"))
                     .text_xs()
-                    .child(format!("{delta:+}"))
+                    .child(tr(format!("{delta:+}")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_change(
                             |_, c| {
@@ -258,22 +259,22 @@ impl Nexus {
             return div();
         };
         if !upgrades::supported(&d.item) {
-            return div().text_xs().child("Гельминт доступен для варфреймов и внешних усилений основного, вторичного и ближнего оружия.");
+            return div().text_xs().child(tr("Гельминт доступен для варфреймов и внешних усилений основного, вторичного и ближнего оружия."));
         }
         let key = upgrades::helminth_key(&d.item);
         let v = &c[key];
         let frame = editor::category(&d.item) == "warframes";
-        let mut root=div().flex().flex_col().gap_2().text_xs().child(if frame {"Одна перенесённая способность на конфигурацию. Сила и длительность берутся из этого билда, включая осколки. Исходные способности автоматически не симулируются."}else{"Внешнее усиление варфрейма: сила и длительность источника задаются вручную. Моды оружия на них не влияют."});
-        root=root.child(format!("{} способностей · ранг 3. Эффекты по цели и события показаны отдельно от прямого DPS.",upgrades::ABILITIES.len()))
-            .child(self.editor_helminth_query.clone());
+        let mut root=div().flex().flex_col().gap_2().text_xs().child(tr(if frame {"Одна перенесённая способность на конфигурацию. Сила и длительность берутся из этого билда, включая осколки. Исходные способности автоматически не симулируются."}else{"Внешнее усиление варфрейма: сила и длительность источника задаются вручную. Моды оружия на них не влияют."}));
+        root=root.child(tr(format!("{} способностей · ранг 3. Эффекты по цели и события показаны отдельно от прямого DPS.",upgrades::ABILITIES.len())))
+            .child(tr(self.editor_helminth_query.clone()));
         let query = nexus_domain::catalog::normalize(&self.editor.helminth_query);
         let selected = upgrades::ABILITIES
             .iter()
             .find(|(id, _)| v["ability"] == *id);
         if let Some((id, label)) = selected {
             root = root
-                .child(format!("Выбрано: {label}"))
-                .child(nexus_domain::editor_helminth::note(id));
+                .child(tr(format!("Выбрано: {label}")))
+                .child(tr(nexus_domain::editor_helminth::note(id)));
         }
         let mut abilities = div().flex().flex_wrap().gap_2();
         for (id, label) in upgrades::ABILITIES {
@@ -298,7 +299,7 @@ impl Nexus {
                 button(t, v["ability"] == *id)
                     .id(format!("helminth-{id}"))
                     .text_xs()
-                    .child(*label)
+                    .child(tr(*label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_change(
                             |item, c| {
@@ -324,7 +325,7 @@ impl Nexus {
                 .id("helminth-choices")
                 .max_h(px(190.))
                 .overflow_y_scroll()
-                .child(abilities),
+                .child(tr(abilities)),
         );
         if v["nexusHelminth"] == true {
             let mut row = div().flex().flex_wrap().gap_2();
@@ -332,11 +333,11 @@ impl Nexus {
                 button(t, v["active"] == true)
                     .id("helminth-active")
                     .text_xs()
-                    .child(if v["active"] == true {
+                    .child(tr(if v["active"] == true {
                         "Усиление активно"
                     } else {
                         "Усиление выключено"
-                    })
+                    }))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_change(
                             |_, c| {
@@ -354,7 +355,7 @@ impl Nexus {
                         button(t, v["slot"] == slot)
                             .id(format!("helminth-slot-{slot}"))
                             .text_xs()
-                            .child(format!("Заменить способность {}", slot + 1))
+                            .child(tr(format!("Заменить способность {}", slot + 1)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.editor_change(
                                     |_, c| {
@@ -390,7 +391,7 @@ impl Nexus {
                     button(t, v["mode"].as_str().unwrap_or("default") == *mode)
                         .id(format!("helminth-mode-{mode}"))
                         .text_xs()
-                        .child(*label)
+                        .child(tr(*label))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.editor_change(
                                 |_, c| {
@@ -402,7 +403,7 @@ impl Nexus {
                         })),
                 );
             }
-            root = root.child(mode_row);
+            root = root.child(tr(mode_row));
             if v["ability"] == "defy" {
                 root = root.child(self.upgrade_counter(
                     c,
@@ -432,7 +433,7 @@ impl Nexus {
                 }
             }
             if v["ability"] == "empower" {
-                root=root.child("Empower добавляет 50 п.п. силы только следующему применению. Включай его для расчёта именно этого применения.");
+                root=root.child(tr("Empower добавляет 50 п.п. силы только следующему применению. Включай его для расчёта именно этого применения."));
             }
             if !frame {
                 for (field, label) in [
@@ -471,7 +472,7 @@ impl Nexus {
             button(t, false)
                 .id("helminth-clear")
                 .text_xs()
-                .child("Убрать Гельминт")
+                .child(tr("Убрать Гельминт"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.editor_change(
                         |_, c| {

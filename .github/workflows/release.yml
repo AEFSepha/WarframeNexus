@@ -46,6 +46,8 @@ jobs:
       - name: Verify source
         if: steps.version.outputs.skip == 'false'
         run: |
+          python scripts/check-version.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +stable fmt --all -- --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +stable clippy --workspace --all-targets --locked -- -D warnings

@@ -107,10 +107,11 @@ pub(crate) async fn run(
     events: mpsc::Sender<Event>,
     syncing: Arc<AtomicBool>,
     offline_override: bool,
+    language: &'static str,
 ) {
     let _guard = SyncGuard(syncing);
-    if let Ok(Some(snapshot)) = db.cached::<Value>("world:pc").await {
-        let _ = events.send(Event::Live(live::LiveEvent::World(snapshot)));
+    if let Ok(Some(snapshot)) = db.cached::<Value>(live::world_cache_key(language)).await {
+        let _ = events.send(Event::Live(live::LiveEvent::World { language, snapshot }));
     }
     if let Ok(Some(Snapshot { fetched_at, .. })) = db.cached::<Value>("market-manifest").await {
         let _ = events.send(Event::Live(live::LiveEvent::Manifest {
@@ -163,7 +164,14 @@ pub(crate) async fn run(
         bounded(
             "Состояние мира",
             Duration::from_secs(20),
-            refresh_live(&live, live::LiveCommand::World { force: true }, &events),
+            refresh_live(
+                &live,
+                live::LiveCommand::World {
+                    force: true,
+                    language
+                },
+                &events
+            ),
             &events
         ),
         bounded(
@@ -295,12 +303,16 @@ mod tests {
                 events,
                 flag.clone(),
                 true,
+                "ru",
             ),
         )
         .await?;
         assert!(!flag.load(Ordering::SeqCst));
         let events = receiver.try_iter().collect::<Vec<_>>();
-        assert!(matches!(events[0], Event::Live(live::LiveEvent::World(_))));
+        assert!(matches!(
+            events[0],
+            Event::Live(live::LiveEvent::World { .. })
+        ));
         assert!(events.iter().any(|e| matches!(
             e,
             Event::Startup(StartupEvent::Finished { offline: true, .. })
