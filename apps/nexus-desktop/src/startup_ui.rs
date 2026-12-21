@@ -1,8 +1,11 @@
 use crate::Nexus;
 use crate::i18n::child as tr;
-use gpui::{Animation, AnimationExt, Context, Div, Window, div, img, prelude::*, px, rgb, rgba};
+use gpui::{
+    Animation, AnimationExt, Context, Div, PathBuilder, Window, canvas, div, point, prelude::*, px,
+    rgb, rgba,
+};
 use nexus_data_sync::startup::StartupEvent;
-use nexus_glass::{THEMES, button};
+use nexus_glass::{THEMES, Theme, button};
 use std::time::{Duration, Instant};
 
 pub(crate) struct StartupState {
@@ -153,11 +156,52 @@ impl StartupState {
         }
     }
 }
+// Match the icon geometry at display resolution, avoiding an enlarged taskbar bitmap.
+fn paint_emblem(
+    center: gpui::Point<gpui::Pixels>,
+    size: f32,
+    theme: Theme,
+    phase: f32,
+    window: &mut Window,
+) {
+    let unit = size / 64.;
+    let alpha = ((0.9 + 0.1 * (phase * std::f32::consts::PI).sin().powi(2)) * 255.) as u32;
+    let ink = rgba((theme.accent << 8) | alpha);
+    for (radius, mut path, color) in [
+        (
+            26. * unit,
+            PathBuilder::fill(),
+            rgba((theme.background << 8) | 0xff),
+        ),
+        (24. * unit, PathBuilder::stroke(px(2. * unit)), ink),
+    ] {
+        path.move_to(point(center.x, center.y - px(radius)));
+        path.line_to(point(center.x + px(radius), center.y));
+        path.line_to(point(center.x, center.y + px(radius)));
+        path.line_to(point(center.x - px(radius), center.y));
+        path.close();
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    }
+    let mut monogram = PathBuilder::stroke(px(2. * unit));
+    let offset = px(10. * unit);
+    monogram.move_to(point(center.x - offset, center.y + offset));
+    monogram.line_to(point(center.x - offset, center.y - offset));
+    monogram.line_to(point(center.x + offset, center.y + offset));
+    monogram.line_to(point(center.x + offset, center.y - offset));
+    if let Ok(path) = monogram.build() {
+        window.paint_path(path, ink);
+    }
+}
+
 impl Nexus {
     pub(crate) fn startup_view(&self, window: &Window, _cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let percent = self.startup.percent();
         let short = window.viewport_size().height < px(650.);
+        let logo_size = if short { 112. } else { 184. };
+        let halo_size = if short { 224. } else { 352. };
         div()
             .size_full()
             .flex()
@@ -204,17 +248,76 @@ impl Nexus {
                             .gap(if short { px(8.) } else { px(20.) })
                             .child(
                                 div()
-                                    .child(img(self.icon.clone()).size(px(if short {
-                                        64.
-                                    } else {
-                                        112.
-                                    })))
+                                    .relative()
+                                    .size(px(halo_size))
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .with_animation(
                                         "startup-logo",
-                                        Animation::new(Duration::from_millis(1600)).repeat(),
-                                        |el, delta| {
-                                            el.opacity(
-                                                0.55 + 0.45 * (delta * std::f32::consts::PI).sin(),
+                                        Animation::new(Duration::from_millis(4200))
+                                            .repeat()
+                                            .with_max_fps(if self.performance { 30. } else { 60. }),
+                                        move |el, delta| {
+                                            el.child(
+                                                canvas(
+                                                    |_, _, _| (),
+                                                    move |bounds, (), window, _| {
+                                                        let center = bounds.center();
+                                                        for wave in 0..3 {
+                                                            let phase =
+                                                                (delta + wave as f32 / 3.).fract();
+                                                            // Begin at the emblem edge; fade at both ends
+                                                            // so wrapping the phase never produces a flash.
+                                                            let radius = logo_size * 0.375
+                                                                + (halo_size * 0.5
+                                                                    - 4.
+                                                                    - logo_size * 0.375)
+                                                                    * (phase
+                                                                        * phase
+                                                                        * (3. - 2. * phase));
+                                                            let alpha = (0.32
+                                                                * (phase * std::f32::consts::PI)
+                                                                    .sin()
+                                                                    .powi(2)
+                                                                * 255.)
+                                                                as u32;
+                                                            let mut path =
+                                                                PathBuilder::stroke(px(1.));
+                                                            path.move_to(point(
+                                                                center.x,
+                                                                center.y - px(radius),
+                                                            ));
+                                                            path.line_to(point(
+                                                                center.x + px(radius),
+                                                                center.y,
+                                                            ));
+                                                            path.line_to(point(
+                                                                center.x,
+                                                                center.y + px(radius),
+                                                            ));
+                                                            path.line_to(point(
+                                                                center.x - px(radius),
+                                                                center.y,
+                                                            ));
+                                                            path.close();
+                                                            if let Ok(path) = path.build() {
+                                                                window.paint_path(
+                                                                    path,
+                                                                    rgba((t.accent << 8) | alpha),
+                                                                );
+                                                            }
+                                                        }
+                                                        paint_emblem(
+                                                            center, logo_size, t, delta, window,
+                                                        );
+                                                    },
+                                                )
+                                                .absolute()
+                                                .top_0()
+                                                .left_0()
+                                                .size_full(),
                                             )
                                         },
                                     ),
