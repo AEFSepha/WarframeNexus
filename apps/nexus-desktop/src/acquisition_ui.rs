@@ -1,8 +1,9 @@
 use crate::Nexus;
+use crate::design_ui::button;
 use crate::i18n::child as tr;
 use gpui::{Context, Div, div, prelude::*, px, rgb, rgba};
 use nexus_domain::{acquisition, catalog::CatalogItem};
-use nexus_glass::{THEMES, button};
+use nexus_glass::THEMES;
 impl Nexus {
     pub(crate) fn acquisition_panel(
         &self,
@@ -23,6 +24,7 @@ impl Nexus {
             .child(
                 div()
                     .text_lg()
+                    .line_height(gpui::px(24.))
                     .text_color(rgb(t.accent))
                     .child(tr(format!("Где добыть · источников: {}", rows.len()))),
             );

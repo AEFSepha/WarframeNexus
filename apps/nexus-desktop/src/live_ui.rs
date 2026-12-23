@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
 use gpui::{Context, Div, div, prelude::*, px, rgb};
 use nexus_data_sync::{
@@ -7,9 +8,9 @@ use nexus_data_sync::{
 };
 use nexus_domain::{
     catalog::CatalogItem,
-    live::{MarketItem, Order, OrderFilter, Snapshot, is_active, summarize, timestamp, whisper},
+    live::{MarketItem, Order, OrderFilter, Snapshot, is_active, timestamp},
 };
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 use serde_json::Value;
 
 pub struct LiveState {
@@ -33,6 +34,7 @@ pub struct LiveState {
     pub world_error: Option<String>,
     pub world_loading: bool,
     pub world_attempt: i64,
+    pub world_request_language: Option<&'static str>,
     pub clock: i64,
     pub relic_query: String,
     pub relic_offset: usize,
@@ -76,6 +78,7 @@ impl Default for LiveState {
             world_error: None,
             world_loading: false,
             world_attempt: 0,
+            world_request_language: None,
             clock: now(),
             relic_query: String::new(),
             relic_offset: 0,
@@ -118,8 +121,447 @@ pub fn countdown(end: i64) -> String {
     let s = end.saturating_sub(now()).max(0);
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
+const WORLD_REFRESH_SECONDS: i64 = 10 * 60;
+const WORLD_REQUEST_TIMEOUT_SECONDS: i64 = 210;
+const WORLD_CYCLE_RETRY_SECONDS: i64 = 60;
+const WORLD_CYCLES: [&str; 6] = [
+    "earthCycle",
+    "cetusCycle",
+    "vallisCycle",
+    "cambionCycle",
+    "zarimanCycle",
+    "duviriCycle",
+];
+
+/// Poll at ten-minute intervals, or at a known cycle boundary. A short retry is permitted
+/// during the rollover window when the upstream snapshot has not caught up yet.
+fn world_refresh_due(snapshot: Option<&Snapshot<Value>>, attempted_at: i64, current: i64) -> bool {
+    if attempted_at <= 0 || current.saturating_sub(attempted_at) >= WORLD_REFRESH_SECONDS {
+        return true;
+    }
+    snapshot.is_some_and(|snapshot| {
+        WORLD_CYCLES.iter().any(|key| {
+            snapshot.data[*key]["expiry"]
+                .as_str()
+                .and_then(timestamp)
+                .is_some_and(|expiry| {
+                    expiry <= current
+                        && (expiry > attempted_at
+                            || (current.saturating_sub(expiry) <= 5 * 60
+                                && current.saturating_sub(attempted_at)
+                                    >= WORLD_CYCLE_RETRY_SECONDS))
+                })
+        })
+    })
+}
+
 fn string<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or("—")
+}
+
+fn world_has_russian(value: &str) -> bool {
+    value
+        .chars()
+        .any(|c| ('\u{0400}'..='\u{04ff}').contains(&c))
+}
+
+fn world_original(value: &str) -> String {
+    if value.is_empty() || value == "—" || world_has_russian(value) {
+        value.to_owned()
+    } else {
+        format!("{value} (ориг.)")
+    }
+}
+
+/// Russian mission/faction names matched against WFCD's ru/missionTypes.json and
+/// ru/factionsData.json; invasion descriptions use the matching game strings in
+/// ru/languages.json (menu/*invasion*). DE's Russian patch notes 37, 40 and 45
+/// establish newer mission and named Archon labels.
+/// https://github.com/WFCD/warframe-worldstate-data/tree/master/data/ru
+/// https://www.warframe.com/ru/patch-notes/pc/40-0-0
+fn world_ru_word(value: &str) -> Option<&'static str> {
+    match value.to_ascii_lowercase().replace('_', " ").as_str() {
+        "corpus" => Some("Корпус"),
+        "grineer" => Some("Гринир"),
+        "infested" | "infestation" => Some("Заражённые"),
+        "corrupted" => Some("Порабощённые"),
+        "orokin" => Some("Орокин"),
+        "sentient" => Some("Владеющие Разумом"),
+        "narmer" => Some("Нармер"),
+        "tenno" => Some("Тэнно"),
+        "corpus siege" => Some("Осада Корпуса"),
+        "grineer offensive" => Some("Наступление Гринир"),
+        "phorid manifestation" => Some("Возрождение Форида"),
+        "infested outbreak" => Some("Вспышка заражения"),
+        "infestation subsiding" => Some("Заражение утихает"),
+        "arena" | "rathuum" => Some("Ратуум"),
+        "assault" => Some("Штурм"),
+        "assassination" => Some("Убийство"),
+        "capture" => Some("Захват"),
+        "defense" => Some("Оборона"),
+        "mobile defense" => Some("Мобильная оборона"),
+        "disruption" => Some("Сбой"),
+        "defection" => Some("Перебежчики"),
+        "excavation" => Some("Раскопки"),
+        "extermination" | "exterminate" => Some("Зачистка"),
+        "hive" => Some("Улей"),
+        "spy" => Some("Шпионаж"),
+        "free roam" => Some("Свободное перемещение"),
+        "conclave" => Some("Конклав"),
+        "rescue" => Some("Спасение"),
+        "hijack" => Some("Угон"),
+        "sabotage" => Some("Диверсия"),
+        "dark sector" => Some("Тёмный сектор"),
+        "survival" => Some("Выживание"),
+        "interception" => Some("Перехват"),
+        "void cascade" => Some("Каскад Бездны"),
+        "void flood" => Some("Потоп Бездны"),
+        "void armageddon" => Some("Армагеддон Бездны"),
+        "mirror defense" => Some("Зеркальная оборона"),
+        "alchemy" => Some("Алхимия"),
+        "convoy defense" => Some("Конвой"),
+        "gift from the lotus" | "gifts from the lotus" => Some("Подарок от Лотос"),
+        "archon amar" => Some("Архонт Амар"),
+        "archon boreal" => Some("Архонт Бореаль"),
+        "archon nira" => Some("Архонт Нира"),
+        "phorid" => Some("Форид"),
+        "lith" => Some("Лит"),
+        "meso" => Some("Мезо"),
+        "neo" => Some("Нео"),
+        "axi" => Some("Акси"),
+        "requiem" => Some("Реквием"),
+        "omnia" => Some("Омниа"),
+        "unknown" => Some("Неизвестно"),
+        _ => None,
+    }
+}
+
+fn world_ru_dictionary() -> &'static Value {
+    // Offline, pinned WFCD translation data. Provenance and license are embedded in JSON.
+    static DICTIONARY: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    DICTIONARY.get_or_init(|| {
+        serde_json::from_str(include_str!("../locales/world.ru.json")).unwrap_or(Value::Null)
+    })
+}
+
+fn world_word(value: &str) -> String {
+    if crate::i18n::is_english() {
+        value.to_owned()
+    } else {
+        world_ru_word(value)
+            .map(str::to_owned)
+            .or_else(|| {
+                world_ru_dictionary()["sortie"][value]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| world_original(value))
+    }
+}
+
+/// A marked Russian transcription of proper names whose verified game localization
+/// intentionally remains Latin. It never changes the underlying node or item identifiers.
+fn world_transcribe_word(name: &str) -> Option<String> {
+    let explicit = match name {
+        "Olympus" => "Олимп",
+        "Naeglar" => "Наэглар",
+        "Amalthea" => "Амальтея",
+        "Cervantes" => "Сервантес",
+        "Augustus" => "Августус",
+        "Tharsis" => "Фарсида",
+        "War" => "Вар",
+        "Cinxia" => "Цинксия",
+        "Oceanum" => "Океанум",
+        "Psamathe" => "Псамата",
+        "Tethys" => "Тефия",
+        "Mithra" => "Митра",
+        "Cambire" => "Камбир",
+        "Circulus" => "Циркулус",
+        "Everest" => "Эверест",
+        "Pago" => "Паго",
+        "Nabuk" => "Набук",
+        "Laomedeia" => "Лаомедея",
+        "Yuvarium" => "Ювариум",
+        "Persto" => "Персто",
+        "Coral" => "Корал",
+        "Basalt" => "Базальт",
+        "Kronia" => "Крония",
+        _ => "",
+    };
+    if !explicit.is_empty() {
+        return Some(explicit.to_owned());
+    }
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphabetic() || c == '-' || c == '\'')
+    {
+        return None;
+    }
+    let lower = name.to_ascii_lowercase();
+    let mut input = lower.as_str();
+    let mut out = String::new();
+    let groups = [
+        ("shch", "щ"),
+        ("sch", "ш"),
+        ("tch", "ч"),
+        ("ch", "ч"),
+        ("sh", "ш"),
+        ("th", "т"),
+        ("ph", "ф"),
+        ("kh", "х"),
+        ("zh", "ж"),
+        ("ts", "ц"),
+        ("qu", "кв"),
+        ("ae", "э"),
+        ("oe", "ё"),
+        ("ee", "и"),
+        ("oo", "у"),
+    ];
+    while !input.is_empty() {
+        if let Some((from, to)) = groups.iter().find(|(from, _)| input.starts_with(*from)) {
+            out.push_str(to);
+            input = &input[from.len()..];
+        } else {
+            let c = input.as_bytes()[0] as char;
+            out.push_str(match c {
+                'a' => "а",
+                'b' => "б",
+                'c' => "к",
+                'd' => "д",
+                'e' => "е",
+                'f' => "ф",
+                'g' => "г",
+                'h' => "х",
+                'i' => "и",
+                'j' => "дж",
+                'k' => "к",
+                'l' => "л",
+                'm' => "м",
+                'n' => "н",
+                'o' => "о",
+                'p' => "п",
+                'q' => "к",
+                'r' => "р",
+                's' => "с",
+                't' => "т",
+                'u' => "у",
+                'v' => "в",
+                'w' => "в",
+                'x' => "кс",
+                'y' => "и",
+                'z' => "з",
+                '-' => "-",
+                '\'' => "’",
+                _ => return None,
+            });
+            input = &input[1..];
+        }
+    }
+    let mut chars = out.chars();
+    let first = chars.next()?;
+    Some(first.to_uppercase().collect::<String>() + chars.as_str())
+}
+
+fn world_transcribe_node(name: &str) -> (String, bool) {
+    let mut changed = false;
+    let translated = name
+        .split_whitespace()
+        .map(|word| {
+            if let Some(value) = world_transcribe_word(word) {
+                changed = true;
+                value
+            } else {
+                word.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    (translated, changed)
+}
+
+fn world_nightwave_text(task: &Value, title: bool) -> String {
+    let field = if title { "title" } else { "desc" };
+    let source = string(task, field);
+    if crate::i18n::is_english() || world_has_russian(source) {
+        return source.to_owned();
+    }
+    let key = task["id"]
+        .as_str()
+        .unwrap_or("")
+        .trim_start_matches(|c: char| c.is_ascii_digit());
+    let dictionary = &world_ru_dictionary()["nightwave"][key];
+    let (en_key, ru_key) = if title {
+        ("en_title", "ru_title")
+    } else {
+        ("en_desc", "ru_desc")
+    };
+    if dictionary[en_key]
+        .as_str()
+        .is_some_and(|text| text.eq_ignore_ascii_case(source))
+    {
+        if let Some(text) = dictionary[ru_key].as_str() {
+            return text.to_owned();
+        }
+    }
+    if title {
+        // For permanent weekly variants, preserve the original Roman number.
+        for (en, ru) in [
+            ("Mission Complete ", "Миссия выполнена"),
+            ("Eximus Eliminator ", "Устранитель эксимусов"),
+            ("Not a Warning Shot ", "Не предупредительный выстрел"),
+        ] {
+            if let Some(suffix) = source
+                .strip_prefix(en)
+                .filter(|s| !s.is_empty() && s.chars().all(|c| "IVXLCDM".contains(c)))
+            {
+                return format!("{ru} {suffix} (перевод Nexus)");
+            }
+        }
+        if source == "Season Weekly Bow Offense" {
+            return "Испытание с луком (перевод Nexus)".into();
+        }
+    } else {
+        if source.starts_with("[PH]") {
+            return format!(
+                "Описание ещё не опубликовано источником; уточните цель и количество в игре. (ориг.: {source})"
+            );
+        }
+        let lower = source.to_ascii_lowercase();
+        for (prefix, suffix, russian) in [
+            ("complete any ", " missions", "Завершите любые миссии"),
+            ("kill ", " enemies", "Убейте врагов"),
+            ("kill ", " eximus", "Убейте эксимусов"),
+            ("pick up ", " mods", "Подберите моды"),
+            ("complete ", " sorties", "Завершите вылазки"),
+        ] {
+            if let Some(amount) = lower
+                .strip_prefix(prefix)
+                .and_then(|s| s.strip_suffix(suffix))
+            {
+                let digits = amount.replace(",", "");
+                if !digits.is_empty() && digits.bytes().all(|c| c.is_ascii_digit()) {
+                    return format!("{russian}: {digits} (перевод Nexus)");
+                }
+            }
+        }
+    }
+    world_original(source)
+}
+
+// Planet names verified against the catalogue's systemName/_ru.systemName pairs
+// and WFCD ru/solNodes.json. Many localized Warframe nodes intentionally retain
+// their Latin name (e.g. Cinxia), which is kept when verified by the catalog.
+fn world_ru_planet(value: &str) -> Option<&'static str> {
+    match value {
+        "Ceres" => Some("Церера"),
+        "Deimos" => Some("Деймос"),
+        "Duviri" => Some("Дувири"),
+        "Earth" => Some("Земля"),
+        "Eris" => Some("Эрида"),
+        "Eris Mortem" => Some("Эрида Мортем"),
+        "Europa" => Some("Европа"),
+        "Fornax" => Some("Форнакс"),
+        "Höllvania" => Some("Хёльвания"),
+        "Jupiter" => Some("Юпитер"),
+        "Kuva Fortress" => Some("Крепость Кувы"),
+        "Lua" => Some("Луа"),
+        "Mars" => Some("Марс"),
+        "Mercury" => Some("Меркурий"),
+        "Neptune" => Some("Нептун"),
+        "Perita" => Some("Перита"),
+        "Phobos" => Some("Фобос"),
+        "Pluto" => Some("Плутон"),
+        "Saturn" => Some("Сатурн"),
+        "Sedna" => Some("Седна"),
+        "Uranus" => Some("Уран"),
+        "Venus" => Some("Венера"),
+        "Void" => Some("Бездна"),
+        "Zariman" => Some("Зариман"),
+        _ => None,
+    }
+}
+
+fn world_node(data: &Value, source: &str) -> String {
+    if crate::i18n::is_english() {
+        return source.to_owned();
+    }
+    let localized = data["_nexus_ru_nodes"][source]
+        .as_str()
+        .or_else(|| world_ru_dictionary()["nodes"][source].as_str())
+        .unwrap_or(source);
+    if let Some((name, planet)) = localized
+        .strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+    {
+        let planet = world_ru_planet(planet).unwrap_or(planet);
+        let relay = name
+            .strip_suffix(" Relay")
+            .map(|relay| format!("Реле {relay}"));
+        let (name, marked) = world_transcribe_node(relay.as_deref().unwrap_or(name));
+        return format!("{}{} ({planet})", if marked { "≈ " } else { "" }, name);
+    }
+    if localized.starts_with("SolNode") || localized.starts_with("TauNode") {
+        return world_original(localized);
+    }
+    let (translated, marked) = world_transcribe_node(localized);
+    if marked {
+        format!("≈ {translated}")
+    } else {
+        world_original(localized)
+    }
+}
+
+/// Fissures and invasions track exact in-game node spelling for star-chart lookup. Preserve
+/// official/local catalogue names, including Latin spelling, and localize only the
+/// system when no verified full localized node label is available.
+fn world_game_node_ru(data: &Value, source: &str) -> String {
+    let localized = data["_nexus_ru_nodes"][source]
+        .as_str()
+        .or_else(|| world_ru_dictionary()["nodes"][source].as_str())
+        .unwrap_or(source);
+    if let Some((name, planet)) = localized
+        .strip_suffix(')')
+        .and_then(|s| s.rsplit_once(" ("))
+    {
+        let planet = world_ru_planet(planet).unwrap_or(planet);
+        return format!("{name} ({planet})");
+    }
+    if localized.starts_with("SolNode") || localized.starts_with("TauNode") {
+        return world_original(localized);
+    }
+    localized.to_owned()
+}
+
+fn world_game_node(data: &Value, source: &str) -> String {
+    if crate::i18n::is_english() {
+        source.to_owned()
+    } else {
+        world_game_node_ru(data, source)
+    }
+}
+
+fn world_reward_name(data: &Value, reward: &Value) -> String {
+    let source = string(reward, "type");
+    if crate::i18n::is_english() {
+        return source.to_owned();
+    }
+    reward["uniqueName"]
+        .as_str()
+        .and_then(|id| data["_nexus_ru_rewards"][id].as_str())
+        .or_else(|| data["_nexus_ru_named_rewards"][source].as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| world_original(source))
+}
+
+fn world_named_reward(data: &Value, source: &str) -> String {
+    if crate::i18n::is_english() {
+        return source.to_owned();
+    }
+    data["_nexus_ru_named_rewards"][source]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| world_original(source))
 }
 impl Nexus {
     pub fn live_send(&mut self, command: LiveCommand) {
@@ -133,11 +575,29 @@ impl Nexus {
             return;
         }
         self.live.clock = current;
-        if self.startup.finished
-            && matches!(self.section, 0 | 3)
-            && current.saturating_sub(self.live.world_attempt) >= 60
-        {
-            self.refresh_world(false, cx);
+        if self.startup.finished {
+            // A startup cancellation or a lost response must not leave the UI loading forever.
+            if self.live.world_request_language.is_some()
+                && current.saturating_sub(self.live.world_attempt) >= WORLD_REQUEST_TIMEOUT_SECONDS
+            {
+                self.live.world_request_language = None;
+                self.live.world_loading = false;
+                self.live.world_error = Some(
+                    crate::i18n::choose(
+                        "Источник не ответил вовремя. Повторим автоматически.",
+                        "The world source timed out. We will retry automatically.",
+                    )
+                    .into(),
+                );
+                cx.notify();
+            }
+            if self.live.world_request_language.is_none()
+                && !self.live.world_loading
+                && world_refresh_due(self.live.world.as_ref(), self.live.world_attempt, current)
+            {
+                // A forced request also bypasses the worker's short cache TTL at cycle rollover.
+                self.refresh_world(true, cx);
+            }
         }
         if self.section == 4
             && !self.live.orders_loading
@@ -150,7 +610,9 @@ impl Nexus {
             // Age is always visible; refresh is explicit to avoid repeatedly querying an idle page.
             cx.notify();
         }
-        if matches!(self.section, 0 | 2 | 3 | 4 | 6 | 7) || self.foundry_ready() > 0 {
+        if matches!(self.section, 0 | 2 | 3 | 4 | 6 | 7 | crate::FOUNDRY_SECTION)
+            || self.foundry_ready() > 0
+        {
             cx.notify();
         }
     }
@@ -193,8 +655,13 @@ impl Nexus {
                 refreshing,
             } if language == crate::i18n::choose("ru", "en") => {
                 self.live.world_loading = refreshing;
-                if !self.live.world_loading {
+                if refreshing {
+                    self.live.world_request_language = Some(language);
+                    self.live.world_attempt = self.live.world_attempt.max(now());
+                } else {
+                    self.live.world_request_language = None;
                     self.live.world_error = None;
+                    self.live.world_attempt = self.live.world_attempt.max(snapshot.fetched_at);
                 }
                 self.live.world = Some(snapshot);
             }
@@ -225,6 +692,8 @@ impl Nexus {
             } => match operation {
                 "world" if generation == Some(u64::from(crate::i18n::is_english())) => {
                     self.live.world_loading = false;
+                    self.live.world_request_language = None;
+                    self.live.world_attempt = now();
                     crate::diagnostics::note(&format!("Worldstate update failed: {message}"));
                     self.live.world_error = Some(match status {
                         Some(code) => format!(
@@ -292,13 +761,39 @@ impl Nexus {
         cx.notify();
     }
     pub fn refresh_world(&mut self, force: bool, cx: &mut Context<Self>) {
+        let language = crate::i18n::choose("ru", "en");
+        let current = now();
+        // Keep one request in flight for the active language, including manual refresh clicks.
+        if self.live.world_request_language == Some(language) {
+            return;
+        }
+        // Navigating back to a recently updated world should not issue a redundant request.
+        // If a known cycle has ended, bypass the worker's TTL even when navigation requested it.
+        let force =
+            force || world_refresh_due(self.live.world.as_ref(), self.live.world_attempt, current);
+        if !force && self.live.world.is_some() {
+            return;
+        }
         self.live.world_loading = true;
         self.live.world_error = None;
-        self.live.world_attempt = now();
-        self.live_send(LiveCommand::World {
-            force,
-            language: crate::i18n::choose("ru", "en"),
-        });
+        self.live.world_attempt = current;
+        self.live.world_request_language = Some(language);
+        if self
+            .core
+            .commands
+            .send(Command::Live(LiveCommand::World { force, language }))
+            .is_err()
+        {
+            self.live.world_request_language = None;
+            self.live.world_loading = false;
+            self.live.world_error = Some(
+                crate::i18n::choose(
+                    "Служба данных остановлена. Повторим автоматически.",
+                    "The data service stopped. We will retry automatically.",
+                )
+                .into(),
+            );
+        }
         cx.notify();
     }
     pub fn link_selected(&mut self) {
@@ -330,7 +825,7 @@ impl Nexus {
         }
         cx.notify();
     }
-    fn order_filter(&self) -> Result<OrderFilter, String> {
+    pub(crate) fn order_filter(&self) -> Result<OrderFilter, String> {
         let mut values = [None; 4];
         for (i, s) in self.live.filter_values.iter().enumerate() {
             if !s.trim().is_empty() {
@@ -353,437 +848,20 @@ impl Nexus {
             rank: values[3],
         })
     }
-    pub fn market_view(&self, cx: &mut Context<Self>) -> Div {
-        let t = THEMES[self.theme];
-        let mut root = panel(t)
-            .w_full()
-            .h_full()
-            .min_h_0()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .child(div().text_2xl().child(tr("Warframe Market")))
-                            .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
-                                        "Публичные ордера · каталог {}",
-                                        self.live
-                                            .manifest_time
-                                            .map(age)
-                                            .unwrap_or_else(|| "ещё не загружен".into())
-                                    )))),
-                    )
-                    .child(
-                        button(t, false)
-                            .id("market-manifest-refresh")
-                            .on_click(cx.listener(|this, _, _, cx| this.refresh_manifest(true, cx)))
-                            .child(tr(if self.live.market_loading {
-                                "Загрузка…"
-                            } else {
-                                "Обновить каталог"
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .rounded_lg()
-                            .border_1()
-                            .border_color(gpui::rgba(t.border))
-                            .child(tr(self.market_input.clone())),
-                    )
-                    .child(
-                        button(t, false)
-                            .id("market-platform")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.live.platform = (this.live.platform + 1) % PLATFORMS.len();
-                                this.live.orders = None;
-                                this.refresh_orders(false, cx);
-                            }))
-                            .child(tr(format!("Платформа: {}", PLATFORMS[self.live.platform]))),
-                    )
-                    .child(
-                        button(t, self.live.crossplay)
-                            .id("market-crossplay")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.live.crossplay = !this.live.crossplay;
-                                this.live.orders = None;
-                                this.refresh_orders(false, cx);
-                            }))
-                            .child(tr("Crossplay")),
-                    ),
-            );
-        if let Some(e) = &self.live.market_error {
-            root = root.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(t.accent))
-                    .child(tr(format!("{e} · Сохранённые данные доступны ниже."))),
-            );
-        }
-        let mut list = div().flex().flex_col().gap_2();
-        if self.live.market_items.is_empty() {
-            list = list.child(tr(
-                "Нет результатов. Дождитесь каталога или измените запрос.",
-            ));
-        }
-        for (index, item) in self.live.market_items.iter().take(48).enumerate() {
-            let item = item.clone();
-            list = list.child(
-                button(
-                    t,
-                    self.live
-                        .market_item
-                        .as_ref()
-                        .is_some_and(|s| s.id == item.id),
-                )
-                .id(("market-item", index))
-                .active(|style| style.opacity(0.72))
-                .w_full()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(tr(
-                    self.item_image(&crate::media_ui::market_image_key(&item), 48.)
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(tr(
-                            crate::i18n::choose(item.name(), item.english()).to_owned()
-                        ))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(t.muted))
-                                .child(tr(item.english().to_owned())),
-                        ),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.market_open(item.clone(), cx))),
-            );
-        }
-        list = list.child(
-            div()
-                .flex()
-                .gap_2()
-                .items_center()
-                .when(self.live.market_offset > 0, |r| {
-                    r.child(button(t, false).id("market-prev").child(tr("←")).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.live.market_offset = this.live.market_offset.saturating_sub(48);
-                            this.market_search_now(cx);
-                        }),
-                    ))
-                })
-                .child(tr(format!("{}", self.live.market_offset / 48 + 1)))
-                .when(self.live.market_items.len() > 48, |r| {
-                    r.child(button(t, false).id("market-next").child(tr("→")).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.live.market_offset += 48;
-                            this.market_search_now(cx);
-                        }),
-                    ))
-                }),
-        );
-        let mut details = div().flex().flex_col().gap_3();
-        if let Some(item) = &self.live.market_item {
-            details =
-                details
-                    .child(tr(
-                        self.item_image(&crate::media_ui::market_image_key(item), 112.)
-                    ))
-                    .child(div().text_xl().text_color(rgb(t.accent)).child(tr(
-                        crate::i18n::choose(item.name(), item.english()).to_owned(),
-                    )))
-                    .child(div().text_xs().child(tr(item.english().to_owned())))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .flex_wrap()
-                            .child(
-                                button(t, false)
-                                    .id("market-orders-refresh")
-                                    .child(tr(if self.live.orders_loading {
-                                        "Обновление…"
-                                    } else {
-                                        "Обновить ордера"
-                                    }))
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.refresh_orders(true, cx)),
-                                    ),
-                            )
-                            .child(
-                                button(t, false)
-                                    .id("market-status")
-                                    .child(tr(["Все статусы", "Онлайн + в игре", "Только в игре"]
-                                        [self.live.status]))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.live.status = (this.live.status + 1) % 3;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                button(t, false)
-                                    .id("market-side")
-                                    .child(tr(
-                                        ["Покупка и продажа", "Продажа", "Покупка"][self.live.side]
-                                    ))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.live.side = (this.live.side + 1) % 3;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(div().flex().gap_2().children(
-                        self.market_filters.iter().enumerate().map(|(i, input)| {
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().text_xs().child(tr([
-                                    "Цена от",
-                                    "Цена до",
-                                    "Количество от",
-                                    "Ранг =",
-                                ][i])))
-                                .child(
-                                    div()
-                                        .border_1()
-                                        .border_color(gpui::rgba(t.border))
-                                        .rounded_lg()
-                                        .child(tr(input.clone())),
-                                )
-                        }),
-                    ));
-            if let Some(snapshot) = &self.live.orders {
-                let stale = snapshot.stale(now(), 60);
-                details = details.child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(if stale { t.accent } else { t.muted }))
-                        .child(tr(format!(
-                            "{} · {} · {} · Crossplay {}",
-                            if stale {
-                                "Кеш устарел — обновите ордера"
-                            } else {
-                                "Снимок ордеров"
-                            },
-                            age(snapshot.fetched_at),
-                            PLATFORMS[self.live.platform],
-                            if self.live.crossplay {
-                                "вкл."
-                            } else {
-                                "выкл."
-                            }
-                        ))),
-                );
-                match self.order_filter() {
-                    Err(e) => details = details.child(tr(e)),
-                    Ok(filter) => {
-                        let mut orders: Vec<_> =
-                            snapshot.data.iter().filter(|o| filter.matches(o)).collect();
-                        orders.sort_by(|a, b| {
-                            a.side.cmp(&b.side).then_with(|| {
-                                if a.side == "sell" {
-                                    a.platinum.cmp(&b.platinum)
-                                } else {
-                                    b.platinum.cmp(&a.platinum)
-                                }
-                            })
-                        });
-                        let summary = summarize(&orders);
-                        let price = |p: Option<u64>| {
-                            p.map(|n| format!("{n} p")).unwrap_or_else(|| "—".into())
-                        };
-                        details=details.child(div().text_sm().child(tr(format!("Продажа от {} · Покупка до {} · {} предложений",price(summary.min_sell),price(summary.max_buy),summary.count))))
-                            .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!("Медиана продаж: {} · Средняя: {}",summary.median_sell.map(|p|format!("{p:.1} p")).unwrap_or_else(||"—".into()),summary.mean_sell.map(|p|format!("{p:.1} p")).unwrap_or_else(||"—".into())))))
-                            .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Цены выставленных ордеров, не завершённых сделок. Варианты и количество за сделку указаны в строке. Трейд доступен по правилам платформы и Crossplay.")));
-                        if orders.is_empty() {
-                            details = details.child(tr("По этим фильтрам предложений нет."));
-                        }
-                        details = details.child(
-                            div()
-                                .flex()
-                                .gap_2()
-                                .text_xs()
-                                .text_color(rgb(t.muted))
-                                .child(div().w(px(90.)).child(tr("Ордер")))
-                                .child(div().w(px(75.)).child(tr("Платина")))
-                                .child(div().w(px(60.)).child(tr("Кол-во")))
-                                .child(div().flex_1().child(tr("Игрок · статус / варианты"))),
-                        );
-                        for (index, order) in orders.iter().take(100).enumerate() {
-                            let text = whisper(item, order);
-                            let variants = format!(
-                                "{}{}{}{}{}",
-                                order
-                                    .rank
-                                    .map(|r| format!(" · ранг {r}"))
-                                    .unwrap_or_default(),
-                                order
-                                    .subtype
-                                    .as_ref()
-                                    .map(|s| format!(" · {s}"))
-                                    .unwrap_or_default(),
-                                order
-                                    .charges
-                                    .map(|n| format!(" · заряды {n}"))
-                                    .unwrap_or_default(),
-                                order
-                                    .amber_stars
-                                    .map(|n| format!(" · янтарь {n}"))
-                                    .unwrap_or_default(),
-                                order
-                                    .cyan_stars
-                                    .map(|n| format!(" · циан {n}"))
-                                    .unwrap_or_default()
-                            );
-                            details = details.child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_1()
-                                    .p_2()
-                                    .border_b_1()
-                                    .border_color(gpui::rgba(t.border))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .gap_2()
-                                            .items_center()
-                                            .child(div().w(px(90.)).text_sm().child(tr(
-                                                if order.side == "sell" {
-                                                    "Продажа"
-                                                } else {
-                                                    "Покупка"
-                                                },
-                                            )))
-                                            .child(
-                                                div()
-                                                    .w(px(75.))
-                                                    .text_sm()
-                                                    .text_color(rgb(t.accent))
-                                                    .child(tr(order.platinum.to_string())),
-                                            )
-                                            .child(
-                                                div()
-                                                    .w(px(60.))
-                                                    .text_sm()
-                                                    .child(tr(order.quantity.to_string())),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .text_sm()
-                                                    .child(order.user.ingame_name.clone()),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .gap_2()
-                                            .justify_between()
-                                            .items_center()
-                                            .child(div().text_xs().text_color(rgb(t.muted)).child(
-                                                tr(format!(
-                                                    "{} · {} · за сделку {}{}",
-                                                    order.user.status,
-                                                    order.user.platform,
-                                                    order.per_trade.unwrap_or(1),
-                                                    variants
-                                                )),
-                                            ))
-                                            .child(
-                                                button(t, false)
-                                                    .id(("copy-whisper", index))
-                                                    .text_xs()
-                                                    .child(tr("Копировать /w"))
-                                                    .on_click(move |_, _, cx| {
-                                                        cx.write_to_clipboard(
-                                                            gpui::ClipboardItem::new_string(
-                                                                text.clone(),
-                                                            ),
-                                                        )
-                                                    }),
-                                            ),
-                                    ),
-                            );
-                        }
-                        if orders.len() > 100 {
-                            details = details.child(tr(
-                                "Показаны первые 100 ордеров. Уточните фильтры для остальных.",
-                            ));
-                        }
-                    }
-                }
-            } else {
-                details = details.child(tr(if self.live.orders_loading {
-                    "Загрузка реальных ордеров…"
-                } else {
-                    "Ордеров пока нет в кеше."
-                }));
-            }
-            let url = format!("https://warframe.market/items/{}", item.slug);
-            details = details.child(
-                button(t, false)
-                    .id("market-browser")
-                    .child(tr("Открыть на warframe.market ↗"))
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
-            );
-        } else {
-            details = details.child(tr(
-                "Выберите предмет слева — появятся реальные ордера и фильтры.",
-            ));
-        }
-        root.child(
-            div()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .gap_4()
-                .when(self.compact, |el| el.flex_col())
-                .child(
-                    div()
-                        .id("market-list-scroll")
-                        .when(!self.compact, |el| el.w(px(300.)))
-                        .when(self.compact, |el| el.w_full().max_h(px(250.)))
-                        .flex_shrink_0()
-                        .overflow_y_scroll()
-                        .child(list),
-                )
-                .child(
-                    div()
-                        .id(("market-orders-scroll", self.live.order_generation as usize))
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_y_scroll()
-                        .child(details),
-                ),
-        )
-    }
     pub fn world_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let now = now();
-        let mut root = panel(t).w_full().gap_4().child(
+        let mut root = crate::design_ui::page(t).w_full().gap_4().child(
             div()
                 .flex()
                 .justify_between()
                 .items_center()
-                .child(div().text_2xl().child(tr("Состояние мира · PC")))
+                .child(
+                    div()
+                        .text_2xl()
+                        .line_height(gpui::px(32.))
+                        .child(tr("Мир · PC")),
+                )
                 .child(
                     button(t, false)
                         .id("world-refresh")
@@ -817,23 +895,54 @@ impl Nexus {
         };
         let data = &snapshot.data;
         let server = data["timestamp"].as_str().and_then(timestamp);
-        let stale = snapshot.stale(now, 120) || server.is_none_or(|s| now.saturating_sub(s) > 180);
+        let stale = snapshot.stale(now, WORLD_REFRESH_SECONDS + 60)
+            || server.is_none_or(|s| snapshot.fetched_at.saturating_sub(s) > 180);
         root = root.child(
             div()
                 .text_sm()
                 .text_color(rgb(if stale { t.accent } else { t.muted }))
                 .child(tr(format!(
-                    "{} · загружено {} · время источника {}",
+                    "{} · обновлено {} · источник {}",
                     if stale {
-                        "Устаревший снимок — активность не подтверждена"
+                        "Снимок устарел — доступность не подтверждена"
                     } else {
                         "Снимок Worldstate"
                     },
                     age(snapshot.fetched_at),
-                    string(data, "timestamp")
+                    server.map(age).unwrap_or_else(|| "—".into())
                 ))),
         );
-        let mut cycles = div().flex().flex_wrap().gap_3();
+        let tabs = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .border_b_1()
+            .border_color(gpui::rgba(t.border))
+            .children(
+                ["Обзор", "Разломы", "Вторжения", "Ночная волна", "Новости"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, label)| {
+                        crate::design_ui::tab(t, self.world_tab == index)
+                            .id(("world-tab", index))
+                            .child(tr(label))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.world_tab = index;
+                                this.section_scroll[3].set_offset(gpui::point(px(0.), px(0.)));
+                                cx.notify();
+                            }))
+                    }),
+            );
+        root = root.child(tabs);
+        let mut overview = div().flex().flex_col().gap_4();
+        let mut rifts = div().flex().flex_col().gap_3();
+        let mut invasions_view = div().flex().flex_col().gap_3();
+        let mut nightwave_view = div().flex().flex_col().gap_3();
+        let mut news_view = div().flex().flex_col().gap_3();
+        let mut cycles = div()
+            .grid()
+            .grid_cols(if self.compact { 1 } else { 2 })
+            .gap_3();
         for (key, label) in [
             ("earthCycle", "Земля"),
             ("cetusCycle", "Цетус"),
@@ -847,10 +956,11 @@ impl Nexus {
                 let active = is_active(cycle, now);
                 cycles = cycles.child(
                     panel(t)
-                        .w(px(230.))
-                        .p_3()
+                        .w_full()
+                        .min_h(px(112.))
+                        .p_4()
                         .gap_2()
-                        .child(div().text_lg().child(tr(label)))
+                        .child(div().text_lg().line_height(gpui::px(24.)).child(tr(label)))
                         .child(div().text_color(rgb(t.accent)).child(tr(if active {
                             match string(cycle, "state") {
                                 "day" => "День",
@@ -870,28 +980,149 @@ impl Nexus {
                             }
                             .to_owned()
                         } else {
-                            "Переход завершён · ожидаем обновления".into()
+                            "Ожидаем снимок".into()
                         })))
-                        .child(tr(if active { left(cycle) } else { "—".into() })),
+                        .child(
+                            div()
+                                .text_size(px(24.))
+                                .line_height(px(28.))
+                                .child(tr(if active { left(cycle) } else { "—".into() })),
+                        ),
                 );
             }
         }
-        root = root
-            .child(tr(cycles))
-            .child(div().text_xl().child(tr("Разломы Бездны")));
-        let fissures: Vec<_> = data["fissures"]
+
+        let cycles = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_lg().child(tr("Циклы локаций")))
+            .child(cycles);
+        let mut overview_links = div()
+            .grid()
+            .grid_cols(if self.compact { 1 } else { 3 })
+            .gap_2();
+        for (count, label, index) in [
+            (
+                data["fissures"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|v| is_active(v, now))
+                    .count(),
+                "Разломы в снимке",
+                1,
+            ),
+            (
+                data["invasions"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|v| v["completed"].as_bool() != Some(true))
+                    .count(),
+                "Вторжения в снимке",
+                2,
+            ),
+            (
+                data["nightwave"]["activeChallenges"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|v| is_active(v, now))
+                    .count(),
+                "Задания Ночной волны",
+                3,
+            ),
+        ] {
+            overview_links = overview_links.child(
+                button(t, false)
+                    .id(("world-overview-link", index))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(tr(label))
+                    .child(div().text_color(rgb(t.accent)).child(format!("{count} →")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.world_tab = index;
+                        this.section_scroll[3].set_offset(gpui::point(px(0.), px(0.)));
+                        cx.notify();
+                    })),
+            );
+        }
+        overview = overview.child(div().text_lg().child(tr("Особые активности и торговец")));
+        rifts = rifts
+            .child(
+                div().flex().flex_wrap().gap_1().children(
+                    [
+                        "Все эпохи",
+                        "Lith",
+                        "Meso",
+                        "Neo",
+                        "Axi",
+                        "Requiem",
+                        "Omnia",
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, label)| {
+                        button(t, self.world_tier == i)
+                            .id(("world-tier", i))
+                            .text_xs()
+                            .child(if i == 0 {
+                                tr("Все эпохи")
+                            } else {
+                                tr(world_word(label))
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.world_tier = i;
+                                cx.notify();
+                            }))
+                    }),
+                ),
+            )
+            .child(
+                div().flex().flex_wrap().gap_1().children(
+                    ["Все режимы", "Обычные", "Стальной путь", "Штормы"]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, label)| {
+                            button(t, self.world_mode == i)
+                                .id(("world-mode", i))
+                                .text_xs()
+                                .child(tr(label))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.world_mode = i;
+                                    cx.notify();
+                                }))
+                        }),
+                ),
+            );
+        let mut fissures: Vec<_> = data["fissures"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|f| is_active(f, now))
             .collect();
+        let tier = ["", "Lith", "Meso", "Neo", "Axi", "Requiem", "Omnia"][self.world_tier];
+        fissures.retain(|f| {
+            (tier.is_empty() || string(f, "tier") == tier)
+                && match self.world_mode {
+                    1 => {
+                        f["isHard"].as_bool() != Some(true) && f["isStorm"].as_bool() != Some(true)
+                    }
+                    2 => f["isHard"].as_bool() == Some(true),
+                    3 => f["isStorm"].as_bool() == Some(true),
+                    _ => true,
+                }
+        });
+        fissures.sort_by_key(|f| f["expiry"].as_str().and_then(timestamp).unwrap_or(i64::MAX));
         if fissures.is_empty() {
-            root = root.child(tr("В сохранённом снимке нет неистёкших разломов."));
+            rifts = rifts.child(tr("В снимке нет разломов по выбранным фильтрам"));
         }
         for fissure in fissures {
             let tier = string(fissure, "tier").to_owned();
             let query = tier.clone();
-            root = root.child(
+            rifts = rifts.child(
                 panel(t)
                     .p_3()
                     .gap_2()
@@ -899,12 +1130,14 @@ impl Nexus {
                         div()
                             .flex()
                             .justify_between()
+                            .flex_wrap()
+                            .gap_2()
                             .items_center()
                             .child(tr(format!(
                                 "{} · {} · {}{}{}",
-                                tier,
-                                string(fissure, "node"),
-                                string(fissure, "missionType"),
+                                world_word(&tier),
+                                world_game_node(data, string(fissure, "node")),
+                                world_word(string(fissure, "missionType")),
                                 if fissure["isHard"].as_bool() == Some(true) {
                                     " · Стальной путь"
                                 } else {
@@ -951,13 +1184,16 @@ impl Nexus {
                 let mut card = panel(t)
                     .p_3()
                     .gap_2()
-                    .child(div().text_lg().child(tr(label)))
+                    .child(div().text_lg().line_height(gpui::px(24.)).child(tr(label)))
                     .child(tr(format!(
                         "{} · до окончания {}",
-                        event["boss"]
-                            .as_str()
-                            .or_else(|| event["node"].as_str())
-                            .unwrap_or(""),
+                        if let Some(boss) = event["boss"].as_str() {
+                            world_word(boss)
+                        } else if key == "sortie" {
+                            world_game_node(data, event["node"].as_str().unwrap_or(""))
+                        } else {
+                            world_node(data, event["node"].as_str().unwrap_or(""))
+                        },
                         left(event)
                     )));
                 for mission in event["variants"]
@@ -968,14 +1204,26 @@ impl Nexus {
                 {
                     card = card.child(div().text_sm().child(tr(format!(
                             "{} · {}",
-                            string(mission, "node"),
-                            mission["missionType"]
+                            if key == "sortie" {
+                                world_game_node(data, string(mission, "node"))
+                            } else {
+                                world_node(data, string(mission, "node"))
+                            },
+                            world_word(mission["missionType"]
                                 .as_str()
                                 .or_else(|| mission["type"].as_str())
-                                .unwrap_or("—")
+                                .unwrap_or("—"))
                         ))));
+                    if let Some(modifier) = mission["modifier"].as_str().filter(|s| !s.is_empty()) {
+                        card = card.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.muted))
+                                .child(world_word(modifier)),
+                        );
+                    }
                 }
-                root = root.child(card);
+                overview = overview.child(card);
             }
         }
         for (index, alert) in data["alerts"]
@@ -990,14 +1238,14 @@ impl Nexus {
             let mut card = panel(t)
                 .p_3()
                 .gap_2()
-                .child(div().text_lg().child(tr(format!(
+                .child(div().text_lg().line_height(gpui::px(24.)).child(tr(format!(
                     "{} · {}",
-                    string(mission, "description"),
-                    string(mission, "node")
+                    world_word(string(mission, "description")),
+                    world_node(data, string(mission, "node"))
                 ))))
                 .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
                     "{} · до окончания {}",
-                    string(mission, "type"),
+                    world_word(string(mission, "type")),
                     left(alert)
                 ))));
             for (reward_index, reward) in mission["reward"]["countedItems"]
@@ -1019,7 +1267,7 @@ impl Nexus {
                         .child(tr(self.item_image(&id, 56.)))
                         .child(div().flex_1().min_w_0().child(tr(format!(
                             "{} ×{}",
-                            string(reward, "type"),
+                            world_reward_name(data, reward),
                             reward["count"].as_u64().unwrap_or(1)
                         ))))
                         .on_click(
@@ -1027,18 +1275,23 @@ impl Nexus {
                         ),
                 );
             }
-            root = root.child(card);
+            overview = overview.child(card);
         }
         let trader = &data["voidTrader"];
         if trader.is_object() {
             let arrival = trader["activation"].as_str().and_then(timestamp);
-            root = root.child(
+            overview = overview.child(
                 panel(t)
                     .p_3()
-                    .child(div().text_lg().child(tr("Баро Ки’Тиир")))
+                    .child(
+                        div()
+                            .text_lg()
+                            .line_height(gpui::px(24.))
+                            .child(tr("Баро Ки’Тиир")),
+                    )
                     .child(tr(format!(
                         "{} · {}",
-                        string(trader, "location"),
+                        world_node(data, string(trader, "location")),
                         if is_active(trader, now) {
                             format!("до отлёта {}", left(trader))
                         } else if let Some(arrival) = arrival.filter(|a| *a > now) {
@@ -1050,105 +1303,225 @@ impl Nexus {
             );
         }
         if let Some(invasions) = data["invasions"].as_array() {
-            root = root.child(div().text_xl().child(tr("Вторжения")));
+            invasions_view = invasions_view.child(
+                div()
+                    .text_xl()
+                    .line_height(gpui::px(28.))
+                    .child(tr("Вторжения")),
+            );
             for entry in invasions
                 .iter()
                 .filter(|e| e["completed"].as_bool() != Some(true))
             {
-                root = root.child(
+                let progress = entry["completion"]
+                    .as_f64()
+                    .filter(|v| v.is_finite() && (0.0..=100.0).contains(v));
+                let mut card = panel(t).w_full().p_4().gap_3().child(
                     div()
                         .flex()
-                        .flex_col()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
                         .gap_2()
-                        .p_3()
-                        .rounded_lg()
-                        .bg(gpui::rgba(t.surface))
-                        .child(div().text_sm().child(tr(format!(
-                            "{} · {} · {:.1}%{}",
-                            string(entry, "node"),
-                            string(entry, "desc"),
-                            entry["completion"].as_f64().unwrap_or_default(),
-                            if stale {
-                                " · снимок устарел"
-                            } else {
-                                ""
-                            }
-                        ))))
-                        .children(["attacker", "defender"].into_iter().map(|side| {
-                            let reward = &entry[side]["reward"];
-                            let names = reward["countedItems"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .map(|v| {
-                                    format!(
-                                        "{} ×{}",
-                                        v["type"].as_str().unwrap_or("Награда"),
-                                        v["count"].as_u64().unwrap_or(1)
-                                    )
-                                })
-                                .chain(
-                                    reward["items"]
-                                        .as_array()
-                                        .into_iter()
-                                        .flatten()
-                                        .filter_map(|v| v.as_str().map(str::to_owned)),
-                                )
-                                .collect::<Vec<_>>()
-                                .join(", ");
+                        .child(
+                            div()
+                                .text_lg()
+                                .line_height(px(24.))
+                                .child(tr(world_game_node(data, string(entry, "node")))),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.muted))
+                                .child(tr(world_word(string(entry, "desc")))),
+                        ),
+                );
+                if let Some(progress) = progress {
+                    let progress = progress.clamp(0., 100.);
+                    card = card
+                        .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap_3()
-                                .child(tr(
-                                    self.item_image(crate::media_ui::world_reward_key(reward), 48.)
+                                .justify_between()
+                                .child(div().text_xs().text_color(rgb(t.muted)).child(
+                                    crate::i18n::choose("Ход вторжения", "Invasion progress"),
                                 ))
-                                .child(div().flex_1().min_w_0().text_sm().child(tr(format!(
-                                    "{} · {}{}",
-                                    string(&entry[side], "faction"),
-                                    names,
-                                    if reward["credits"].as_u64().unwrap_or(0) > 0 {
-                                        format!(" · {} кредитов", reward["credits"])
-                                    } else {
-                                        String::new()
-                                    }
-                                ))))
-                        })),
-                );
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(t.accent))
+                                        .child(format!("{progress:.1}%")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(6.))
+                                .rounded_md()
+                                .bg(gpui::rgba(t.border))
+                                .child(
+                                    div()
+                                        .w(gpui::relative((progress / 100.) as f32))
+                                        .h_full()
+                                        .bg(rgb(t.accent))
+                                        .rounded_md(),
+                                ),
+                        );
+                } else {
+                    card = card.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.muted))
+                            .child(crate::i18n::choose("Ход не указан", "Progress unavailable")),
+                    );
+                }
+                if stale {
+                    card = card.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.muted))
+                            .child(tr("Снимок устарел — доступность не подтверждена")),
+                    );
+                }
+                let sides = div()
+                    .grid()
+                    .grid_cols(if self.compact { 1 } else { 2 })
+                    .gap_2()
+                    .children(
+                        [
+                            ("attacker", crate::i18n::choose("Атакующие", "Attackers")),
+                            ("defender", crate::i18n::choose("Защитники", "Defenders")),
+                        ]
+                        .into_iter()
+                        .map(|(side, role)| {
+                            let faction = &entry[side];
+                            let reward = &faction["reward"];
+                            let mut names = reward["countedItems"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|v| {
+                                    v["type"].as_str()?;
+                                    let name = world_reward_name(data, v);
+                                    Some(match v["count"].as_u64() {
+                                        Some(count) => format!("{name} ×{count}"),
+                                        None => name,
+                                    })
+                                })
+                                .collect::<Vec<_>>();
+                            for item in reward["items"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str)
+                            {
+                                // Avoid adding an unlocalized duplicate of a counted reward.
+                                let counted =
+                                    reward["countedItems"].as_array().is_some_and(|items| {
+                                        items
+                                            .iter()
+                                            .any(|reward| reward["type"].as_str() == Some(item))
+                                    });
+                                if counted {
+                                    continue;
+                                }
+                                let localized = world_named_reward(data, item);
+                                if !names.iter().any(|known| {
+                                    known == &localized
+                                        || known.starts_with(&format!("{localized} ×"))
+                                }) {
+                                    names.push(localized);
+                                }
+                            }
+                            if let Some(credits) = reward["credits"].as_u64().filter(|n| *n > 0) {
+                                names.push(format!(
+                                    "{credits} {}",
+                                    crate::i18n::choose("кредитов", "credits")
+                                ));
+                            }
+                            let key = crate::media_ui::world_reward_key(reward);
+                            let mut details =
+                                div().flex_1().min_w_0().flex().flex_col().gap_1().child(
+                                    div()
+                                        .text_sm()
+                                        .child(tr(world_word(string(faction, "faction")))),
+                                );
+                            if names.is_empty() {
+                                details =
+                                    details.child(div().text_xs().text_color(rgb(t.muted)).child(
+                                        crate::i18n::choose(
+                                            "Награды не указаны",
+                                            "Rewards not specified",
+                                        ),
+                                    ));
+                            } else {
+                                details = details.children(names.into_iter().map(|name| {
+                                    div().text_sm().text_color(rgb(t.muted)).child(tr(name))
+                                }));
+                            }
+                            panel(t)
+                                .p_3()
+                                .gap_2()
+                                .child(div().text_xs().text_color(rgb(t.muted)).child(role))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_start()
+                                        .gap_2()
+                                        .when(!key.is_empty(), |row| {
+                                            row.child(tr(self.item_image(key, 48.)))
+                                        })
+                                        .child(details),
+                                )
+                        }),
+                    );
+                invasions_view = invasions_view.child(card.child(sides));
             }
         }
         let nightwave = &data["nightwave"];
         if is_active(nightwave, now) {
-            root = root.child(div().text_xl().child(tr("Ночная волна")));
+            nightwave_view = nightwave_view.child(
+                div()
+                    .text_xl()
+                    .line_height(gpui::px(28.))
+                    .child(tr("Ночная волна")),
+            );
             for task in nightwave["activeChallenges"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .filter(|e| is_active(e, now))
             {
-                root = root.child(
+                nightwave_view = nightwave_view.child(
                     panel(t)
                         .p_3()
                         .gap_1()
-                        .child(tr(string(task, "title").to_owned()))
-                        .child(div().text_sm().child(tr(string(task, "desc").to_owned())))
+                        .child(tr(world_nightwave_text(task, true)))
+                        .child(div().text_sm().child(tr(world_nightwave_text(task, false))))
                         .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
-                            "{} репутации · {}",
+                            "{} {} · {}",
                             task["reputation"],
+                            crate::i18n::choose("репутации Ночной волны", "standing"),
                             left(task)
                         )))),
                 );
             }
         }
         if let Some(news) = data["news"].as_array() {
-            root = root.child(div().text_xl().child(tr("Новости Warframe")));
+            news_view = news_view.child(
+                div()
+                    .text_xl()
+                    .line_height(gpui::px(28.))
+                    .child(tr("Новости Warframe")),
+            );
             for (index, n) in news.iter().take(5).enumerate() {
                 if let Some(url) = n["link"].as_str().filter(|u| {
                     u.starts_with("https://www.warframe.com/")
                         || u.starts_with("https://forums.warframe.com/")
                 }) {
                     let url = url.to_owned();
-                    root = root.child(
+                    news_view = news_view.child(
                         button(t, false)
                             .id(("world-news", index))
                             .flex()
@@ -1163,6 +1536,121 @@ impl Nexus {
                 }
             }
         }
-        root.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Источник: WFCD / api.warframestat.us. Истёкшие события скрываются. Обновление раз в минуту при открытом разделе.")))
+
+        if data["invasions"]
+            .as_array()
+            .is_none_or(|v| !v.iter().any(|e| e["completed"].as_bool() != Some(true)))
+        {
+            invasions_view =
+                invasions_view.child(panel(t).child(tr("В снимке нет активных вторжений")));
+        }
+        if !is_active(nightwave, now)
+            || nightwave["activeChallenges"]
+                .as_array()
+                .is_none_or(|v| !v.iter().any(|e| is_active(e, now)))
+        {
+            nightwave_view = nightwave_view
+                .child(panel(t).child(tr("В снимке нет действующих заданий Ночной волны")));
+        }
+        if data["news"].as_array().is_none_or(|v| v.is_empty()) {
+            news_view = news_view.child(panel(t).child(tr("Новостей в снимке пока нет")));
+        }
+        let content = match self.world_tab {
+            1 => rifts,
+            2 => invasions_view,
+            3 => nightwave_view,
+            4 => news_view,
+            _ => div()
+                .flex()
+                .gap_4()
+                .items_start()
+                .when(self.compact, |el| el.flex_col())
+                .child(div().flex_1().min_w_0().child(overview))
+                .child(
+                    div()
+                        .when(!self.compact, |el| el.w(px(320.)).flex_shrink_0())
+                        .when(self.compact, |el| el.w_full())
+                        .child(cycles),
+                ),
+        };
+        root.when(self.world_tab==0,|el|el.child(overview_links))
+            .when(!crate::i18n::is_english() && self.world_tab == 0, |el| el.child(
+                div().text_xs().text_color(rgb(t.muted)).child("≈ — русская запись названия узла; в игре оно может быть латиницей")
+            ))
+            .child(content).child(div().text_xs().text_color(rgb(t.muted)).child(crate::i18n::choose("Источник: WFCD / api.warframestat.us · истёкшие события скрыты · автообновление раз в 10 минут", "Source: WFCD / api.warframestat.us · expired events hidden · refresh every 10 minutes")))
+    }
+}
+
+#[cfg(test)]
+mod world_refresh_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn verified_world_names_and_unknowns() {
+        assert_eq!(world_ru_word("Corpus Siege"), Some("Осада Корпуса"));
+        assert_eq!(world_ru_word("Grineer"), Some("Гринир"));
+        assert_eq!(world_ru_word("Void Cascade"), Some("Каскад Бездны"));
+        assert_eq!(world_ru_word("Sabotage"), Some("Диверсия"));
+        assert_eq!(world_ru_word("Defense"), Some("Оборона"));
+        assert_eq!(world_ru_word("Archon Amar"), Some("Архонт Амар"));
+        assert_eq!(world_ru_planet("Mars"), Some("Марс"));
+        assert_eq!(world_ru_word("unknown modulated mission"), None);
+        assert_eq!(
+            world_original("unknown modulated mission"),
+            "unknown modulated mission (ориг.)"
+        );
+    }
+
+    #[test]
+    fn fissure_node_keeps_in_game_latin_spelling() {
+        let data = json!({"_nexus_ru_nodes":{"Olympus (Mars)":"Olympus (Марс)"}});
+        assert_eq!(
+            world_game_node_ru(&data, "Olympus (Mars)"),
+            "Olympus (Марс)"
+        );
+        assert_eq!(
+            world_game_node_ru(&json!({}), "Cinxia (Ceres)"),
+            "Cinxia (Церера)"
+        );
+        assert_eq!(
+            world_game_node_ru(&json!({}), "Unmapped (Saturn)"),
+            "Unmapped (Сатурн)"
+        );
+    }
+
+    #[test]
+    fn refresh_every_ten_minutes_without_an_expiring_cycle() {
+        let now = 1_767_225_600;
+        let snapshot = Snapshot {
+            fetched_at: now,
+            data: json!({}),
+        };
+        assert!(!world_refresh_due(Some(&snapshot), now, now + 599));
+        assert!(world_refresh_due(Some(&snapshot), now, now + 600));
+        assert!(world_refresh_due(None, 0, now));
+        assert!(!world_refresh_due(None, now, now + 60));
+    }
+
+    #[test]
+    fn refresh_when_cycle_ends_without_ticking_every_second() {
+        let expires = timestamp("2026-01-01T00:00:00Z").unwrap();
+        let snapshot = Snapshot {
+            fetched_at: expires - 20,
+            data: json!({"cetusCycle":{"expiry":"2026-01-01T00:00:00Z"}}),
+        };
+        assert!(!world_refresh_due(
+            Some(&snapshot),
+            expires - 20,
+            expires - 1
+        ));
+        assert!(world_refresh_due(Some(&snapshot), expires - 20, expires));
+        assert!(!world_refresh_due(Some(&snapshot), expires, expires + 1));
+        assert!(world_refresh_due(Some(&snapshot), expires, expires + 60));
+        assert!(!world_refresh_due(
+            Some(&snapshot),
+            expires + 280,
+            expires + 330
+        ));
     }
 }

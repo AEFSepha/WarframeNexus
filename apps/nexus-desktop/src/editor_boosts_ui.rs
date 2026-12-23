@@ -1,8 +1,9 @@
 use crate::Nexus;
+use crate::design_ui::button;
 use crate::i18n::child as tr;
 use gpui::{Context, Div, div, prelude::*, px, rgb};
 use nexus_domain::{editor, editor_effects as fx};
-use nexus_glass::{THEMES, button};
+use nexus_glass::THEMES;
 use serde_json::{Value, json};
 #[derive(Clone)]
 pub struct RivenForm {

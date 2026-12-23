@@ -448,6 +448,18 @@ pub fn validate(d: &Draft) -> Result<(), String> {
         return Err("Некорректный билд".into());
     }
     for c in &d.configs {
+        if let Some(tags) = c.get("nexusFocusOverride") {
+            if !tags.is_null()
+                && tags.as_array().is_none_or(|tags| {
+                    tags.len() > FOCUS_TAGS.len()
+                        || tags
+                            .iter()
+                            .any(|tag| tag.as_str().is_none_or(|key| !FOCUS_TAGS.contains(&key)))
+                })
+            {
+                return Err("Некорректные метки билда".into());
+            }
+        }
         fx::validate(&d.item, c)?;
         crate::editor_upgrades::validate(&d.item, c)?;
         let slots = c["slots"].as_object().ok_or("Нет слотов")?;
@@ -516,6 +528,57 @@ pub(crate) fn effect(s: &str) -> Option<(&str, f64)> {
         "Parkour Velocity",
     ];
     (value.is_finite() && allowed.contains(&key)).then_some((key, value / 100.))
+}
+/// Relative improvements from the actual stat engine, not guesses about play style.
+/// Conditional combat effects are represented only when the configured scenario applies.
+pub const FOCUS_TAGS: [&str; 7] = [
+    "damage", "defense", "energy", "strength", "duration", "range", "balanced",
+];
+pub fn focus_tags(item: &CatalogItem, c: &Value) -> Vec<&'static str> {
+    if let Some(tags) = c["nexusFocusOverride"].as_array() {
+        return FOCUS_TAGS
+            .into_iter()
+            .filter(|key| tags.iter().any(|tag| tag.as_str() == Some(*key)))
+            .collect();
+    }
+    let mut baseline_config = new_config(item);
+    baseline_config["attack"] = c["attack"].clone();
+    let baseline = stats(item, &baseline_config);
+    let current = stats(item, c);
+    let mut tags = BTreeSet::new();
+    for (name, value, unit) in &current.values {
+        let Some((_, base, _)) = baseline
+            .values
+            .iter()
+            .find(|(k, _, u)| k == name && u == unit)
+        else {
+            continue;
+        };
+        if !value.is_finite() || !base.is_finite() || *base <= 0. || (*value - *base) / *base < 0.15
+        {
+            continue;
+        }
+        let tag = match name.as_str() {
+            "Урон / снаряд"
+            | "Критический шанс"
+            | "Крит. множитель"
+            | "Шанс статуса"
+            | "Темп атак"
+            | "Мультивыстрел · множитель"
+            | "Условный burst DPS" => "damage",
+            "Здоровье" | "Щиты" | "Броня" => "defense",
+            "Энергия" | "Эффективность" => "energy",
+            "Сила" => "strength",
+            "Длительность" => "duration",
+            "Радиус" => "range",
+            _ => continue,
+        };
+        tags.insert(tag);
+    }
+    if tags.len() >= 3 {
+        tags.insert("balanced");
+    }
+    tags.into_iter().collect()
 }
 pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
     let mut result = Stats::default();
@@ -1155,6 +1218,19 @@ mod tests {
         let s = stats(&i, &c);
         assert_eq!(s.damage["viral"], 36.);
         assert_eq!(s.damage["heat"], 18.);
+    }
+    #[test]
+    fn purpose_uses_actual_improvement_and_allows_overrides() {
+        let i = item("Warframes", json!({"health":370,"power":150}));
+        let mut c = new_config(&i);
+        assert!(focus_tags(&i, &c).is_empty());
+        c["slots"]["normal-0"] = placed("Vitality", "WARFRAME", 6, 10, json!(["+100% Health"]));
+        c["slots"]["normal-1"] = placed("Flow", "WARFRAME", 6, 10, json!(["+100% Energy Max"]));
+        assert_eq!(focus_tags(&i, &c), vec!["defense", "energy"]);
+        c["nexusFocusOverride"] = json!(["range", "damage"]);
+        assert_eq!(focus_tags(&i, &c), vec!["damage", "range"]);
+        c["nexusFocusOverride"] = Value::Null;
+        assert_eq!(focus_tags(&i, &c), vec!["defense", "energy"]);
     }
     #[test]
     fn melee_stance_uses_export_class_and_polarity() {

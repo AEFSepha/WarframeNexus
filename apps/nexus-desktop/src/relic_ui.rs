@@ -1,3 +1,4 @@
+use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
 use crate::{
     Nexus,
@@ -10,7 +11,7 @@ use nexus_domain::{
     catalog::CatalogItem,
     relic::{PriceMethod, Reward, best_reward_ev, family_name, rewards},
 };
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 use std::collections::BTreeMap;
 
 #[derive(Clone)]
@@ -129,9 +130,40 @@ impl Nexus {
         }
         self.refresh_reward_prices(false, cx);
     }
+    // The existing analysis tab now also represents the workspace: 0 is the solo catalogue,
+    // 1 is squad calculation and 2 is squad rewards. Keep squad choices when returning to solo.
+    fn relic_squad_mode(&self) -> bool {
+        self.relic_analysis_tab != 0
+    }
+    fn relic_players(&self) -> usize {
+        if self.relic_squad_mode() {
+            self.players
+        } else {
+            1
+        }
+    }
+    fn set_relic_workspace(&mut self, tab: usize, cx: &mut Context<Self>) {
+        let changed_mode = self.relic_squad_mode() != (tab != 0);
+        self.relic_analysis_tab = tab;
+        if tab == 0 {
+            self.live.active_slot = 0;
+        }
+        if changed_mode {
+            let available = self.squad_rewards();
+            if !available.iter().any(|r| r.id == self.live.reward_id) {
+                self.live.reward_id = available
+                    .iter()
+                    .min_by(|a, b| a.chance.total_cmp(&b.chance))
+                    .map(|r| r.id.clone())
+                    .unwrap_or_default();
+            }
+            self.refresh_reward_prices(false, cx);
+        }
+        cx.notify();
+    }
     fn squad_rewards(&self) -> Vec<Reward> {
         let mut union = BTreeMap::new();
-        for s in self.live.relic_slots.iter().take(self.players) {
+        for s in self.live.relic_slots.iter().take(self.relic_players()) {
             if let Some(i) = s.item()
                 && let Ok(rows) = rewards(i)
             {
@@ -147,7 +179,15 @@ impl Nexus {
                 }
             }
         }
-        union.into_values().collect()
+        let mut rows: Vec<_> = union.into_values().collect();
+        if !self.relic_squad_mode() {
+            rows.sort_by(|a, b| {
+                b.chance
+                    .total_cmp(&a.chance)
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+        }
+        rows
     }
     pub fn refresh_reward_prices(&mut self, force: bool, cx: &mut Context<Self>) {
         let context = (
@@ -159,11 +199,19 @@ impl Nexus {
             self.live.reward_quotes.clear();
             self.live.price_context = Some(context);
         }
+        let rewards = self.squad_rewards();
+        if !rewards.iter().any(|r| r.id == self.live.reward_id) {
+            self.live.reward_id = rewards
+                .iter()
+                .min_by(|a, b| a.chance.total_cmp(&b.chance))
+                .map(|r| r.id.clone())
+                .unwrap_or_default();
+        }
         self.live.price_generation += 1;
         self.live.price_loading = true;
         self.live_send(LiveCommand::RewardPrices {
             generation: self.live.price_generation,
-            rewards: self.squad_rewards(),
+            rewards,
             platform: PLATFORMS[self.live.platform].into(),
             crossplay: self.live.crossplay,
             method: self.live.price_method,
@@ -173,69 +221,141 @@ impl Nexus {
     }
     pub fn relic_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let active = self.live.active_slot;
+        let squad = self.relic_squad_mode();
+        let active = if squad { self.live.active_slot } else { 0 };
         let slot = &self.live.relic_slots[active];
-        let mut root = panel(t)
+        let mut root = crate::design_ui::page(t)
             .w_full()
             .when(!self.compact, |el| el.h_full().min_h_0())
-            .gap_3()
-            .child(
-                div()
-                    .text_2xl()
-                    .child(tr("Реликвии · смешанный отряд и EV")),
-            )
+            .gap_4()
             .child(
                 div()
                     .flex()
-                    .gap_2()
                     .flex_wrap()
+                    .justify_between()
                     .items_center()
-                    .child(tr("Игроков:"))
-                    .children((1..=4).map(|n| {
-                        button(t, self.players == n)
-                            .id(("squad-size", n))
-                            .child(tr(n.to_string()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.players = n;
-                                this.live.active_slot = this.live.active_slot.min(n - 1);
-                                this.refresh_reward_prices(false, cx);
-                            }))
-                    })),
+                    .gap_3()
+                    .child(crate::design_ui::heading(
+                        t,
+                        "Реликвии",
+                        if squad {
+                            "Состав отряда и ценность наград"
+                        } else {
+                            "Награды, шансы выпадения и стоимость"
+                        },
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .items_center()
+                            .child(
+                                button(t, !squad)
+                                    .id("relic-catalogue-mode")
+                                    .child(tr("Каталог"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_relic_workspace(0, cx)
+                                    })),
+                            )
+                            .child(
+                                button(t, squad)
+                                    .id("relic-squad-mode")
+                                    .child(tr("Отряд"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.set_relic_workspace(1, cx)
+                                    })),
+                            ),
+                    )
+                    .when(squad, |root| {
+                        root.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(t.muted))
+                                        .mr_2()
+                                        .child(tr("Игроков")),
+                                )
+                                .children((1..=4).map(|n| {
+                                    button(t, self.players == n)
+                                        .id(("squad-size", n))
+                                        .w(px(36.))
+                                        .px_0()
+                                        .flex()
+                                        .justify_center()
+                                        .child(n.to_string())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.players = n;
+                                            this.live.active_slot =
+                                                this.live.active_slot.min(n - 1);
+                                            this.refresh_reward_prices(false, cx);
+                                        }))
+                                })),
+                        )
+                    }),
             );
-        root = root.child(
-            div()
-                .flex()
-                .gap_2()
-                .flex_wrap()
-                .children((0..self.players).map(|index| {
-                    let s = &self.live.relic_slots[index];
-                    button(t, active == index)
-                        .id(("squad-slot", index))
-                        .text_xs()
-                        .child(tr(format!(
-                            "Игрок {} · {}",
-                            index + 1,
-                            if s.loading {
-                                "Загрузка…"
-                            } else {
-                                s.item()
-                                    .map(|r| r.name.as_str())
-                                    .unwrap_or("выбрать реликвию")
-                            }
-                        )))
+        root = root.when(squad, |root| {
+            root.child(
+                div()
+                    .grid()
+                    .grid_cols(if self.compact { 2 } else { self.players as u16 })
+                    .gap_2()
+                    .children((0..self.players).map(|index| {
+                        let selected = &self.live.relic_slots[index];
+                        let mut card = button(t, active == index)
+                            .id(("squad-slot", index))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .min_w_0()
+                            .p_3();
+                        if let Some(item) = selected.item() {
+                            card = card.child(self.item_image(&item.id, 40.));
+                        }
+                        card.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(t.muted))
+                                        .child(tr(format!("Игрок {}", index + 1))),
+                                )
+                                .child(
+                                    div().text_sm().line_clamp(1).child(tr(selected
+                                        .item()
+                                        .map(|r| family_name(&r.name).unwrap_or(&r.name).to_owned())
+                                        .unwrap_or_else(|| {
+                                            if selected.loading {
+                                                "Загрузка…"
+                                            } else {
+                                                "Выбрать реликвию"
+                                            }
+                                            .into()
+                                        }))),
+                                )
+                                .child(div().text_xs().text_color(rgb(t.muted)).child(tr(
+                                    if selected.item().is_some() {
+                                        selected.quality.label()
+                                    } else {
+                                        "Не выбрана"
+                                    },
+                                ))),
+                        )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.live.active_slot = index;
                             cx.notify();
                         }))
-                })),
-        );
-        root = root.child(
-            div()
-                .border_1()
-                .border_color(gpui::rgba(t.border))
-                .rounded_lg()
-                .child(tr(self.relic_input.clone())),
-        );
+                    })),
+            )
+        });
         if let Some(e) = &self.live.relic_error {
             root = root.child(
                 div()
@@ -244,12 +364,27 @@ impl Nexus {
                     .child(tr(e.clone())),
             );
         }
-        let mut list = div().flex().flex_col().gap_2().child(
-            div()
-                .text_xs()
-                .text_color(rgb(t.accent))
-                .child(tr(format!("Выбор для игрока {}", active + 1))),
-        );
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(gpui::rgba(t.border))
+                    .child(tr(self.relic_input.clone())),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.accent))
+                    .child(tr(if squad {
+                        format!("Выбор для игрока {}", active + 1)
+                    } else {
+                        "Каталог реликвий".to_owned()
+                    })),
+            );
         if self.live.relic_items.is_empty() {
             list = list.child(tr(if self.live.relic_loading {
                 "Поиск…"
@@ -257,34 +392,89 @@ impl Nexus {
                 "Реликвии не найдены"
             }));
         }
-        for (index, item) in self.live.relic_items.iter().take(48).enumerate() {
-            let id = item.id.clone();
-            list = list.child(
-                button(t, slot.item().is_some_and(|r| r.id == id))
-                    .id(("relic", index))
-                    .active(|style| style.opacity(0.72))
+        // Families are returned in natural order by the database before pagination.
+        // Group the visible rows into one compact card with up to four refinement choices.
+        let mut families: Vec<Vec<&CatalogItem>> = Vec::new();
+        for item in self.live.relic_items.iter().take(48) {
+            let name = family_name(&item.name).unwrap_or(&item.name);
+            if let Some(group) = families
+                .last_mut()
+                .filter(|group| family_name(&group[0].name).is_some_and(|n| n == name))
+            {
+                group.push(item);
+            } else {
+                families.push(vec![item]);
+            }
+        }
+        for (index, family) in families.into_iter().enumerate() {
+            let first = family[0];
+            let name = family_name(&first.name).unwrap_or(&first.name);
+            let selected = slot
+                .item()
+                .is_some_and(|current| family_name(&current.name).unwrap_or(&current.name) == name);
+            let id = first.id.clone();
+            let mut card = panel(t).p_2().gap_1().rounded(px(8.));
+            if selected {
+                card = card.border_color(gpui::rgba((t.accent << 8) | 0x48));
+            }
+            card = card.child(
+                button(t, selected)
+                    .id(("relic-family", index))
+                    .min_h(px(36.))
+                    .p_1()
                     .w_full()
                     .flex()
-                    .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(tr(self.item_image(&item.id, 48.)))
+                    .child(self.item_image(&first.id, 36.))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(tr(item.name.clone()))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(t.muted))
-                                    .child(tr(item.name_ru.clone())),
+                            .child(div().text_sm().line_clamp(1).child(tr(name.to_owned())))
+                            .when(
+                                !crate::i18n::is_english() && !first.name_ru.is_empty(),
+                                |row| {
+                                    row.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(t.muted))
+                                            .line_clamp(1)
+                                            .child(tr(first.name_ru.clone())),
+                                    )
+                                },
                             ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| this.open_relic(id.clone(), cx))),
             );
+            let choices = Refinement::ALL
+                .into_iter()
+                .enumerate()
+                .filter_map(|(quality_index, q)| {
+                    family
+                        .iter()
+                        .find(|item| item.name.ends_with(q.label()))
+                        .map(|item| {
+                            let id = item.id.clone();
+                            button(t, slot.item().is_some_and(|current| current.id == id))
+                                .id(("relic-refinement", index * 4 + quality_index))
+                                .min_h(px(28.))
+                                .px_2()
+                                .py_1()
+                                .text_xs()
+                                .child(tr(q.label()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.open_relic(id.clone(), cx)
+                                }))
+                        })
+                })
+                .collect::<Vec<_>>();
+            if !choices.is_empty() {
+                card = card.child(div().flex().flex_wrap().gap_1().children(choices));
+            }
+            list = list.child(card);
         }
         list =
             list.child(
@@ -310,69 +500,100 @@ impl Nexus {
                         ))
                     }),
             );
-        let mut calc = div().flex().flex_col().gap_3();
+        let mut setup = div().flex().flex_col().gap_3();
         if let Some(e) = &slot.error {
-            calc = calc.child(div().text_color(rgb(t.accent)).child(tr(e.clone())));
+            setup = setup.child(div().text_color(rgb(t.accent)).child(tr(e.clone())));
         }
         if let Some(item) = slot.item() {
-            calc = calc
-                .child(tr(self.item_image(&item.id, 88.)))
-                .child(div().text_lg().text_color(rgb(t.accent)).child(tr(format!(
-                    "Игрок {} · {}",
-                    active + 1,
-                    family_name(&item.name).unwrap_or(&item.name)
-                ))))
-                .child(div().flex().gap_2().flex_wrap().children(
-                    Refinement::ALL.into_iter().enumerate().map(|(index, q)| {
-                        let exists = slot.family.iter().any(|r| r.name.ends_with(q.label()));
-                        button(t, slot.quality == q)
-                            .id(("quality", index))
-                            .text_xs()
-                            .child(tr(if exists {
-                                q.label().to_owned()
-                            } else {
-                                format!("{} · нет данных", q.label())
-                            }))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if exists {
-                                    this.live.relic_slots[this.live.active_slot].quality = q;
-                                    this.refresh_reward_prices(false, cx);
-                                }
-                            }))
-                    }),
-                ))
-                .child(
-                    button(t, false)
-                        .id("copy-squad")
-                        .text_xs()
-                        .child(tr("Всем как у этого игрока"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            let template = this.live.relic_slots[this.live.active_slot].clone();
-                            for s in &mut this.live.relic_slots {
-                                *s = template.clone();
-                                s.generation = 0;
-                            }
-                            this.refresh_reward_prices(false, cx);
-                        })),
-                );
             let id = item.id.clone();
-            calc = calc.child(
-                button(t, false)
-                    .id("relic-full-info")
-                    .text_xs()
-                    .child(tr("Полная информация →"))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.open_full_item(id.clone(), cx)),
+            setup = setup.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(self.item_image(&item.id, 64.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().text_xs().text_color(rgb(t.muted)).child(tr(if squad {
+                                format!("Игрок {}", active + 1)
+                            } else {
+                                "Выбранная реликвия".to_owned()
+                            })))
+                            .child(div().text_size(px(20.)).line_height(px(28.)).child(tr(
+                                family_name(&item.name).unwrap_or(&item.name).to_owned(),
+                            ))),
+                    ),
+            );
+            setup = setup.child(div().flex().flex_wrap().gap_1().children(
+                Refinement::ALL.into_iter().enumerate().map(|(index, q)| {
+                    let exists = slot.family.iter().any(|r| r.name.ends_with(q.label()));
+                    crate::design_ui::tab(t, slot.quality == q)
+                        .id(("quality", index))
+                        .text_xs()
+                        .child(tr(if exists {
+                            q.label().to_owned()
+                        } else {
+                            format!("{} · нет данных", q.label())
+                        }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if exists {
+                                this.live.relic_slots[this.live.active_slot].quality = q;
+                                this.refresh_reward_prices(false, cx);
+                            }
+                        }))
+                }),
+            ));
+            setup = setup.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .when(squad, |row| {
+                        row.child(
+                            button(t, false)
+                                .id("copy-squad")
+                                .text_xs()
+                                .child(tr("Повторить для отряда"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let template =
+                                        this.live.relic_slots[this.live.active_slot].clone();
+                                    for slot in &mut this.live.relic_slots {
+                                        *slot = template.clone();
+                                        slot.generation = 0;
+                                    }
+                                    this.refresh_reward_prices(false, cx);
+                                })),
+                        )
+                    })
+                    .child(
+                        button(t, false)
+                            .id("relic-full-info")
+                            .text_xs()
+                            .child(tr("О реликвии →"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_full_item(id.clone(), cx)
+                            })),
                     ),
             );
         } else {
-            calc = calc.child(tr(if slot.loading {
-                "Загружаем варианты…"
-            } else {
-                "Выбери реликвию слева для этого игрока."
-            }));
+            setup = setup.child(panel(t).child(crate::design_ui::heading(
+                t,
+                "Выбери реликвию",
+                if slot.loading {
+                    "Загружаем варианты…"
+                } else if squad {
+                    "Найди реликвию слева и назначь её выбранному игроку"
+                } else {
+                    "Выбери реликвию слева, чтобы увидеть награды и цены"
+                },
+            )));
         }
-        calc = calc.child(
+        setup = setup.child(
             div()
                 .flex()
                 .gap_2()
@@ -433,6 +654,8 @@ impl Nexus {
                         ),
                 ),
         );
+        let mut calc = div().flex().flex_col().gap_3();
+        let mut reward_view = div().flex().flex_col().gap_3();
         let current_quotes = self
             .squad_rewards()
             .iter()
@@ -467,15 +690,22 @@ impl Nexus {
             .live
             .relic_slots
             .iter()
-            .take(self.players)
+            .take(self.relic_players())
             .map(|s| {
                 s.item()
-                    .ok_or("Выберите реликвию каждому игроку")
+                    .ok_or(if squad {
+                        "Выберите реликвию каждому игроку"
+                    } else {
+                        "Реликвия не выбрана"
+                    })
                     .and_then(rewards)
             })
             .collect();
         match distributions {
-            Err(e) => calc = calc.child(div().text_color(rgb(t.accent)).child(tr(e))),
+            Err(e) => {
+                calc = calc.child(div().text_color(rgb(t.accent)).child(tr(e)));
+                reward_view = reward_view.child(panel(t).child(tr(e)));
+            }
             Ok(rows) => {
                 let prices = |ducats: bool| {
                     rows.iter()
@@ -493,22 +723,30 @@ impl Nexus {
                         })
                         .collect::<Vec<_>>()
                 };
-                for (ducats, label) in [(false, "платины"), (true, "дукатов")] {
+                let mut valuation = div().grid().grid_cols(2).gap_3();
+                for (ducats, label) in [(false, "EV · платина"), (true, "EV · дукаты")]
+                {
                     if let Ok(ev) = best_reward_ev(&prices(ducats)) {
-                        calc =
-                            calc.child(panel(t).p_4().text_2xl().text_color(rgb(t.accent)).child(
-                                tr(if ev.complete {
-                                    format!(
-                                        "EV лучшей награды: {:.2} {label} / игрок / заход",
-                                        ev.lower_bound
-                                    )
-                                } else {
-                                    format!(
-                                        "Нижняя оценка EV: ≥{:.2} {label} · цены неполные",
-                                        ev.lower_bound
-                                    )
-                                }),
-                            ));
+                        valuation = valuation.child(
+                            crate::design_ui::metric(
+                                t,
+                                label,
+                                format!(
+                                    "{}{:.2}",
+                                    if ev.complete { "" } else { "≥" },
+                                    ev.lower_bound
+                                ),
+                            )
+                            .child(
+                                div().text_xs().text_color(rgb(t.muted)).child(tr(
+                                    if ev.complete {
+                                        "На игрока за один заход"
+                                    } else {
+                                        "Нижняя оценка · цены неполные"
+                                    },
+                                )),
+                            ),
+                        );
                         if !ev.complete {
                             calc=calc.child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!("Вероятность встретить награду без оценки: {:.2}%. Полный EV пока неизвестен.",ev.unknown_probability*100.))));
                         }
@@ -552,6 +790,7 @@ impl Nexus {
                         }
                     }
                 }
+                calc = div().flex().flex_col().gap_3().child(valuation).child(calc);
                 let target = self
                     .squad_rewards()
                     .into_iter()
@@ -574,10 +813,16 @@ impl Nexus {
                         .map(|n| n.to_string())
                         .unwrap_or_else(|| "Недостижимо".into());
                     calc = calc
-                        .child(div().text_lg().child(tr(format!("Цель: {}", target.name))))
+                        .child(
+                            div()
+                                .text_lg()
+                                .line_height(gpui::px(24.))
+                                .child(tr(format!("Цель: {}", target.name))),
+                        )
                         .child(
                             div()
                                 .text_2xl()
+                                .line_height(gpui::px(32.))
                                 .text_color(rgb(t.accent))
                                 .child(tr(format!("{:.2}% за заход отрядом", p * 100.))),
                         )
@@ -619,12 +864,12 @@ impl Nexus {
                     .live
                     .relic_slots
                     .iter()
-                    .take(self.players)
+                    .take(self.relic_players())
                     .map(|s| s.quality.traces())
                     .sum();
                 calc=calc.child(tr(format!("Следов на отряд: {traces} за заход / {} за выбранные заходы",traces as usize*self.live.runs)))
                     .child(div().text_xs().text_color(rgb(t.muted)).child(tr("EV — средняя стоимость одной лучшей награды на игрока, не сумма наград отряда. Платина и дукаты оптимизируются отдельно. Онлайн-ордера не гарантируют продажу. Шансы источника округлены; для EV распределения нормированы. Вероятность не гарантирует выпадение.")))
-                    .child(div().text_lg().child(tr("Награды · нажми, чтобы выбрать цель")));
+                    ;
                 let squad_rewards = self.squad_rewards();
                 let goals_incomplete = self
                     .profile
@@ -672,26 +917,31 @@ impl Nexus {
                     })
                     .max_by(|a, b| a.1.total_cmp(&b.1))
                 {
-                    calc =
-                        calc.child(div().text_sm().text_color(rgb(t.accent)).child(tr(format!(
+                    reward_view = reward_view.child(
+                        div().text_sm().text_color(rgb(t.accent)).child(tr(format!(
                             "Самая дорогая по Market: {} · {price:.2} пл. за награду",
                             reward.name
-                        ))));
+                        ))),
+                    );
                 }
                 if let Some((id, price)) = &best_sale
                     && let Some(reward) = squad_rewards.iter().find(|r| &r.id == id)
                 {
-                    calc = calc.child(panel(t).p_3().gap_1().child(div().text_color(rgb(t.accent)).child(tr(format!("К продаже среди дубликатов: {} · {price:.2} пл.", reward.name)))).child(div().text_xs().child(tr("Сравнение одной новой награды: уже есть в коллекции, нет нехватки по рассчитанным целям и блокировки. Это цена ордеров выбранного метода, продажа не гарантирована."))));
+                    reward_view = reward_view.child(panel(t).p_3().gap_1().child(div().text_color(rgb(t.accent)).child(tr(format!("К продаже среди дубликатов: {} · {price:.2} пл.", reward.name)))).child(div().text_xs().child(tr("Сравнение одной новой награды: уже есть в коллекции, нет нехватки по рассчитанным целям и блокировки. Это цена ордеров выбранного метода, продажа не гарантирована."))));
                 }
-                calc = calc.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Коллекция учитывается по ручному локальному учёту. Нехватка включает детали для активных целей, в том числе ещё не собранные компоненты. Запасы, отложенные для целей, не предлагаются к продаже. Неизвестная цена не считается нулём.")));
+                reward_view = reward_view.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Коллекция учитывается по ручному локальному учёту. Нехватка включает детали для активных целей, в том числе ещё не собранные компоненты. Запасы, отложенные для целей, не предлагаются к продаже. Неизвестная цена не считается нулём.")));
                 if self
                     .profile
                     .view
                     .as_ref()
                     .is_some_and(|v| v.plan.goals.iter().any(|g| !g.issues.is_empty()))
                 {
-                    calc = calc.child(div().text_xs().text_color(rgb(t.accent)).child(tr("В рецептах целей есть неполные данные. Проверь планировщик перед продажей: рассчитанная потребность может быть неполной.")));
+                    reward_view = reward_view.child(div().text_xs().text_color(rgb(t.accent)).child(tr("В рецептах целей есть неполные данные. Проверь планировщик перед продажей: рассчитанная потребность может быть неполной.")));
                 }
+                let mut reward_grid = div()
+                    .grid()
+                    .grid_cols(if self.compact { 1 } else { 2 })
+                    .gap_3();
                 for (index, r) in squad_rewards.iter().enumerate() {
                     let quote = self.live.reward_quotes.get(&r.id);
                     let value = quote
@@ -702,21 +952,28 @@ impl Nexus {
                         .iter()
                         .enumerate()
                         .map(|(i, rows)| {
-                            format!(
-                                "{}: {:.2}%",
-                                i + 1,
-                                rows.iter()
-                                    .filter(|v| v.id == r.id)
-                                    .map(|r| r.chance)
-                                    .sum::<f64>()
-                                    * 100.
-                            )
+                            let chance = rows
+                                .iter()
+                                .filter(|v| v.id == r.id)
+                                .map(|r| r.chance)
+                                .sum::<f64>()
+                                * 100.;
+                            if squad {
+                                format!("{}: {:.2}%", i + 1, chance)
+                            } else {
+                                format!("{}: {chance:.2}%", crate::i18n::choose("Шанс", "Chance"))
+                            }
                         })
                         .collect::<Vec<_>>()
                         .join(" · ");
                     let id = r.id.clone();
                     let mut row = button(t, self.live.reward_id == r.id)
                         .id(("reward", index))
+                        .min_w_0()
+                        .min_h(px(96.))
+                        .p_3()
+                        .gap_1()
+                        .flex_shrink_0()
                         .active(|style| style.opacity(0.72))
                         .w_full()
                         .flex()
@@ -727,15 +984,67 @@ impl Nexus {
                                 .flex()
                                 .items_center()
                                 .gap_3()
-                                .child(tr(self.item_image(&r.id, 56.)))
+                                .w_full()
+                                .min_w_0()
+                                .child(tr(self.item_image(&r.id, 40.)))
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .child(tr(format!("{} · {value}", r.name))),
+                                        .child(div().line_clamp(2).child(tr(r.name.clone())))
+                                        .child(
+                                            div().text_xs().text_color(rgb(t.accent)).child(
+                                                div()
+                                                    .flex()
+                                                    .flex_wrap()
+                                                    .gap_2()
+                                                    .child(tr(value))
+                                                    .child(tr(quote
+                                                        .and_then(|q| q.ducats)
+                                                        .map(|v| {
+                                                            format!(
+                                                                "{v:.0} {}",
+                                                                crate::i18n::choose(
+                                                                    "дукатов",
+                                                                    "ducats"
+                                                                )
+                                                            )
+                                                        })
+                                                        .unwrap_or_else(|| {
+                                                            crate::i18n::choose(
+                                                                "Дукаты неизвестны",
+                                                                "Ducats unknown",
+                                                            )
+                                                            .into()
+                                                        }))),
+                                            ),
+                                        ),
                                 ),
                         )
-                        .child(div().text_xs().child(tr(chances)));
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .text_xs()
+                                .child(tr(chances))
+                                .when(!r.rarity.is_empty(), |row| {
+                                    row.child(
+                                        div().text_color(rgb(t.muted)).child(tr(match r
+                                            .rarity
+                                            .as_str()
+                                        {
+                                            "Common" => crate::i18n::choose("Обычная", "Common"),
+                                            "Uncommon" => {
+                                                crate::i18n::choose("Необычная", "Uncommon")
+                                            }
+                                            "Rare" => crate::i18n::choose("Редкая", "Rare"),
+                                            other => other,
+                                        }
+                                        .to_owned())),
+                                    )
+                                }),
+                        );
                     if let Some(view) = &self.profile.view {
                         let usefulness =
                             nexus_domain::relic::collection_use(&view.profile, &view.plan, &r.id);
@@ -849,21 +1158,60 @@ impl Nexus {
                             );
                         }
                     }
-                    calc = calc.child(tr(row.on_click(cx.listener(move |this, _, _, cx| {
-                        this.live.reward_id = id.clone();
-                        cx.notify();
-                    }))));
+                    reward_grid =
+                        reward_grid.child(tr(row.on_click(cx.listener(move |this, _, _, cx| {
+                            this.live.reward_id = id.clone();
+                            if this.relic_squad_mode() {
+                                this.relic_analysis_tab = 1;
+                            }
+                            cx.notify();
+                        }))));
                 }
+                // In catalogue mode the actual rewards are the principal content, not the notes.
+                reward_view = if squad {
+                    reward_view.child(reward_grid)
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(reward_grid)
+                        .child(reward_view)
+                };
                 if self.live.reward_quotes.values().any(|q| {
                     q.fetched_at
                         .is_some_and(|time| now().saturating_sub(time) >= 60)
                 }) {
-                    calc = calc.child(div().text_sm().text_color(rgb(t.accent)).child(tr(
-                        "Есть устаревшие цены. Обнови снимок перед сравнением EV.",
-                    )));
+                    reward_view =
+                        reward_view.child(div().text_sm().text_color(rgb(t.accent)).child(tr(
+                            "Есть устаревшие цены. Обнови снимок перед сравнением EV.",
+                        )));
                 }
             }
         }
+        let tabs = div()
+            .flex()
+            .gap_2()
+            .border_b_1()
+            .border_color(gpui::rgba(t.border))
+            .children(
+                ["Расчёт", "Награды"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, label)| {
+                        crate::design_ui::tab(t, self.relic_analysis_tab == index + 1)
+                            .id(("relic-analysis-tab", index))
+                            .child(tr(label))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_relic_workspace(index + 1, cx);
+                            }))
+                    }),
+            );
+        let analysis = if self.relic_analysis_tab == 1 {
+            calc
+        } else {
+            reward_view
+        };
         root.child(
             div()
                 .flex()
@@ -873,7 +1221,10 @@ impl Nexus {
                 .child(
                     div()
                         .id("relic-selector-scroll")
-                        .when(!self.compact, |el| el.w(px(265.)))
+                        .pr_3()
+                        .border_r_1()
+                        .border_color(gpui::rgba((t.foreground << 8) | 0x14))
+                        .when(!self.compact, |el| el.w(px(280.)))
                         .when(self.compact, |el| el.w_full().h(px(260.)))
                         .flex_shrink_0()
                         .overflow_y_scroll()
@@ -882,10 +1233,23 @@ impl Nexus {
                 .child(
                     div()
                         .id("relic-calculator-scroll")
-                        .when(!self.compact, |el| el.flex_1().overflow_y_scroll())
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .when(!self.compact, |el| el.flex_1().min_h_0())
                         .when(self.compact, |el| el.w_full())
                         .min_w_0()
-                        .child(tr(calc)),
+                        .child(setup.flex_shrink_0())
+                        .when(squad, |el| el.child(tabs.flex_shrink_0()))
+                        .child(
+                            div()
+                                .id("relic-analysis-scroll")
+                                .when(!self.compact, |el| {
+                                    el.flex_1().min_h_0().overflow_y_scroll()
+                                })
+                                .when(self.compact, |el| el.w_full())
+                                .child(analysis),
+                        ),
                 ),
         )
     }

@@ -1,9 +1,9 @@
 use crate::Nexus;
+use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
 use gpui::{Context, Div, ScrollHandle, Task, div, img, prelude::*, px, rgb, rgba};
 use nexus_data_sync::{Command, Event};
 use nexus_domain::catalog::{CatalogItem, CatalogStats};
-use nexus_glass::{button, panel};
 use std::{
     path::PathBuf,
     sync::mpsc::Receiver,
@@ -373,10 +373,13 @@ impl Nexus {
         cx.notify();
     }
     pub fn query_changed(&mut self, query: String, cx: &mut Context<Self>) {
-        self.leave_full();
         self.core.query = query;
         self.core.offset = 0;
-        self.navigate(1, cx);
+        if self.quick_search.is_none() {
+            self.leave_full();
+            self.navigate(1, cx);
+            self.navigation.focus_pending = false;
+        }
         // Invalidate outstanding results immediately, then debounce local SQLite only.
         self.core.generation += 1;
         self.core.pending = Some(cx.spawn(async move |this, cx| {
@@ -424,8 +427,10 @@ impl Nexus {
         let theme = nexus_glass::THEMES[self.theme];
         let mut content = panel(theme)
             .w_full()
+            .shadow_none()
+            .rounded(px(16.))
             .when(!self.compact, |el| el.h_full().min_h_0().overflow_hidden())
-            .gap_4()
+            .gap_3()
             .child(
                 div()
                     .flex()
@@ -433,7 +438,12 @@ impl Nexus {
                     .items_center()
                     .child(
                         div()
-                            .child(div().text_2xl().child(tr("Энциклопедия")))
+                            .child(
+                                div()
+                                    .text_2xl()
+                                    .line_height(gpui::px(32.))
+                                    .child(tr("Библиотека")),
+                            )
                             .child(div().text_sm().text_color(rgb(theme.muted)).child(tr(
                                 format!(
                                     "{} предметов · {}",
@@ -443,8 +453,9 @@ impl Nexus {
                             ))),
                     )
                     .child(
-                        button(theme, false)
+                        crate::library_ui::library_control(theme, false)
                             .id("sync-catalog")
+                            .text_xs()
                             .on_click(cx.listener(|this, _, _, cx| this.sync_catalog(cx)))
                             .child(tr(if self.core.syncing {
                                 "Обновление…"
@@ -454,64 +465,13 @@ impl Nexus {
                     ),
             )
             .child(self.library_toolbar(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        button(theme, self.core.filters_open)
-                            .id("library-filters")
-                            .text_xs()
-                            .child(tr(format!(
-                                "Категории · {} {}",
-                                if self.core.category.is_empty() {
-                                    "Все"
-                                } else {
-                                    category_name(&self.core.category)
-                                },
-                                if self.core.filters_open { "↑" } else { "↓" }
-                            )))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.core.filters_open = !this.core.filters_open;
-                                cx.notify();
-                            })),
-                    )
-                    .when(self.core.filters_open, |el| {
-                        el.child(
-                            button(theme, self.core.category.is_empty())
-                                .id("all-categories")
-                                .text_xs()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.core.filters_open = false;
-                                    this.core.category.clear();
-                                    this.core.offset = 0;
-                                    this.search_now(cx);
-                                }))
-                                .child(tr("Все")),
-                        )
-                        .children(
-                            self.core.stats.categories.iter().enumerate().map(
-                                |(index, (category, count))| {
-                                    let key = category.clone();
-                                    button(theme, self.core.category == *category)
-                                        .id(("category", index))
-                                        .text_xs()
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.core.filters_open = false;
-                                            this.core.category = key.clone();
-                                            this.core.offset = 0;
-                                            this.search_now(cx);
-                                        }))
-                                        .child(tr(format!("{} · {count}", category_name(category))))
-                                },
-                            ),
-                        )
-                    }),
-            );
-        content = content
             .child(self.library_shelves(cx))
-            .child(self.comparison_tray(cx));
+            .when(self.core.filters_open, |el| {
+                el.child(self.library_categories(cx))
+            });
+        if !self.comparison.selection.items().is_empty() || self.comparison.message.is_some() {
+            content = content.child(self.comparison_tray(cx));
+        }
         if self.core.syncing {
             content = content.child(
                 div()
@@ -573,7 +533,7 @@ impl Nexus {
         let details = if let Some(item) = &self.core.selected {
             self.item_card(item, false, cx)
         } else {
-            panel(theme).w_full().flex_shrink_0().child(div().text_lg().child(tr("Выбери предмет")))
+            panel(theme).w_full().flex_shrink_0().child(div().text_lg().line_height(gpui::px(24.)).child(tr("Выбери предмет")))
                 .child(div().text_sm().text_color(rgb(theme.muted)).child(tr("Характеристики, описание и рецепт появятся здесь. Поиск сверху работает локально, в том числе без интернета.")))
         };
         content.child(
@@ -609,46 +569,49 @@ impl Nexus {
     pub fn item_card(&self, item: &CatalogItem, full: bool, cx: &mut Context<Self>) -> Div {
         let theme = nexus_glass::THEMES[self.theme];
         let mut card = panel(theme)
-            .when(full, |card| card.w_full())
+            .when(full, |card| {
+                card.w_full().p_0().bg(rgba(0)).border_0().shadow_none()
+            })
             .when(!full && !self.compact, |card| card.w(px(340.)))
             .when(self.compact, |card| card.w_full())
             .flex_shrink_0()
-            .gap_3()
-            .child(
-                div()
-                    .text_xl()
-                    .text_color(rgb(theme.accent))
-                    .child(tr(name(item).to_owned())),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(theme.muted))
-                    .child(tr(item.name.clone())),
-            );
-        card = card.child(
-            div()
-                .text_xs()
-                .text_color(rgb(theme.muted))
-                .child(tr(category_name(&item.category).to_owned())),
-        );
-        if let Some(path) = &self.core.image {
+            .gap_3();
+        if !full {
+            card = card
+                .child(
+                    div()
+                        .text_xl()
+                        .line_height(gpui::px(28.))
+                        .text_color(rgb(theme.accent))
+                        .child(tr(name(item).to_owned())),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(theme.muted))
+                        .child(tr(item.name.clone())),
+                );
             card = card.child(
-                img(path.clone())
-                    .w_full()
-                    .h(px(if full { 160. } else { 120. }))
-                    .object_fit(gpui::ObjectFit::Contain),
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme.muted))
+                    .child(tr(category_name(&item.category).to_owned())),
             );
+            if let Some(path) = &self.core.image {
+                card = card.child(
+                    img(path.clone())
+                        .w_full()
+                        .h(px(if full { 160. } else { 120. }))
+                        .object_fit(gpui::ObjectFit::Contain),
+                );
+            }
         }
         let mut actions = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap_2()
-            .p_2()
-            .rounded_lg()
-            .border_1()
-            .border_color(rgba(theme.border))
+            .py_2()
             .child(self.library_favorite_button(item, "item-page-favorite".into(), cx));
         let compare_item = item.clone();
         actions = actions.child(
@@ -660,7 +623,7 @@ impl Nexus {
                 .border_l_1()
                 .border_color(rgba(theme.border))
                 .child(
-                    crate::library_ui::library_action(
+                    crate::library_ui::library_control(
                         theme,
                         self.comparison.selection.contains(&item.id),
                     )
@@ -674,15 +637,17 @@ impl Nexus {
                         this.toggle_compare(compare_item.clone(), cx)
                     })),
                 )
-                .child(
-                    crate::library_ui::library_action(theme, false)
-                        .id("item-card-open-comparison")
-                        .child(tr(format!(
-                            "Открыть сравнение · {} →",
-                            self.comparison.selection.items().len()
-                        )))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_comparison(cx))),
-                )
+                .when(!self.comparison.selection.items().is_empty(), |el| {
+                    el.child(
+                        crate::library_ui::library_control(theme, false)
+                            .id("item-card-open-comparison")
+                            .child(tr(format!(
+                                "Открыть сравнение · {} →",
+                                self.comparison.selection.items().len()
+                            )))
+                            .on_click(cx.listener(|this, _, _, cx| this.open_comparison(cx))),
+                    )
+                })
                 .when_some(self.comparison.message.clone(), |el, message| {
                     el.child(
                         div()
@@ -699,7 +664,7 @@ impl Nexus {
         {
             let id = item.id.clone();
             actions = actions.child(
-                crate::library_ui::library_action(theme, true)
+                crate::library_ui::library_control(theme, true)
                     .id("item-editor")
                     .child(tr("Создать свой билд →"))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -715,7 +680,7 @@ impl Nexus {
         };
         actions = actions
             .child(
-                crate::library_ui::library_action(theme, false)
+                crate::library_ui::library_control(theme, false)
                     .id("item-owned")
                     .text_xs()
                     .child(tr("В коллекцию →"))
@@ -724,8 +689,10 @@ impl Nexus {
                     ),
             )
             .child(
-                crate::library_ui::library_action(theme, false)
+                crate::library_ui::library_control(theme, false)
                     .id("item-goal")
+                    .bg(rgba((theme.accent << 8) | 0xff))
+                    .text_color(rgb(theme.background))
                     .text_xs()
                     .child(tr("Добавить в цели →"))
                     .on_click(
@@ -742,7 +709,7 @@ impl Nexus {
             let label = name(item).to_owned();
             let seconds = item.data["buildTime"].as_u64().unwrap_or(0);
             actions = actions.child(
-                crate::library_ui::library_action(theme, false)
+                crate::library_ui::library_control(theme, false)
                     .id("item-foundry")
                     .text_xs()
                     .child(tr("Запланировать в кузнице →"))
@@ -770,7 +737,7 @@ impl Nexus {
             let id = item.id.clone();
             let label = name(item).to_owned();
             actions = actions.child(
-                crate::library_ui::library_action(theme, false)
+                crate::library_ui::library_control(theme, false)
                     .id("item-builds")
                     .text_xs()
                     .child(tr("Билды сообщества →"))
@@ -785,7 +752,7 @@ impl Nexus {
         if !full {
             let id = item.id.clone();
             actions = actions.child(
-                crate::library_ui::library_action(theme, true)
+                crate::library_ui::library_control(theme, true)
                     .id("preview-full")
                     .child(tr("На весь экран →"))
                     .on_click(
@@ -796,7 +763,7 @@ impl Nexus {
         if item.category == "Relics" {
             let id = item.id.clone();
             actions = actions.child(
-                crate::library_ui::library_action(theme, true)
+                crate::library_ui::library_control(theme, true)
                     .id("item-relic-calculate")
                     .child(tr("Рассчитать эту реликвию →"))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -808,7 +775,7 @@ impl Nexus {
         if let Some(link) = &self.core.market_link {
             let item = link.clone();
             actions = actions.child(
-                crate::library_ui::library_action(theme, false)
+                crate::library_ui::library_control(theme, false)
                     .id("item-market")
                     .child(tr(format!(
                         "Market: {} →",
@@ -824,47 +791,56 @@ impl Nexus {
             card = card.child(self.acquisition_panel(item, true, cx));
         }
         if !full || self.core.detail_tab == 0 {
-            let description = if crate::i18n::is_english() || item.description_ru.is_empty() {
-                &item.description
+            if full {
+                card = card.child(self.item_overview(item));
             } else {
-                &item.description_ru
-            };
-            if !description.is_empty() {
-                card = card.child(div().text_sm().child(tr(clean(description))));
-            }
-            if let Some(passive) = item.data["_ru"]["passiveDescription"]
-                .as_str()
-                .or_else(|| item.data["passiveDescription"].as_str())
-            {
-                card = card
-                    .child(div().text_lg().child(tr("Пассивная способность")))
-                    .child(div().text_sm().child(tr(clean(passive))));
-            }
-            for (key, label) in [
-                ("type", "Тип"),
-                ("rarity", "Редкость"),
-                ("baseDrain", "Базовая вместимость"),
-                ("fusionLimit", "Максимальный ранг"),
-                ("polarity", "Полярность"),
-                ("masteryReq", "Ранг мастерства"),
-                ("health", "Здоровье"),
-                ("shield", "Щиты"),
-                ("armor", "Броня"),
-                ("power", "Энергия"),
-                ("sprintSpeed", "Скорость бега"),
-                ("criticalChance", "Критический шанс"),
-                ("criticalMultiplier", "Критический множитель"),
-                ("procChance", "Шанс статуса"),
-                ("fireRate", "Скорострельность"),
-                ("magazineSize", "Магазин"),
-                ("reloadTime", "Перезарядка, с"),
-                ("buildPrice", "Изготовление, кредиты"),
-                ("buildTime", "Изготовление, с"),
-                ("ducats", "Дукаты"),
-            ] {
-                if let Some(value) = item.data.get(key).filter(|v| !v.is_null()) {
-                    let value =
-                        if matches!(key, "criticalChance" | "procChance") && value.is_number() {
+                let description = if crate::i18n::is_english() || item.description_ru.is_empty() {
+                    &item.description
+                } else {
+                    &item.description_ru
+                };
+                if !description.is_empty() {
+                    card = card.child(div().text_sm().child(tr(clean(description))));
+                }
+                if let Some(passive) = item.data["_ru"]["passiveDescription"]
+                    .as_str()
+                    .or_else(|| item.data["passiveDescription"].as_str())
+                {
+                    card = card
+                        .child(
+                            div()
+                                .text_lg()
+                                .line_height(gpui::px(24.))
+                                .child(tr("Пассивная способность")),
+                        )
+                        .child(div().text_sm().child(tr(clean(passive))));
+                }
+                for (key, label) in [
+                    ("type", "Тип"),
+                    ("rarity", "Редкость"),
+                    ("baseDrain", "Базовая вместимость"),
+                    ("fusionLimit", "Максимальный ранг"),
+                    ("polarity", "Полярность"),
+                    ("masteryReq", "Ранг мастерства"),
+                    ("health", "Здоровье"),
+                    ("shield", "Щиты"),
+                    ("armor", "Броня"),
+                    ("power", "Энергия"),
+                    ("sprintSpeed", "Скорость бега"),
+                    ("criticalChance", "Критический шанс"),
+                    ("criticalMultiplier", "Критический множитель"),
+                    ("procChance", "Шанс статуса"),
+                    ("fireRate", "Скорострельность"),
+                    ("magazineSize", "Магазин"),
+                    ("reloadTime", "Перезарядка, с"),
+                    ("buildPrice", "Изготовление, кредиты"),
+                    ("buildTime", "Изготовление, с"),
+                    ("ducats", "Дукаты"),
+                ] {
+                    if let Some(value) = item.data.get(key).filter(|v| !v.is_null()) {
+                        let value = if matches!(key, "criticalChance" | "procChance")
+                            && value.is_number()
+                        {
                             format!("{:.1}%", value.as_f64().unwrap_or_default() * 100.)
                         } else {
                             value
@@ -872,51 +848,63 @@ impl Nexus {
                                 .map(str::to_owned)
                                 .unwrap_or_else(|| value.to_string())
                         };
+                        card = card.child(
+                            div()
+                                .flex()
+                                .justify_between()
+                                .gap_2()
+                                .text_sm()
+                                .child(tr(label))
+                                .child(tr(value)),
+                        );
+                    }
+                }
+                if let Some(tradable) = item.data["tradable"].as_bool() {
+                    card = card.child(div().text_sm().child(tr(if tradable {
+                        "Можно обменивать между игроками"
+                    } else {
+                        "Не обменивается между игроками"
+                    })));
+                }
+                if let Some(abilities) = item.data["abilities"].as_array() {
                     card = card.child(
                         div()
-                            .flex()
-                            .justify_between()
-                            .gap_2()
-                            .text_sm()
-                            .child(tr(label))
-                            .child(tr(value)),
+                            .text_lg()
+                            .line_height(gpui::px(24.))
+                            .child(tr("Способности")),
                     );
-                }
-            }
-            if let Some(tradable) = item.data["tradable"].as_bool() {
-                card = card.child(div().text_sm().child(tr(if tradable {
-                    "Можно обменивать между игроками"
-                } else {
-                    "Не обменивается между игроками"
-                })));
-            }
-            if let Some(abilities) = item.data["abilities"].as_array() {
-                card = card.child(div().text_lg().child(tr("Способности")));
-                for ability in abilities {
-                    let translation = item.data["_ru"]["abilities"].as_array().and_then(|list| {
-                        list.iter()
-                            .find(|ru| ru["abilityUniqueName"] == ability["uniqueName"])
-                    });
-                    let title = translation
-                        .and_then(|ru| ru["abilityName"].as_str())
-                        .or_else(|| ability["name"].as_str())
-                        .unwrap_or("Способность");
-                    let description = translation
-                        .and_then(|ru| ru["description"].as_str())
-                        .or_else(|| ability["description"].as_str())
-                        .unwrap_or_default();
-                    card = card
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(theme.accent))
-                                .child(tr(title.to_owned())),
-                        )
-                        .child(div().text_xs().child(tr(clean(description))));
+                    for ability in abilities {
+                        let translation =
+                            item.data["_ru"]["abilities"].as_array().and_then(|list| {
+                                list.iter()
+                                    .find(|ru| ru["abilityUniqueName"] == ability["uniqueName"])
+                            });
+                        let title = translation
+                            .and_then(|ru| ru["abilityName"].as_str())
+                            .or_else(|| ability["name"].as_str())
+                            .unwrap_or("Способность");
+                        let description = translation
+                            .and_then(|ru| ru["description"].as_str())
+                            .or_else(|| ability["description"].as_str())
+                            .unwrap_or_default();
+                        card = card
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgb(theme.accent))
+                                    .child(tr(title.to_owned())),
+                            )
+                            .child(div().text_xs().child(tr(clean(description))));
+                    }
                 }
             }
             if let Some(damage) = item.data["damage"].as_object() {
-                card = card.child(div().text_lg().child(tr("Базовый урон")));
+                card = card.child(
+                    div()
+                        .text_lg()
+                        .line_height(gpui::px(24.))
+                        .child(tr("Базовый урон")),
+                );
                 for (key, value) in damage
                     .iter()
                     .filter(|(_, v)| v.as_f64().is_some_and(|n| n > 0.))
@@ -932,7 +920,12 @@ impl Nexus {
                 .as_array()
                 .or_else(|| item.data["levelStats"].as_array());
             if let Some(ranks) = ranks.filter(|r| !r.is_empty()) {
-                card = card.child(div().text_lg().child(tr("Эффекты по рангам")));
+                card = card.child(
+                    div()
+                        .text_lg()
+                        .line_height(gpui::px(24.))
+                        .child(tr("Эффекты по рангам")),
+                );
                 for (rank, effects) in ranks.iter().enumerate() {
                     if let Some(stats) = effects["stats"].as_array() {
                         let text = stats
@@ -947,7 +940,12 @@ impl Nexus {
                 }
             }
             if let Some(rewards) = item.data["rewards"].as_array() {
-                card = card.child(div().text_lg().child(tr("Награды реликвии")));
+                card = card.child(
+                    div()
+                        .text_lg()
+                        .line_height(gpui::px(24.))
+                        .child(tr("Награды реликвии")),
+                );
                 for reward in rewards {
                     let title = reward["item"]["name"].as_str().unwrap_or("Награда");
                     let chance = reward["chance"].as_f64().unwrap_or_default();
@@ -956,7 +954,12 @@ impl Nexus {
             }
         }
         if full && self.core.detail_tab == 2 {
-            card = card.child(div().text_lg().child(tr("Изготовление")));
+            card = card.child(
+                div()
+                    .text_lg()
+                    .line_height(gpui::px(24.))
+                    .child(tr("Изготовление")),
+            );
             card = card.child(div().text_sm().child(tr(format!(
                     "Кредиты: {} · время: {} с",
                     item.data["buildPrice"]
@@ -969,7 +972,12 @@ impl Nexus {
                         .unwrap_or_else(|| "неизвестно".into())
                 ))));
             if let Some(components) = item.data["components"].as_array().filter(|c| !c.is_empty()) {
-                card = card.child(div().text_lg().child(tr("Рецепт · компоненты")));
+                card = card.child(
+                    div()
+                        .text_lg()
+                        .line_height(gpui::px(24.))
+                        .child(tr("Рецепт · компоненты")),
+                );
                 for (index, component) in components.iter().enumerate() {
                     if let Some(id) = component["uniqueName"].as_str() {
                         let id = id.to_owned();

@@ -1,8 +1,9 @@
 use crate::Nexus;
+use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
 use gpui::{Context, Div, PathPromptOptions, div, prelude::*, rgb};
 use nexus_data_sync::profile::ProfileCommand;
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 impl Nexus {
     pub(crate) fn choose_import(&mut self, cx: &mut Context<Self>) {
         if self.profile.busy {
@@ -82,8 +83,8 @@ impl Nexus {
     pub(crate) fn import_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let p = self.profile.import_preview.as_ref().unwrap();
-        let mut root=panel(t).w_full().h_full().min_h_0().gap_3()
-            .child(div().text_2xl().child(tr("Предпросмотр импорта")))
+        let mut root=crate::design_ui::page(t).w_full().h_full().min_h_0().gap_3()
+            .child(div().text_2xl().line_height(gpui::px(32.)).child(tr("Предпросмотр импорта")))
             .child(div().text_xs().text_color(rgb(t.muted)).child(tr(p.source.clone())))
             .child(tr(format!("Новых: {} · изменённых: {} · без изменений: {} · остаются вне файла: {}",p.added,p.changed,p.unchanged,p.untouched)))
             .child(tr(format!("Целей добавится: {} · совпадающих целей пропущено: {}",p.new_goals,p.skipped_goals)))

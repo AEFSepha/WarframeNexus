@@ -1,10 +1,11 @@
+use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
 use crate::{
     Nexus,
     updates::{self, Available, Ready},
 };
 use gpui::{Context, Div, PathPromptOptions, div, prelude::*, rgb};
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 use std::{
     sync::{
         Arc,
@@ -332,16 +333,21 @@ impl Nexus {
             .items_center()
             .p_5()
             .gap_4()
-            .font_family("Segoe UI")
+            .font_family(self.preview_font_family())
             .bg(rgb(t.background))
             .text_color(rgb(t.foreground))
-            .child(div().text_2xl().child(tr("Готовим обновление Nexus")))
+            .child(
+                div()
+                    .text_2xl()
+                    .line_height(gpui::px(32.))
+                    .child(tr("Готовим обновление Nexus")),
+            )
             .child(tr("Сохраняем твои данные и открываем установщик…"))
     }
     pub(crate) fn updates_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let busy = self.updates.busy;
-        let mut view=panel(t).w_full().gap_3().child(div().text_lg().child(tr("Обновления приложения")))
+        let mut view=panel(t).w_full().gap_3().child(div().text_lg().line_height(gpui::px(24.)).child(tr("Обновления приложения")))
             .child(div().text_sm().text_color(rgb(t.muted)).child(tr(format!("Warframe Nexus {} · Windows x64",updates::CURRENT))))
             .child(div().text_sm().child(tr(if self.updates.repository.is_empty(){"Источник обновлений пока не подключён. Его можно указать после создания репозитория.".to_owned()}else{self.updates.status.clone()})))
             .child(tr(self.update_source_input.clone()))

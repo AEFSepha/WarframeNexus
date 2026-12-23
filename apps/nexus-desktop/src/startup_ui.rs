@@ -1,11 +1,12 @@
 use crate::Nexus;
+use crate::design_ui::button;
 use crate::i18n::child as tr;
 use gpui::{
     Animation, AnimationExt, Context, Div, PathBuilder, Window, canvas, div, point, prelude::*, px,
     rgb, rgba,
 };
 use nexus_data_sync::startup::StartupEvent;
-use nexus_glass::{THEMES, Theme, button};
+use nexus_glass::{THEMES, Theme};
 use std::time::{Duration, Instant};
 
 pub(crate) struct StartupState {
@@ -250,7 +251,7 @@ impl Nexus {
             .flex()
             .flex_col()
             .p_5()
-            .font_family("Segoe UI")
+            .font_family(self.preview_font_family())
             .text_color(rgb(t.foreground))
             .bg(rgba((t.background << 8) | 0xff))
             .child(
@@ -380,6 +381,7 @@ impl Nexus {
                             .child(
                                 div()
                                     .text_2xl()
+                                    .line_height(gpui::px(32.))
                                     .text_color(rgb(t.accent))
                                     .child(tr(format!("{percent}%"))),
                             )

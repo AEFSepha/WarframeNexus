@@ -137,6 +137,60 @@ pub fn parse_world(bytes: &[u8]) -> Result<Value> {
     );
     Ok(v)
 }
+fn localized_market_name(item: &MarketItem) -> Option<String> {
+    item.i18n["ru"]["name"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .filter(|s| s.chars().any(|c| ('\u{0400}'..='\u{04ff}').contains(&c)))
+        .map(str::to_owned)
+}
+
+fn collect_world_labels(
+    value: &Value,
+    nodes: &mut std::collections::BTreeSet<String>,
+    rewards: &mut std::collections::BTreeMap<String, String>,
+    unkeyed: &mut std::collections::BTreeSet<String>,
+) {
+    match value {
+        Value::Array(values) => {
+            for value in values {
+                collect_world_labels(value, nodes, rewards, unkeyed);
+            }
+        }
+        Value::Object(object) => {
+            if let Some(node) = value["node"].as_str().filter(|s| !s.is_empty()) {
+                nodes.insert(node.to_owned());
+            }
+            if let Some(counted) = value["countedItems"].as_array() {
+                for item in counted {
+                    if let Some(name) = item["type"].as_str().filter(|s| !s.is_empty()) {
+                        if let Some(id) = item["uniqueName"].as_str().filter(|s| !s.is_empty()) {
+                            rewards.insert(id.to_owned(), name.to_owned());
+                        } else {
+                            unkeyed.insert(name.to_owned());
+                        }
+                    }
+                }
+            }
+            // Some reward payloads omit countedItems entirely.
+            if object.contains_key("countedItems") || object.contains_key("credits") {
+                for name in value["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    unkeyed.insert(name.to_owned());
+                }
+            }
+            for child in object.values() {
+                collect_world_labels(child, nodes, rewards, unkeyed);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn http_error_status(error: &anyhow::Error) -> Option<u16> {
     error.chain().find_map(|cause| {
         cause
@@ -167,6 +221,183 @@ impl Service {
             price_generation: Arc::default(),
         }
     }
+    /// Attach local translated names to a presentation-only world snapshot. Raw cached/API
+    /// values and stable identifiers remain intact for image lookups and future language changes.
+    async fn localized_world(
+        &self,
+        mut snapshot: Snapshot<Value>,
+        language: &str,
+    ) -> Snapshot<Value> {
+        if language != "ru" {
+            return snapshot;
+        }
+        let mut nodes = std::collections::BTreeSet::new();
+        let mut rewards = std::collections::BTreeMap::new();
+        let mut unkeyed = std::collections::BTreeSet::new();
+        for section in [
+            "fissures",
+            "invasions",
+            "sortie",
+            "archonHunt",
+            "arbitration",
+            "alerts",
+        ] {
+            collect_world_labels(
+                &snapshot.data[section],
+                &mut nodes,
+                &mut rewards,
+                &mut unkeyed,
+            );
+        }
+        let mut localized_nodes = std::collections::BTreeMap::new();
+        for node in nodes {
+            if let Some(name) = self.world_node_ru(&node).await {
+                localized_nodes.insert(node, name);
+            }
+        }
+        let mut localized_rewards = std::collections::BTreeMap::new();
+        for (id, name) in rewards {
+            if let Some(localized) = self.world_reward_ru(&id, &name).await {
+                localized_rewards.insert(id, localized);
+            }
+        }
+        let mut localized_unkeyed = std::collections::BTreeMap::new();
+        for name in unkeyed {
+            if let Some(localized) = self.world_named_reward_ru(&name).await {
+                localized_unkeyed.insert(name, localized);
+            }
+        }
+        snapshot.data["_nexus_ru_nodes"] = serde_json::json!(localized_nodes);
+        snapshot.data["_nexus_ru_rewards"] = serde_json::json!(localized_rewards);
+        snapshot.data["_nexus_ru_named_rewards"] = serde_json::json!(localized_unkeyed);
+        snapshot
+    }
+
+    async fn world_node_ru(&self, source: &str) -> Option<String> {
+        let (name, system) = source
+            .strip_suffix(')')
+            .and_then(|s| s.rsplit_once(" ("))
+            .map_or((source, None), |(name, system)| (name, Some(system)));
+        let node = if name.starts_with("SolNode") || name.starts_with("TauNode") {
+            self.db
+                .item(name)
+                .await
+                .ok()
+                .filter(|item| item.category == "Node")?
+        } else {
+            let matches: Vec<_> = self
+                .db
+                .search(name, "Node", 0)
+                .await
+                .ok()?
+                .into_iter()
+                .filter(|item| {
+                    (item.name.eq_ignore_ascii_case(name)
+                        || item.name_ru.eq_ignore_ascii_case(name))
+                        && system.is_none_or(|system| {
+                            item.data["systemName"]
+                                .as_str()
+                                .is_some_and(|s| s.eq_ignore_ascii_case(system))
+                                || item.data["_ru"]["systemName"]
+                                    .as_str()
+                                    .is_some_and(|s| s.eq_ignore_ascii_case(system))
+                        })
+                })
+                .collect();
+            if matches.len() != 1 {
+                return None;
+            }
+            matches.into_iter().next()?
+        };
+        let name = (!node.name_ru.trim().is_empty()).then_some(node.name_ru.as_str())?;
+        let system_ru = node.data["_ru"]["systemName"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty());
+        match system_ru {
+            Some(system) => Some(format!("{name} ({system})")),
+            None if system.is_none() => Some(name.to_owned()),
+            None => None,
+        }
+    }
+
+    async fn world_reward_ru(&self, id: &str, source: &str) -> Option<String> {
+        // Market's gameRef identifies full component names; a catalog item alone may say
+        // only "Stock" or "Blueprint", which would lose the weapon name.
+        if let Ok(Some(market)) = self.db.market_by_game_ref(id).await {
+            if let Some(name) = localized_market_name(&market) {
+                return Some(name);
+            }
+        }
+        if let Ok(item) = self.db.item(id).await {
+            let localized = item.name_ru.trim();
+            if !localized.is_empty() {
+                // A verified, exact game ID is authoritative even when the API uses an
+                // internal alias (e.g. Forma Umbra or Tau Fornax Resource Chips). Only
+                // generic component names need the full Market/parent-name safeguard.
+                if item.category != "Components" || item.name.eq_ignore_ascii_case(source) {
+                    return Some(localized.to_owned());
+                }
+                // Compose from a verified unique weapon parent only when the source includes
+                // that parent's exact English name and the exact localized component name.
+                if let Some(parents) = item.data["parentUniqueNames"].as_array() {
+                    let mut matches = Vec::new();
+                    for parent in parents.iter().filter_map(Value::as_str) {
+                        if let Ok(parent) = self.db.item(parent).await {
+                            let expected = format!("{} {}", parent.name, item.name);
+                            if expected.eq_ignore_ascii_case(source)
+                                && !parent.name_ru.trim().is_empty()
+                            {
+                                matches.push(format!("{}: {}", parent.name_ru, localized));
+                            }
+                        }
+                    }
+                    matches.sort();
+                    matches.dedup();
+                    if matches.len() == 1 {
+                        return matches.pop();
+                    }
+                }
+            }
+        }
+        self.world_named_reward_ru(source).await
+    }
+
+    async fn world_named_reward_ru(&self, source: &str) -> Option<String> {
+        // For payloads without a gameRef, require a unique exact English-name match.
+        let mut names: Vec<_> = self
+            .db
+            .market_search(source, 0)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .filter(|item| {
+                item.i18n["en"]["name"]
+                    .as_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(source))
+            })
+            .filter_map(localized_market_name)
+            .collect();
+        names.sort();
+        names.dedup();
+        if names.len() == 1 {
+            return names.pop();
+        }
+        let mut names: Vec<_> = self
+            .db
+            .search(source, "", 0)
+            .await
+            .ok()?
+            .into_iter()
+            .filter(|item| {
+                item.name.eq_ignore_ascii_case(source) && !item.name_ru.trim().is_empty()
+            })
+            .map(|item| item.name_ru)
+            .collect();
+        names.sort();
+        names.dedup();
+        if names.len() == 1 { names.pop() } else { None }
+    }
+
     pub async fn handle(&self, command: LiveCommand, events: mpsc::Sender<Event>) {
         if let LiveCommand::RewardPrices {
             generation,
@@ -298,7 +529,7 @@ impl Service {
                     if let Some(old) = &old {
                         emit(LiveEvent::World {
                             language,
-                            snapshot: old.clone(),
+                            snapshot: self.localized_world(old.clone(), language).await,
                             refreshing: refresh,
                         });
                     }
@@ -319,7 +550,7 @@ impl Service {
                         self.db.cache(key, &snapshot).await?;
                         emit(LiveEvent::World {
                             language,
-                            snapshot,
+                            snapshot: self.localized_world(snapshot, language).await,
                             refreshing: false,
                         });
                     }

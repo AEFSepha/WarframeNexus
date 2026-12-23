@@ -1,8 +1,9 @@
 use crate::Nexus;
+use crate::design_ui::panel;
 use crate::i18n::child as tr;
 use gpui::{Context, Div, Pixels, Point, ScrollHandle, div, prelude::*, rgb};
 use nexus_domain::{catalog::CatalogItem, live::MarketItem};
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 use std::path::PathBuf;
 
 // Session history only: navigating never restores inventory or edits to a build.
@@ -40,6 +41,7 @@ impl<T> History<T> {
 #[derive(Default)]
 pub struct Navigation {
     history: History<Route>,
+    library_resume: Option<Route>,
     replaying: bool,
     pub editor_replay: bool,
     pub focus_pending: bool,
@@ -240,7 +242,25 @@ impl Nexus {
         self.transition += 1;
         cx.notify();
     }
+    pub fn navigate_sidebar(&mut self, section: usize, cx: &mut Context<Self>) {
+        if section == 1 {
+            // Re-selecting Library is a resume, not an implicit back action.
+            if self.section == 1 {
+                return;
+            }
+            if let Some(route) = self.navigation.library_resume.take() {
+                self.remember_navigation();
+                self.restore_route(route, cx);
+                return;
+            }
+        }
+        self.navigate(section, cx);
+    }
+
     pub fn navigate(&mut self, section: usize, cx: &mut Context<Self>) {
+        if !self.navigation.replaying && self.section == 1 && section != 1 {
+            self.navigation.library_resume = Some(self.route());
+        }
         if self.section != section || self.core.full_page || self.comparison.open {
             self.remember_navigation();
         }
@@ -251,7 +271,7 @@ impl Nexus {
             self.transition += 1;
         }
         match section {
-            5 | 6 => self.profile_load(cx),
+            5 | 6 | crate::FOUNDRY_SECTION => self.profile_load(cx),
             7 => self.builds_load(false, cx),
             8 if !self.editor.active => self.editor_library(cx),
             2 => {
@@ -288,44 +308,27 @@ impl Nexus {
         let mut root = div().flex().flex_col().h_full().min_h_0().gap_3().child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap_4()
+                .gap_3()
                 .child(
-                    button(t, false)
+                    crate::library_ui::library_control(t, false)
                         .id("item-back")
-                        .child(tr("← Назад"))
+                        .child(crate::library_ui::library_icon("\u{e72b}"))
+                        .child(tr("Назад"))
                         .on_click(cx.listener(|this, _, _, cx| this.back_item(cx))),
                 )
                 .child(
                     div()
-                        .text_sm()
+                        .text_xs()
                         .text_color(rgb(t.muted))
-                        .child(tr("Энциклопедия · полная карточка")),
+                        .child(tr("Библиотека / Предмет")),
                 ),
         );
-        root = root.child(
-            div().flex().flex_wrap().gap_2().children(
-                [
-                    "Характеристики",
-                    "Где добыть",
-                    "Рецепт",
-                    "Билды",
-                    "Источник",
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(tab, label)| {
-                    button(t, self.core.detail_tab == tab)
-                        .id(("item-tab", tab))
-                        .child(tr(label))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.core.detail_tab = tab;
-                            this.core.full_scroll.set_offset(Default::default());
-                            cx.notify();
-                        }))
-                }),
-            ),
-        );
+        if let Some(item) = &self.core.selected {
+            root = root.child(self.item_page_hero(item));
+        }
+        root = root.child(self.item_page_tabs(cx));
         let body = if let Some(item) = &self.core.selected {
             self.item_card(item, true, cx)
         } else {

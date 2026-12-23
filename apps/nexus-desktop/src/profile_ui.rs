@@ -1,3 +1,4 @@
+use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
 use crate::{Nexus, core_ui::category_name};
 use gpui::{Context, Div, div, prelude::*, px, rgb};
@@ -10,7 +11,7 @@ use nexus_domain::{
     catalog::normalize,
     profile::{Goal, Identity, Owned, ProfileView},
 };
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 pub struct ProfileState {
     pub view: Option<ProfileView>,
     pub generation: u64,
@@ -22,6 +23,9 @@ pub struct ProfileState {
     pub query: String,
     pub offset: usize,
     pub only_missing: bool,
+    pub tools_open: bool,
+    pub collection_tab: usize,
+    pub planner_goal: Option<i64>,
     pub import_preview: Option<Box<nexus_data_sync::profile_transfer::ImportPreview>>,
     pub import_offset: usize,
     pub exported_path: Option<std::path::PathBuf>,
@@ -39,6 +43,9 @@ impl Default for ProfileState {
             query: String::new(),
             offset: 0,
             only_missing: true,
+            tools_open: false,
+            collection_tab: 0,
+            planner_goal: None,
             import_preview: None,
             import_offset: 0,
             exported_path: None,
@@ -224,86 +231,105 @@ impl Nexus {
     }
     fn profile_header(&self, title: &str, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let mut h = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .child(div().text_2xl().child(tr(title.to_owned())))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                button(t, false)
-                                    .id("profile-refresh")
-                                    .text_xs()
-                                    .child(tr(if self.profile.busy {
-                                        "Обработка…"
-                                    } else {
-                                        "Обновить"
-                                    }))
-                                    .on_click(cx.listener(|this, _, _, cx| this.profile_load(cx))),
-                            )
-                            .child(
-                                button(t, false)
-                                    .id("profile-export")
-                                    .text_xs()
-                                    .child(tr("Резервная копия JSON"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if !this.profile.busy {
-                                            this.profile.generation += 1;
-                                            this.profile.busy = true;
-                                            this.profile_send(
-                                                ProfileCommand::Export {
-                                                    generation: this.profile.generation,
-                                                },
-                                                cx,
-                                            );
-                                        }
-                                    })),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .child(tr(self.profile.status.clone())),
-            );
-        h = h.child(
+        let mut h = div().flex().flex_col().gap_2().child(
             div()
                 .flex()
-                .gap_2()
                 .flex_wrap()
+                .gap_3()
+                .items_center()
+                .justify_between()
                 .child(
-                    button(t, false)
-                        .id("profile-import")
-                        .text_xs()
-                        .child(tr("Импорт CSV / JSON…"))
-                        .on_click(cx.listener(|this, _, _, cx| this.choose_import(cx))),
+                    div()
+                        .text_2xl()
+                        .line_height(px(32.))
+                        .child(tr(title.to_owned())),
                 )
                 .child(
-                    button(t, false)
-                        .id("profile-csv")
-                        .text_xs()
-                        .child(tr("Экспорт CSV"))
-                        .on_click(cx.listener(|this, _, _, cx| this.export_csv(cx))),
-                )
-                .when_some(self.profile.exported_path.clone(), |r, path| {
-                    r.child(
-                        button(t, false)
-                            .id("profile-reveal")
-                            .text_xs()
-                            .child(tr("Показать файл →"))
-                            .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&path))),
-                    )
-                }),
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            button(t, false)
+                                .id("profile-refresh")
+                                .text_xs()
+                                .child(tr(if self.profile.busy {
+                                    "Обработка…"
+                                } else {
+                                    "Обновить"
+                                }))
+                                .on_click(cx.listener(|this, _, _, cx| this.profile_load(cx))),
+                        )
+                        .child(
+                            button(t, self.profile.tools_open)
+                                .id("profile-tools")
+                                .text_xs()
+                                .child(tr("Управление данными"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.profile.tools_open = !this.profile.tools_open;
+                                    cx.notify();
+                                })),
+                        ),
+                ),
         );
+        h = h.child(
+            div()
+                .text_xs()
+                .text_color(rgb(t.muted))
+                .child(tr(self.profile.status.clone())),
+        );
+        if self.profile.tools_open {
+            h = h.child(
+                panel(t).p_3().gap_2().child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            button(t, false)
+                                .id("profile-import")
+                                .text_xs()
+                                .child(tr("Импорт CSV / JSON…"))
+                                .on_click(cx.listener(|this, _, _, cx| this.choose_import(cx))),
+                        )
+                        .child(
+                            button(t, false)
+                                .id("profile-csv")
+                                .text_xs()
+                                .child(tr("Экспорт CSV"))
+                                .on_click(cx.listener(|this, _, _, cx| this.export_csv(cx))),
+                        )
+                        .child(
+                            button(t, false)
+                                .id("profile-export")
+                                .text_xs()
+                                .child(tr("Резервная копия JSON"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if !this.profile.busy {
+                                        this.profile.generation += 1;
+                                        this.profile.busy = true;
+                                        this.profile_send(
+                                            ProfileCommand::Export {
+                                                generation: this.profile.generation,
+                                            },
+                                            cx,
+                                        );
+                                    }
+                                })),
+                        )
+                        .when_some(self.profile.exported_path.clone(), |r, path| {
+                            r.child(
+                                button(t, false)
+                                    .id("profile-reveal")
+                                    .text_xs()
+                                    .child(tr("Показать файл →"))
+                                    .on_click(
+                                        cx.listener(move |_, _, _, cx| cx.reveal_path(&path)),
+                                    ),
+                            )
+                        }),
+                ),
+            );
+        }
         if let Some(e) = &self.profile.error {
             h = h.child(
                 div()
@@ -322,20 +348,22 @@ impl Nexus {
             return self.mastery_view(cx);
         }
         let t = THEMES[self.theme];
-        let mut root = panel(t)
+        let mut root = crate::design_ui::page(t)
             .w_full()
-            .h_full()
-            .min_h_0()
+            .when(!self.compact, |el| el.h_full().min_h_0())
             .gap_3()
-            .child(self.profile_header("Коллекция · ручной учёт", cx));
-        root = root
+            .child(self.profile_header("Коллекция", cx));
+        let toolbar = div()
+            .flex()
+            .flex_col()
+            .gap_3()
             .child(
                 div()
                     .flex()
                     .gap_2()
                     .flex_wrap()
                     .child(
-                        button(t, true)
+                        crate::design_ui::primary(t)
                             .id("collection-add")
                             .text_xs()
                             .child(tr("Добавить из энциклопедии →"))
@@ -367,36 +395,41 @@ impl Nexus {
             );
         let mut list = div().flex().flex_col().gap_2();
         if let Some(view) = &self.profile.view {
-            let mastered = view
-                .profile
-                .inventory
-                .iter()
-                .filter(|i| i.mastered)
-                .map(|i| &i.item_id)
-                .collect::<std::collections::BTreeSet<_>>()
-                .len();
             root = root.child(
-                panel(t)
-                    .p_3()
-                    .child(div().text_lg().child(tr(format!(
-                        "{} записей · {} освоенных вариантов",
-                        view.profile.inventory.len(),
-                        mastered
-                    ))))
-                    .child(div().text_sm().child(tr(format!(
-                            "Активных целей: {} · выбери запись для изменения количества и статуса",
-                            view.profile
-                                .goals
-                                .iter()
-                                .filter(|g| g.active && !g.completed)
-                                .count()
-                        )))),
+                div()
+                    .grid()
+                    .grid_cols(3)
+                    .gap_3()
+                    .child(crate::design_ui::metric(
+                        t,
+                        "Записей в коллекции",
+                        view.profile.inventory.len().to_string(),
+                    ))
+                    .child(crate::design_ui::metric(
+                        t,
+                        "Недостающих предметов",
+                        view.plan.missing.len().to_string(),
+                    ))
+                    .child(crate::design_ui::metric(
+                        t,
+                        "Активных целей",
+                        view.profile
+                            .goals
+                            .iter()
+                            .filter(|g| g.active && !g.completed)
+                            .count()
+                            .to_string(),
+                    )),
             );
             let tokens = normalize(&self.profile.query);
             let records = view
                 .profile
                 .inventory
                 .iter()
+                .filter(|i| {
+                    self.profile.collection_tab != 2
+                        || view.plan.reserved.get(&i.item_id).copied().unwrap_or(0) > 0
+                })
                 .filter(|i| {
                     let name = view
                         .profile
@@ -409,113 +442,175 @@ impl Nexus {
                     tokens.split_whitespace().all(|w| text.contains(w))
                 })
                 .collect::<Vec<_>>();
-            if records.is_empty() {
-                list = list.child(tr(
-                    "Пока нет записей. Открой предмет в энциклопедии и нажми «В коллекцию». ",
-                ));
-            }
-            for (index, owned) in records
-                .iter()
-                .skip(self.profile.offset)
-                .take(48)
-                .enumerate()
-            {
-                let identity = view
-                    .profile
-                    .identities
+            if self.profile.collection_tab == 1 {
+                list = self.collection_missing_list(cx);
+            } else {
+                if records.is_empty() {
+                    list = list.child(tr(if self.profile.query.is_empty() {
+                        "Здесь пока нет записей. Добавь предмет из библиотеки."
+                    } else {
+                        "По этому запросу ничего не найдено"
+                    }));
+                }
+                for (index, owned) in records
                     .iter()
-                    .find(|n| n.id == owned.item_id)
-                    .cloned()
-                    .unwrap_or(Identity {
-                        id: owned.item_id.clone(),
-                        name: owned.item_id.clone(),
-                        category: String::new(),
-                    });
-                let label = identity.name.clone();
-                let owned = (*owned).clone();
-                let selected = self
-                    .profile
-                    .editing
-                    .as_ref()
-                    .is_some_and(|(_, v)| v.item_id == owned.item_id && v.rank == owned.rank);
-                list = list.child(
-                    button(t, selected)
-                        .id(("owned", index))
-                        .active(|style| style.opacity(0.72))
-                        .w_full()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap_3()
-                        .child(tr(self.item_image(&owned.item_id, 48.)))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w_0()
-                                .child(tr(label))
-                                .child(div().text_xs().text_color(rgb(t.muted)).child(tr(
-                                    format!(
-                                        "×{} · ранг {}{}{}",
-                                        owned.quantity,
-                                        owned.rank,
-                                        if owned.mastered {
-                                            " · освоен"
-                                        } else {
-                                            ""
-                                        },
-                                        if owned.locked {
-                                            " · заблокирован"
-                                        } else {
-                                            ""
+                    .skip(self.profile.offset)
+                    .take(48)
+                    .enumerate()
+                {
+                    let identity = view
+                        .profile
+                        .identities
+                        .iter()
+                        .find(|n| n.id == owned.item_id)
+                        .cloned()
+                        .unwrap_or(Identity {
+                            id: owned.item_id.clone(),
+                            name: owned.item_id.clone(),
+                            category: String::new(),
+                        });
+                    let label = identity.name.clone();
+                    let owned = (*owned).clone();
+                    let mut incremented = owned.clone();
+                    incremented.quantity = incremented
+                        .quantity
+                        .saturating_add(1)
+                        .min(1_000_000_000_000);
+                    let increment_identity = identity.clone();
+                    let selected =
+                        self.profile.editing.as_ref().is_some_and(|(_, v)| {
+                            v.item_id == owned.item_id && v.rank == owned.rank
+                        });
+                    list = list.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                button(t, selected)
+                                    .id(("owned", index))
+                                    .flex_1()
+                                    .min_w_0()
+                                    .active(|style| style.opacity(0.72))
+                                    .w_full()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(tr(self.item_image(&owned.item_id, 48.)))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(div().line_clamp(2).child(tr(label)))
+                                            .child(div().text_xs().text_color(rgb(t.muted)).child(
+                                                tr(format!(
+                                                    "×{} · ранг {}{}{}",
+                                                    owned.quantity,
+                                                    owned.rank,
+                                                    if owned.mastered {
+                                                        " · освоен"
+                                                    } else {
+                                                        ""
+                                                    },
+                                                    if owned.locked {
+                                                        " · заблокирован"
+                                                    } else {
+                                                        ""
+                                                    }
+                                                )),
+                                            )),
+                                    )
+                                    .child(div().text_xs().text_color(rgb(t.muted)).child(tr(
+                                        format!("Резерв {} · свободно {}",
+                            view.plan.reserved.get(&owned.item_id).copied().unwrap_or(0),
+                            view.plan.free.get(&owned.item_id).copied().unwrap_or(0)),
+                                    )))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.edit_owned(identity.clone(), owned.clone(), cx)
+                                    })),
+                            )
+                            .child(
+                                button(t, false)
+                                    .id(("owned-quick-add", index))
+                                    .w(px(36.))
+                                    .px_0()
+                                    .flex()
+                                    .justify_center()
+                                    .child("+1")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.profile.busy {
+                                            return;
                                         }
-                                    ),
-                                ))),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.edit_owned(identity.clone(), owned.clone(), cx)
-                        })),
+                                        this.edit_owned(
+                                            increment_identity.clone(),
+                                            incremented.clone(),
+                                            cx,
+                                        );
+                                        this.profile_change(
+                                            ProfileChange::Save {
+                                                owned: incremented.clone(),
+                                                identity: increment_identity.clone(),
+                                            },
+                                            cx,
+                                        );
+                                    })),
+                            ),
+                    );
+                }
+                list = list.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .when(self.profile.offset > 0, |r| {
+                            r.child(button(t, false).id("owned-prev").child(tr("←")).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.profile.offset = this.profile.offset.saturating_sub(48);
+                                    cx.notify();
+                                }),
+                            ))
+                        })
+                        .child(tr(format!("{}", self.profile.offset / 48 + 1)))
+                        .when(records.len() > self.profile.offset + 48, |r| {
+                            r.child(button(t, false).id("owned-next").child(tr("→")).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.profile.offset += 48;
+                                    cx.notify();
+                                }),
+                            ))
+                        }),
                 );
             }
-            list = list.child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .when(self.profile.offset > 0, |r| {
-                        r.child(button(t, false).id("owned-prev").child(tr("←")).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.profile.offset = this.profile.offset.saturating_sub(48);
-                                cx.notify();
-                            }),
-                        ))
-                    })
-                    .child(tr(format!("{}", self.profile.offset / 48 + 1)))
-                    .when(records.len() > self.profile.offset + 48, |r| {
-                        r.child(button(t, false).id("owned-next").child(tr("→")).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.profile.offset += 48;
-                                cx.notify();
-                            }),
-                        ))
-                    }),
-            );
         }
         let mut editor = div().flex().flex_col().gap_3();
         if let Some((identity, owned)) = &self.profile.editing {
-            editor = editor
-                .child(
-                    div()
-                        .text_lg()
-                        .text_color(rgb(t.accent))
-                        .child(tr(identity.name.clone())),
-                )
-                .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
-                    "{} · {}",
-                    category_name(&identity.category),
-                    identity.id
-                ))));
+            editor = editor.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(self.item_image(&identity.id, 48.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .line_height(px(24.))
+                                    .child(tr(identity.name.clone())),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(t.muted))
+                                    .child(tr(category_name(&identity.category).to_owned())),
+                            ),
+                    ),
+            );
             for (index, label) in [
                 "Количество",
                 "Ранг · отдельная запись для каждого ранга",
@@ -575,7 +670,7 @@ impl Nexus {
                     ),
             );
             editor=editor.child(button(t,false).id("owned-build-status").text_xs().child(tr(format!("Состояние: {}",match owned.build_status.as_str() {"building"=>"изготавливается","ready"=>"готово",_=>"в наличии"}))).on_click(cx.listener(|this,_,_,cx| {if let Some((_,v))=&mut this.profile.editing {v.build_status=match v.build_status.as_str(){"none"=>"building","building"=>"ready",_=>"none"}.into();}cx.notify();})))
-                .child(button(t,true).id("owned-save").child(tr(if self.profile.busy {"Сохранение…"} else {"Сохранить"})).on_click(cx.listener(|this,_,_,cx|this.save_owned(cx))))
+                .child(crate::design_ui::primary(t).id("owned-save").child(tr(if self.profile.busy {"Сохранение…"} else {"Сохранить"})).on_click(cx.listener(|this,_,_,cx|this.save_owned(cx))))
                 .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Смена ранга создаёт отдельную запись; старый вариант сохраняется. Количество 0 оставляет заметку и освоение. Чертежи рецепта учитываются отдельными предметами. Ничего не списывается из игры.")));
             let identity = identity.clone();
             editor = editor.child(
@@ -593,50 +688,190 @@ impl Nexus {
                     view.plan.free.get(&owned.item_id).copied().unwrap_or(0)
                 ))));
             }
+            if let Some(view) = &self.profile.view {
+                editor =
+                    editor.child(div().text_sm().text_color(rgb(t.accent)).child(tr(format!(
+                        "Не хватает для целей: {}",
+                        view.plan.missing.get(&owned.item_id).copied().unwrap_or(0)
+                    ))));
+            }
+            let item_id = owned.item_id.clone();
+            editor = editor.child(
+                button(t, false)
+                    .id("owned-full-info")
+                    .child(tr("О предмете и источниках →"))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.open_full_item(item_id.clone(), cx)),
+                    ),
+            );
         } else {
-            editor = editor.child(tr(
-                "Выбери запись слева или добавь предмет из энциклопедии.",
-            ));
+            editor = editor
+                .child(crate::design_ui::heading(
+                    t,
+                    "Запас и использование",
+                    "Выбери предмет, чтобы изменить количество, ранг или заметку",
+                ))
+                .child(tr(
+                    "Выбери запись слева или добавь предмет из энциклопедии.",
+                ));
         }
+        let tabs = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .border_b_1()
+            .border_color(gpui::rgba(t.border))
+            .children(
+                ["Запасы", "Не хватает для целей", "Зарезервировано"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, label)| {
+                        crate::design_ui::tab(t, self.profile.collection_tab == index)
+                            .id(("collection-tab", index))
+                            .text_xs()
+                            .child(tr(label))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.profile.collection_tab = index;
+                                this.profile.offset = 0;
+                                cx.notify();
+                            }))
+                    }),
+            );
         root.child(
             div()
                 .flex()
-                .flex_1()
-                .min_h_0()
                 .gap_4()
+                .when(!self.compact, |el| el.flex_1().min_h_0())
+                .when(self.compact, |el| el.flex_col())
                 .child(
                     div()
-                        .id("owned-list")
-                        .w(px(340.))
-                        .flex_shrink_0()
-                        .overflow_y_scroll()
-                        .child(list),
-                )
-                .child(
-                    div()
-                        .id("owned-editor")
+                        .flex()
+                        .flex_col()
+                        .gap_3()
                         .flex_1()
                         .min_w_0()
-                        .overflow_y_scroll()
-                        .child(tr(editor)),
+                        .min_h_0()
+                        .child(toolbar)
+                        .child(tabs)
+                        .child(
+                            div()
+                                .id("owned-list")
+                                .flex_1()
+                                .min_h_0()
+                                .when(self.compact, |el| el.h(px(300.)).flex_shrink_0())
+                                .overflow_y_scroll()
+                                .child(list),
+                        ),
+                )
+                .child(
+                    panel(t)
+                        .when(!self.compact, |el| {
+                            el.w(px(320.)).flex_shrink_0().h_full().min_h_0()
+                        })
+                        .when(self.compact, |el| el.w_full())
+                        .child(
+                            div()
+                                .id("owned-editor")
+                                .when(!self.compact, |el| {
+                                    el.flex_1().min_h_0().overflow_y_scroll()
+                                })
+                                .child(editor),
+                        ),
                 ),
         )
     }
-    pub fn planner_view(&self, cx: &mut Context<Self>) -> Div {
-        if self.foundry.open {
-            return self.foundry_view(cx);
-        }
+    fn collection_missing_list(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let mut root = panel(t)
+        let mut list = div().flex().flex_col().gap_2();
+        let Some(view) = &self.profile.view else {
+            return list.child(tr("Открываем локальные цели…"));
+        };
+        let query = normalize(&self.profile.query);
+        let entries = view
+            .plan
+            .missing
+            .iter()
+            .filter(|(id, _)| {
+                let name = view.recipes.get(*id).map(|r| r.name.as_str()).unwrap_or(id);
+                let text = normalize(&format!("{name} {id}"));
+                query.split_whitespace().all(|w| text.contains(w))
+            })
+            .collect::<Vec<_>>();
+        if entries.is_empty() {
+            list = list.child(tr(if query.is_empty() {
+                "Нет недостающих требований для рассчитанных целей"
+            } else {
+                "По этому запросу ничего не найдено"
+            }));
+        }
+        for (index, (id, qty)) in entries
+            .iter()
+            .skip(self.profile.offset)
+            .take(48)
+            .enumerate()
+        {
+            let label = view.recipes.get(*id).map(|r| r.name.as_str()).unwrap_or(id);
+            let id = (*id).clone();
+            list = list.child(
+                button(t, false)
+                    .id(("collection-need", index))
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .min_w_0()
+                    .child(self.item_image(&id, 48.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().line_clamp(2).child(tr(label.to_owned())))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(t.accent))
+                                    .child(tr(format!("Не хватает: {qty}"))),
+                            ),
+                    )
+                    .child(div().text_xs().child(tr("Учесть →")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_owned(id.clone(), cx))),
+            );
+        }
+        list.child(
+            div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .when(self.profile.offset > 0, |el| {
+                    el.child(
+                        button(t, false)
+                            .id("need-prev")
+                            .child("←")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.profile.offset = this.profile.offset.saturating_sub(48);
+                                cx.notify();
+                            })),
+                    )
+                })
+                .child(tr(format!("Страница {}", self.profile.offset / 48 + 1)))
+                .when(entries.len() > self.profile.offset + 48, |el| {
+                    el.child(
+                        button(t, false)
+                            .id("need-next")
+                            .child("→")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.profile.offset += 48;
+                                cx.notify();
+                            })),
+                    )
+                }),
+        )
+    }
+    pub fn planner_view(&self, cx: &mut Context<Self>) -> Div {
+        let t = THEMES[self.theme];
+        let mut root = crate::design_ui::page(t)
             .w_full()
             .gap_3()
-            .child(self.profile_header("Планировщик · цели и резервы", cx))
-            .child(
-                button(t, false)
-                    .id("open-foundry")
-                    .child(tr("Кузница →"))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_foundry(cx))),
-            );
+            .child(self.profile_header("Планировщик", cx));
         let Some(view) = &self.profile.view else {
             return root.child(tr("Открываем локальные цели…"));
         };
@@ -646,10 +881,10 @@ impl Nexus {
                 .gap_2()
                 .flex_wrap()
                 .child(
-                    button(t, true)
+                    crate::design_ui::primary(t)
                         .id("goal-add")
                         .text_xs()
-                        .child(tr("Выбрать предмет →"))
+                        .child(tr("Добавить цель →"))
                         .on_click(cx.listener(|this, _, _, cx| this.navigate(1, cx))),
                 )
                 .child(
@@ -690,7 +925,8 @@ impl Nexus {
         let mut summary = div().flex().flex_col().gap_2().child(
             div()
                 .text_lg()
-                .child(tr("Общий список получения · конечные требования")),
+                .line_height(gpui::px(24.))
+                .child(tr("Нужно получить")),
         );
         if view.plan.missing.is_empty() {
             summary = summary.child(tr(
@@ -704,10 +940,26 @@ impl Nexus {
             summary = summary.child(
                 div()
                     .flex()
-                    .justify_between()
+                    .flex_col()
                     .gap_2()
-                    .items_center()
-                    .child(tr(format!("{label} × {qty}")))
+                    .py_2()
+                    .border_b_1()
+                    .border_color(gpui::rgba(t.border))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(self.item_image(&id, 40.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .line_clamp(2)
+                                    .child(tr(label.to_owned())),
+                            )
+                            .child(div().text_color(rgb(t.accent)).child(format!("×{qty}"))),
+                    )
                     .child(
                         div()
                             .flex()
@@ -731,7 +983,8 @@ impl Nexus {
                                             .text_xs()
                                             .child(tr("Источники →"))
                                             .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.open_full_item(detail.clone(), cx)
+                                                this.open_full_item(detail.clone(), cx);
+                                                this.core.detail_tab = 1;
                                             })),
                                     )
                                 },
@@ -739,7 +992,8 @@ impl Nexus {
                     ),
             );
         }
-        let shopping_summary = panel(t).p_3().gap_2().child(tr(summary));
+        let shopping_summary = panel(t).p_4().gap_3().child(tr(summary));
+        let mut goals_list = div().flex().flex_col().gap_3();
         if view.profile.goals.is_empty() {
             root = root.child(tr(
                 "Добавь цель из карточки предмета. Запасы и прогресс будут учтены автоматически.",
@@ -747,7 +1001,12 @@ impl Nexus {
         }
         let mut goals = view.profile.goals.iter().collect::<Vec<_>>();
         goals.sort_by_key(|g| (g.completed, !g.active, g.priority, g.id));
+        let selected_goal = self
+            .profile
+            .planner_goal
+            .or_else(|| goals.first().map(|g| g.id));
         for goal in goals {
+            let expanded = selected_goal == Some(goal.id);
             let name = view
                 .profile
                 .identities
@@ -755,22 +1014,46 @@ impl Nexus {
                 .find(|i| i.id == goal.item_id)
                 .map(|i| i.name.as_str())
                 .unwrap_or(&goal.item_id);
-            let mut card =
-                panel(t)
-                    .p_3()
-                    .gap_2()
-                    .child(div().text_lg().text_color(rgb(t.accent)).child(tr(format!(
-                        "{name} × {} · приоритет {}{}",
-                        goal.quantity,
-                        goal.priority,
-                        if goal.completed {
-                            " · завершена"
-                        } else if !goal.active {
-                            " · пауза"
-                        } else {
-                            ""
-                        }
-                    ))));
+            let goal_id = goal.id;
+            let mut card = panel(t).p_4().gap_3().child(
+                button(t, expanded)
+                    .id(gpui::SharedString::from(format!("goal-select-{goal_id}")))
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .min_w_0()
+                    .child(self.item_image(&goal.item_id, 56.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .line_height(px(24.))
+                                    .line_clamp(2)
+                                    .child(tr(name.to_owned())),
+                            )
+                            .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
+                                "Количество {} · приоритет {} · {}",
+                                goal.quantity,
+                                goal.priority,
+                                if goal.completed {
+                                    "Завершена"
+                                } else if !goal.active {
+                                    "На паузе"
+                                } else {
+                                    "Активна"
+                                }
+                            )))),
+                    )
+                    .child(if expanded { "↑" } else { "↓" })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.profile.planner_goal = if expanded { Some(-1) } else { Some(goal_id) };
+                        cx.notify();
+                    })),
+            );
             let mut controls = div().flex().gap_2().flex_wrap();
             for (action, label) in [
                 (0, "− количество"),
@@ -838,7 +1121,9 @@ impl Nexus {
                         })),
                 );
             }
-            card = card.child(controls);
+            if expanded {
+                card = card.child(controls);
+            }
             if let Some(plan) = view.plan.goals.iter().find(|p| p.goal.id == goal.id) {
                 let leaves = plan.needs.iter().filter(|n| n.leaf).collect::<Vec<_>>();
                 let ready = leaves.iter().filter(|n| n.missing == 0).count();
@@ -851,7 +1136,7 @@ impl Nexus {
                 card = card.child(
                     div()
                         .w_full()
-                        .h(px(5.))
+                        .h(px(4.))
                         .rounded_md()
                         .bg(gpui::rgba(t.border))
                         .child(div().w(gpui::relative(progress)).h_full().bg(rgb(t.accent))),
@@ -864,7 +1149,7 @@ impl Nexus {
                         .map(|r| r.name.as_str())
                         .unwrap_or(&id);
                     card = card.child(
-                        button(t, true)
+                        button(t, false)
                             .id(gpui::SharedString::from(format!("goal-next-{}", goal.id)))
                             .text_xs()
                             .child(tr(format!(
@@ -877,35 +1162,56 @@ impl Nexus {
                             })),
                     );
                 }
-                for issue in &plan.issues {
-                    card = card.child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.accent))
-                            .child(tr(issue.clone())),
-                    );
-                }
-                for need in plan
-                    .needs
-                    .iter()
-                    .filter(|n| !self.profile.only_missing || n.missing > 0)
-                    .take(500)
-                {
-                    let name = view
-                        .recipes
-                        .get(&need.id)
-                        .map(|r| r.name.as_str())
-                        .unwrap_or(&need.id);
-                    card=card.child(div().pl(px((need.depth.min(12)*12) as f32)).text_xs().child(tr(format!("{} {name}: нужно {}, из запаса {}, из плановых партий {}, не хватает {}{}",if need.leaf {"•"} else {"↳"},need.requested,need.reserved,need.projected,need.missing,if need.reused {" · чертёж используется повторно"} else {""}))));
-                }
-                if plan.needs.len() > 500 {
-                    card = card.child(div().text_xs().child(tr(
+                if expanded {
+                    for issue in &plan.issues {
+                        card = card.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.accent))
+                                .child(tr(issue.clone())),
+                        );
+                    }
+                    for need in plan
+                        .needs
+                        .iter()
+                        .filter(|n| !self.profile.only_missing || n.missing > 0)
+                        .take(500)
+                    {
+                        let name = view
+                            .recipes
+                            .get(&need.id)
+                            .map(|r| r.name.as_str())
+                            .unwrap_or(&need.id);
+                        card=card.child(div().pl(px((need.depth.min(12)*12) as f32)).text_xs().child(tr(format!("{} {name}: нужно {}, из запаса {}, из плановых партий {}, не хватает {}{}",if need.leaf {"•"} else {"↳"},need.requested,need.reserved,need.projected,need.missing,if need.reused {" · чертёж используется повторно"} else {""}))));
+                    }
+                    if plan.needs.len() > 500 {
+                        card = card.child(div().text_xs().child(tr(
                         "Показаны первые 500 зависимостей; общий список рассчитан по всему дереву.",
                     )));
+                    }
                 }
             }
-            root = root.child(card);
+            goals_list = goals_list.child(card);
         }
-        root.child(tr(shopping_summary))
+        root.child(
+            div()
+                .flex()
+                .items_start()
+                .gap_4()
+                .when(self.compact, |el| el.flex_col())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_lg().mb_3().child(tr("Цели по приоритету")))
+                        .child(goals_list),
+                )
+                .child(
+                    div()
+                        .when(!self.compact, |el| el.w(px(320.)).flex_shrink_0())
+                        .when(self.compact, |el| el.w_full())
+                        .child(shopping_summary),
+                ),
+        )
     }
 }

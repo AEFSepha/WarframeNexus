@@ -1,25 +1,28 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use crate::i18n::child as tr;
-
 mod acquisition_ui;
 mod app_icon;
 mod builds_mods_ui;
 mod builds_ui;
 mod comparison_ui;
 mod core_ui;
+mod design_ui;
 mod diagnostics;
 mod editor_boosts_ui;
 mod editor_ui;
 mod editor_upgrades_ui;
+mod foundry_ocr;
 mod foundry_ui;
 mod i18n;
 mod import_ui;
+mod item_page_ui;
 mod library_ui;
 mod live_ui;
+mod market_ui;
 mod mastery_ui;
 mod media_ui;
 mod navigation;
+mod preview_fonts;
 mod profile_ui;
 mod relic_economy_ui;
 mod relic_ui;
@@ -34,9 +37,9 @@ use core_ui::CoreState;
 use gpui::{
     App, Bounds, Context, Entity, Focusable, IntoElement, KeyBinding, QuitMode, Render,
     Subscription, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, actions, div, prelude::*, px, rgb, size,
+    WindowOptions, actions, prelude::*, px, size,
 };
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 actions!(
     nexus,
     [
@@ -48,9 +51,10 @@ actions!(
     ]
 );
 
-const SECTIONS: [&str; 11] = [
+const FOUNDRY_SECTION: usize = 11;
+const SECTIONS: [&str; 12] = [
     "Главная",
-    "Энциклопедия",
+    "Библиотека",
     "Реликвии",
     "Состояние мира",
     "Маркет",
@@ -60,13 +64,30 @@ const SECTIONS: [&str; 11] = [
     "Конструктор",
     "Cephalon",
     "Настройки",
+    "Виртуальная кузница",
 ];
-const ICONS: [&str; 11] = [
+const ICONS: [&str; 12] = [
     "\u{e80f}", "\u{e8f1}", "\u{e734}", "\u{e774}", "\u{e719}", "\u{e8b7}", "\u{e787}", "\u{e70f}",
-    "\u{e90f}", "\u{e8f2}", "\u{e713}",
+    "\u{e90f}", "\u{e8f2}", "\u{e713}", "\u{e823}",
 ];
 
+struct QuickSearchState {
+    query: String,
+    category: String,
+    shelf: nexus_database::library::LibraryShelf,
+    offset: usize,
+}
+
 struct Nexus {
+    preview_font: usize,
+    build_filters_open: bool,
+    relic_analysis_tab: usize,
+    market_filters_open: bool,
+    editor_inspector_tab: usize,
+    world_tab: usize,
+    world_tier: usize,
+    world_mode: usize,
+    library_columns: usize,
     updates: updates_ui::UpdatesState,
     update_source_input: Entity<search_input::TextInput>,
     startup: startup_ui::StartupState,
@@ -76,6 +97,11 @@ struct Nexus {
     players: usize,
     performance: bool,
     sidebar_collapsed: bool,
+    sidebar_width: f32,
+    sidebar_motion: Option<(std::time::Instant, f32, f32)>,
+    root_focus: gpui::FocusHandle,
+    quick_search: Option<QuickSearchState>,
+    quick_search_focus_pending: bool,
     compact: bool,
     core: CoreState,
     comparison: comparison_ui::ComparisonState,
@@ -87,7 +113,6 @@ struct Nexus {
     editor_arcane_query: Entity<search_input::TextInput>,
     editor_helminth_query: Entity<search_input::TextInput>,
     editor_riven_fields: Vec<Entity<search_input::TextInput>>,
-    builds_input: Entity<search_input::TextInput>,
     builds_query: Entity<search_input::TextInput>,
     live: live_ui::LiveState,
     profile: profile_ui::ProfileState,
@@ -148,27 +173,16 @@ impl Nexus {
                 },
             ),
         ];
-        let builds_input = cx.new(|cx| {
-            let mut i = search_input::TextInput::new(cx);
-            i.placeholder = "Найти снаряжение для билдов · RU / EN".into();
-            i.clearable = true;
-            i
-        });
-        live_subscriptions.push(cx.subscribe(
-            &builds_input,
-            |this, _, event: &search_input::Changed, cx| {
-                this.builds_search_changed(event.0.clone(), cx)
-            },
-        ));
         let builds_query = cx.new(|cx| {
             let mut input = search_input::TextInput::new(cx);
-            input.placeholder = "Поиск билдов · название, предмет, описание (EN)".into();
+            input.placeholder = "Поиск билдов · название, предмет, описание (RU / EN)".into();
             input.clearable = true;
             input
         });
         live_subscriptions.push(cx.subscribe(
             &builds_query,
             |this, _, event: &search_input::Changed, cx| {
+                this.builds_search_changed(event.0.clone(), cx);
                 if event.0.trim().is_empty() && !this.builds.query.search.is_empty() {
                     this.builds_submit(cx);
                 }
@@ -195,6 +209,7 @@ impl Nexus {
             let mut i = search_input::TextInput::new(cx);
             i.placeholder = "Поиск модов · RU / EN".into();
             i.clearable = true;
+            i.prominent = true;
             i
         });
         live_subscriptions.push(cx.subscribe(
@@ -374,11 +389,29 @@ impl Nexus {
             update_source_input,
             startup: startup_ui::StartupState::default(),
             navigation: Default::default(),
-            section: 0,
+            section: 1,
+            library_columns: 4,
+            preview_font: preferences.interface_font,
+            build_filters_open: false,
+            relic_analysis_tab: 0,
+            market_filters_open: false,
+            editor_inspector_tab: 0,
+            world_tab: 0,
+            world_tier: 0,
+            world_mode: 0,
             theme: preferences.theme,
             players: 4,
             performance: preferences.performance,
             sidebar_collapsed: preferences.sidebar_collapsed,
+            sidebar_width: if preferences.sidebar_collapsed {
+                64.
+            } else {
+                212.
+            },
+            sidebar_motion: None,
+            root_focus: cx.focus_handle(),
+            quick_search: None,
+            quick_search_focus_pending: false,
             compact: false,
             core: CoreState::new(),
             comparison: comparison_ui::ComparisonState::default(),
@@ -390,7 +423,6 @@ impl Nexus {
             editor_arcane_query,
             editor_helminth_query,
             editor_riven_fields,
-            builds_input,
             builds_query,
             live: live_ui::LiveState::default(),
             profile: profile_ui::ProfileState::default(),
@@ -420,18 +452,98 @@ impl Nexus {
         this.start_core(cx);
         this
     }
+
+    fn open_quick_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.section == 1
+            && !self.core.full_page
+            && !self.comparison.open
+            && self.quick_search.is_none()
+        {
+            window.focus(&self.search.focus_handle(cx), cx);
+            self.navigation.focus_pending = false;
+            return;
+        }
+        if self.quick_search.is_none() {
+            self.quick_search = Some(QuickSearchState {
+                query: self.core.query.clone(),
+                category: self.core.category.clone(),
+                shelf: self.core.shelf,
+                offset: self.core.offset,
+            });
+            self.core.pending = None;
+            self.core.query.clear();
+            self.core.category.clear();
+            self.core.shelf = nexus_database::library::LibraryShelf::All;
+            self.core.offset = 0;
+            self.search
+                .update(cx, |field, cx| field.set_text(String::new(), cx));
+            self.search_now(cx);
+        }
+        self.navigation.focus_pending = false;
+        self.quick_search_focus_pending = true;
+        cx.notify();
+    }
+
+    fn close_quick_search(&mut self, cx: &mut Context<Self>) {
+        if let Some(saved) = self.quick_search.take() {
+            self.core.pending = None;
+            self.core.query = saved.query;
+            self.core.category = saved.category;
+            self.core.shelf = saved.shelf;
+            self.core.offset = saved.offset;
+            self.search
+                .update(cx, |field, cx| field.set_text(self.core.query.clone(), cx));
+            self.search_now(cx);
+            self.navigation.focus_pending = true;
+            self.quick_search_focus_pending = false;
+            cx.notify();
+        }
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_collapsed = !self.sidebar_collapsed;
+        let target = if self.sidebar_collapsed { 64. } else { 212. };
+        if self.performance {
+            self.sidebar_width = target;
+            self.sidebar_motion = None;
+        } else {
+            self.sidebar_motion = Some((std::time::Instant::now(), self.sidebar_width, target));
+        }
+        self.save_preferences();
+        cx.notify();
+    }
 }
 
 impl Render for Nexus {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = window.viewport_size().width < px(1100.);
-        if compact && !self.compact {
+        if compact && !self.compact && !self.sidebar_collapsed {
             self.sidebar_collapsed = true;
+            self.sidebar_width = 64.;
+            self.sidebar_motion = None;
         }
         self.compact = compact;
+        if let Some((started, from, to)) = self.sidebar_motion {
+            let progress = (started.elapsed().as_secs_f32() / 0.22).clamp(0., 1.);
+            let eased = 1. - (1. - progress).powi(3);
+            self.sidebar_width = from + (to - from) * eased;
+            if progress < 1. {
+                window.request_animation_frame();
+            } else {
+                self.sidebar_motion = None;
+                self.sidebar_width = to;
+            }
+        }
+        let sidebar_width = self.sidebar_width;
+        let library_width = f32::from(window.viewport_size().width) - sidebar_width - 88.;
+        self.library_columns = ((library_width + 12.) / 212.).floor().clamp(1., 6.) as usize;
         if self.navigation.focus_pending {
             self.navigation.focus_pending = false;
             // A route may hide the focused picker. Keep shortcuts on a live focus path.
+            window.focus(&self.root_focus, cx);
+        }
+        if self.quick_search_focus_pending {
+            self.quick_search_focus_pending = false;
             window.focus(&self.search.focus_handle(cx), cx);
         }
         self.sync_economy_field(cx);
@@ -455,7 +567,6 @@ impl Render for Nexus {
                 .chain(std::iter::once(&self.profile_query))
                 .chain(self.profile_fields.iter())
                 .chain(self.mastery_fields.iter())
-                .chain(std::iter::once(&self.builds_input))
                 .chain(std::iter::once(&self.builds_query))
                 .chain(std::iter::once(&self.update_source_input))
                 .chain(std::iter::once(&self.editor_item_query))
@@ -479,110 +590,26 @@ impl Render for Nexus {
         if self.startup.visible() {
             return self.startup_view(window, cx).into_any_element();
         }
-        let mut content = panel(theme).w_full().gap_4();
-        match self.section {
-            0 => {
-                content = content
-                    .child(
-                        div()
-                            .text_color(rgb(theme.accent))
-                            .text_sm()
-                            .child(tr("NEXUS CORE · ТВОЙ ЛОКАЛЬНЫЙ КАТАЛОГ")),
-                    )
-                    .child(div().text_3xl().child(tr("Твоя следующая цель — ближе.")))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(theme.muted))
-                            .child(tr(self.startup.status.clone())),
-                    )
-                    .child(div().text_color(rgb(theme.muted)).child(tr(format!(
-                        "{} предметов · {}",
-                        self.core.stats.count, self.core.status
-                    ))))
-                    .child(
-                        div()
-                            .flex()
-                            .gap_3()
-                            .child(
-                                button(theme, true)
-                                    .id("open-encyclopedia")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.navigate(1, cx);
-                                        this.search_now(cx);
-                                    }))
-                                    .child(tr("Открыть энциклопедию →")),
-                            )
-                            .child(
-                                button(theme, false)
-                                    .id("home-sync")
-                                    .on_click(cx.listener(|this, _, _, cx| this.sync_catalog(cx)))
-                                    .child(tr(if self.core.syncing {
-                                        "Обновление…"
-                                    } else {
-                                        "Обновить каталог"
-                                    })),
-                            ),
-                    )
-                    .when_some(self.core.error.clone(), |content, error| {
-                        content.child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(theme.accent))
-                                .child(tr(error)),
-                        )
-                    });
-            }
-            1 => {
-                content = self.catalogue(cx);
-            }
-            2 => {
-                content = self.relic_view(cx);
-            }
-            3 => {
-                content = self.world_view(cx);
-            }
-            4 => {
-                content = self.market_view(cx);
-            }
-            5 => {
-                content = self.collection_view(cx);
-            }
-            6 => {
-                content = self.planner_view(cx);
-            }
-            7 => {
-                content = self.builds_view(cx);
-            }
+        let mut content = match self.section {
+            0 => self.home_view(cx),
+            1 => self.catalogue(cx),
+            2 => self.relic_view(cx),
+            3 => self.world_view(cx),
+            4 => self.market_view(cx),
+            5 => self.collection_view(cx),
+            6 => self.planner_view(cx),
+            7 => self.builds_view(cx),
             8 => {
-                content = if self.editor.active {
+                if self.editor.active {
                     self.editor_view(cx)
                 } else {
                     self.editor_library_view(cx)
-                };
+                }
             }
-            10 => content = self.settings_view(window, cx),
-            section => {
-                let description = match section {
-                    1 => {
-                        "Каталог WFCD, переводы RU/EN, стабильные идентификаторы и SQLite FTS5 — этап Nexus Core."
-                    }
-                    3 => "Узлы, ресурсы и маршруты фарма — этап Nexus Intelligence.",
-                    4 => {
-                        "Публичный API Warframe Market v2, реальные ордера и кеш — этап Nexus Core."
-                    }
-                    5 => {
-                        "Ручной локальный инвентарь, мастерство и резервирование — этап Nexus Intelligence."
-                    }
-                    6 => "Рецепты, зависимости, цели и таймеры кузницы — этап Nexus Intelligence.",
-                    _ => "Локальный помощник с проверяемыми источниками — этап Nexus Companion.",
-                };
-                content = content.child(div().text_2xl().child(tr(SECTIONS[section])))
-                    .child(div().text_color(rgb(theme.accent)).child(tr("Запланировано · раздел ещё не реализован")))
-                    .child(tr(description))
-                    .child(tr("Статус этого окна: технический прототип. Игровые данные и цены здесь пока не загружаются."));
-            }
-        }
+            10 => self.settings_view(window, cx),
+            FOUNDRY_SECTION => self.foundry_view(cx),
+            _ => self.companion_preview(cx),
+        };
         if self.core.full_page {
             content = self.full_item_view(cx);
         }
@@ -634,7 +661,7 @@ fn open_window(cx: &mut App, secondary: bool) {
             if view.read(cx).performance {
                 window.set_background_appearance(WindowBackgroundAppearance::Opaque);
             }
-            window.focus(&view.read(cx).search.focus_handle(cx), cx);
+            window.focus(&view.read(cx).root_focus.clone(), cx);
             view
         },
     );
@@ -666,6 +693,7 @@ fn run_application() {
     gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
+            preview_fonts::load(cx);
             search_input::bind_keys(cx);
             cx.bind_keys([
                 KeyBinding::new("f11", ToggleFullscreen, Some("Nexus")),

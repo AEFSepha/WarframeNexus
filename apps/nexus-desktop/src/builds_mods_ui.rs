@@ -1,11 +1,12 @@
 use crate::Nexus;
+use crate::design_ui::button;
 use crate::i18n::child as tr;
 use gpui::{
     Animation, AnimationExt, Context, Div, ObjectFit, deferred, div, img, prelude::*, px, relative,
     rgb, rgba, svg,
 };
 use nexus_domain::builds;
-use nexus_glass::{THEMES, button};
+use nexus_glass::THEMES;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -50,17 +51,52 @@ fn rarity(m: &Value) -> u32 {
         _ => 0xa6bec7,
     }
 }
-fn effects(placed: &Value, key: &str) -> Vec<String> {
-    placed["rank"]
-        .as_u64()
-        .and_then(|r| placed[key]["levelStats"].get(r as usize))
+fn rank_stats(data: &Value, rank: usize) -> Vec<String> {
+    data["levelStats"]
+        .get(rank)
         .and_then(|v| v["stats"].as_array())
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
         .take(16)
-        .map(super::builds_ui::clean)
+        .map(|line| {
+            super::builds_ui::clean(line)
+                .replace("\\r\\n", "\n")
+                .replace("\\n", "\n")
+                .replace("\r\n", "\n")
+        })
         .collect()
+}
+/// Use the actual WFCD rank translation only when it describes the same rank stats.
+/// Public builds may retain snapshots from an older patch; do not silently replace their values.
+fn localized_effects(
+    source: &Value,
+    catalog: &Value,
+    rank: usize,
+    english: bool,
+) -> (Vec<String>, bool) {
+    let source_lines = rank_stats(source, rank);
+    let known_lines = rank_stats(catalog, rank);
+    let original = if source_lines.is_empty() {
+        known_lines
+    } else {
+        source_lines
+    };
+    if english || original.is_empty() {
+        return (original, false);
+    }
+    for candidate in [source, catalog] {
+        let candidate_lines = rank_stats(candidate, rank);
+        let translated = rank_stats(&candidate["_ru"], rank);
+        if !candidate_lines.is_empty()
+            && candidate_lines == original
+            && translated.len() == original.len()
+            && translated.iter().all(|line| !line.trim().is_empty())
+        {
+            return (translated, false);
+        }
+    }
+    (original, true)
 }
 fn rank_marks(m: &Value, rank: u64) -> Div {
     let mut dots = div().flex().justify_center().gap(px(3.)).h(px(6.));
@@ -74,18 +110,54 @@ fn rank_marks(m: &Value, rank: u64) -> Div {
     dots
 }
 impl Nexus {
+    fn mod_catalog<'a>(&'a self, m: &'a Value) -> &'a Value {
+        let Some(id) = m["uniqueName"].as_str() else {
+            return m;
+        };
+        self.builds
+            .assets
+            .get(id)
+            .map(|a| &a.data)
+            .or_else(|| {
+                self.editor
+                    .mods
+                    .iter()
+                    .chain(self.editor.arcanes.iter())
+                    .find(|a| a.id == id)
+                    .map(|a| &a.data)
+            })
+            .unwrap_or(m)
+    }
     fn mod_name(&self, m: &Value) -> String {
-        m["uniqueName"]
+        let catalog = self.mod_catalog(m);
+        if !crate::i18n::is_english() {
+            if let Some(name) = catalog["_ru"]["name"].as_str().filter(|v| !v.is_empty()) {
+                return name.to_owned();
+            }
+            if let Some(name) = m["_ru"]["name"].as_str().filter(|v| !v.is_empty()) {
+                return name.to_owned();
+            }
+            if let Some(name) = m["uniqueName"]
+                .as_str()
+                .and_then(|id| self.builds.assets.get(id))
+                .map(|a| &a.name)
+            {
+                return name.clone();
+            }
+        }
+        m["name"]
             .as_str()
-            .and_then(|id| self.builds.assets.get(id))
-            .map(|a| a.name.clone())
-            .unwrap_or_else(|| m["name"].as_str().unwrap_or("Неизвестный мод").to_owned())
+            .or_else(|| catalog["name"].as_str())
+            .unwrap_or(crate::i18n::choose("Неизвестный мод", "Unknown mod"))
+            .to_owned()
     }
     fn mod_art(&self, m: &Value) -> Option<std::path::PathBuf> {
-        m["uniqueName"]
-            .as_str()
-            .and_then(|id| self.builds.assets.get(id))
+        let id = m["uniqueName"].as_str()?;
+        self.builds
+            .assets
+            .get(id)
             .and_then(|a| a.path.clone())
+            .or_else(|| self.core.thumbnails.get(id).cloned())
     }
     fn build_hover(&mut self, slot: String, entered: bool, cx: &mut Context<Self>) {
         self.builds.hover_epoch = self.builds.hover_epoch.wrapping_add(1);
@@ -131,11 +203,12 @@ impl Nexus {
             div()
                 .id(format!("portrait-{slot}"))
                 .relative()
-                .w(px(220.))
-                .h(px(352.))
+                .w(px(248.))
+                .h(px(392.))
                 .px_3()
-                .pt_2()
-                .pb_4()
+                .pt_3()
+                .pb_6()
+                .gap_1()
                 .flex()
                 .flex_col()
                 .bg(rgba(0x10171ffb))
@@ -184,13 +257,15 @@ impl Nexus {
             card = card.child(
                 img(path)
                     .w_full()
-                    .h(px(123.))
-                    .object_fit(ObjectFit::Contain),
+                    .h(px(124.))
+                    .flex_shrink_0()
+                    .object_fit(ObjectFit::Cover),
             );
         } else {
             card = card.child(
                 div()
-                    .h(px(123.))
+                    .h(px(124.))
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -201,8 +276,9 @@ impl Nexus {
         }
         card = card.child(
             div()
-                .h(px(38.))
-                .overflow_hidden()
+                .min_h(px(38.))
+                .flex_shrink_0()
+                .line_clamp(2)
                 .text_center()
                 .text_size(px(16.))
                 .line_height(px(19.))
@@ -210,17 +286,32 @@ impl Nexus {
                 .child(tr(self.mod_name(m))),
         );
         let mut stats = div()
-            .h(px(81.))
-            .overflow_hidden()
+            .id(format!("portrait-effects-{slot}"))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
             .text_center()
-            .text_size(px(11.))
-            .line_height(px(14.));
-        let lines = effects(placed, kind);
+            .text_size(px(12.))
+            .line_height(px(16.));
+        let (lines, untranslated) = localized_effects(
+            m,
+            self.mod_catalog(m),
+            rank as usize,
+            crate::i18n::is_english(),
+        );
         if lines.is_empty() {
             stats = stats.child(tr("Эффекты ранга не переданы источником"));
         }
-        for s in lines.iter().take(5) {
-            stats = stats.child(div().child(tr(s.clone())));
+        if untranslated {
+            stats = stats.child(
+                div()
+                    .text_size(px(10.))
+                    .text_color(rgb(0xb9c5cb))
+                    .child("Перевод недоступен · эффект из источника"),
+            );
+        }
+        for line in lines {
+            stats = stats.child(div().child(tr(line)));
         }
         card = card
             .child(stats)
@@ -228,6 +319,7 @@ impl Nexus {
                 div()
                     .text_center()
                     .text_size(px(10.))
+                    .flex_shrink_0()
                     .text_color(rgb(0xb9c5cb))
                     .child(tr(format!(
                         "{} · РАНГ {rank}/{}",
@@ -247,9 +339,19 @@ impl Nexus {
             card = card.child(
                 button(t, false)
                     .id(format!("acquire-{slot}"))
-                    .mt_2()
+                    .mt_1()
+                    .w_full()
+                    .flex_shrink_0()
+                    .text_center()
                     .text_size(px(11.))
-                    .child(tr("Где добыть · карточка →"))
+                    .child(if kind == "arcane" {
+                        crate::i18n::choose(
+                            "Где добыть мистификатор →",
+                            "Where to get this arcane →",
+                        )
+                    } else {
+                        crate::i18n::choose("Где добыть мод →", "Where to get this mod →")
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_full_item(id.clone(), cx)
@@ -293,9 +395,7 @@ impl Nexus {
             .bg(rgba(if active { 0x34434cf0 } else { 0x151d23d9 }))
             .text_color(rgb(color))
             .on_hover(cx.listener(move |this, entered, _, cx| {
-                if !this.editor.active {
-                    this.build_hover(enter.clone(), *entered, cx);
-                }
+                this.build_hover(enter.clone(), *entered, cx);
             }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.editor.active {
@@ -380,7 +480,12 @@ impl Nexus {
                 });
             }
         }
-        if active && filled && !self.editor.active {
+        let portrait_active = if self.editor.active {
+            self.builds.hovered_mod.as_deref() == Some(slot)
+        } else {
+            active
+        };
+        if portrait_active && filled {
             let portrait = div()
                 .absolute()
                 .left_0()
@@ -593,5 +698,319 @@ impl Nexus {
             .child(div().text_size(px(10.)).text_color(rgb(t.muted)).child(tr(
                 "Состав автора · добыча доступна в раскрытой карточке мода",
             )))
+    }
+}
+
+// Source artwork IDs are taken from the local WFCD catalogue, not fabricated.
+pub(crate) fn shard_icon_id(color: &str, tau: bool) -> Option<String> {
+    let kind = match color.to_ascii_lowercase().as_str() {
+        "crimson" | "red" => "Amar",
+        "azure" | "blue" => "Boreal",
+        "amber" | "yellow" => "Nira",
+        "violet" | "purple" => "Violet",
+        "topaz" | "orange" => "Orange",
+        "emerald" | "green" => "Green",
+        _ => return None,
+    };
+    Some(format!(
+        "/Lotus/Types/Gameplay/NarmerSorties/ArchonCrystal{kind}{}",
+        if tau { "Mythic" } else { "" }
+    ))
+}
+pub(crate) fn shard_color(color: &str) -> u32 {
+    match color.to_ascii_lowercase().as_str() {
+        "crimson" | "red" => 0xda6671,
+        "azure" | "blue" => 0x62b5db,
+        "amber" | "yellow" => 0xe7bd66,
+        "violet" | "purple" => 0xb58ad6,
+        "topaz" | "orange" => 0xe89c63,
+        "emerald" | "green" => 0x6bbd93,
+        _ => 0x86939d,
+    }
+}
+fn shard_title(color: &str) -> &str {
+    let (ru, en) = match color.to_ascii_lowercase().as_str() {
+        "crimson" | "red" => ("Багровый", "Crimson"),
+        "azure" | "blue" => ("Лазурный", "Azure"),
+        "amber" | "yellow" => ("Янтарный", "Amber"),
+        "violet" | "purple" => ("Фиолетовый", "Violet"),
+        "topaz" | "orange" => ("Топазовый", "Topaz"),
+        "emerald" | "green" => ("Изумрудный", "Emerald"),
+        _ => return color,
+    };
+    crate::i18n::choose(ru, en)
+}
+fn ability_id(label: &str) -> Option<&'static str> {
+    let key = nexus_domain::catalog::normalize(label);
+    nexus_domain::editor_upgrades::ABILITIES
+        .iter()
+        .find_map(|(id, title)| {
+            let (en, ru) = title.split_once(" · ").unwrap_or((title, title));
+            (key == nexus_domain::catalog::normalize(id)
+                || key == nexus_domain::catalog::normalize(en)
+                || key == nexus_domain::catalog::normalize(ru))
+            .then_some(*id)
+        })
+}
+pub(crate) fn ability_title(label: &str) -> String {
+    let Some(id) = ability_id(label) else {
+        return label.to_owned();
+    };
+    nexus_domain::editor_upgrades::ABILITIES
+        .iter()
+        .find(|(key, _)| *key == id)
+        .and_then(|(_, title)| title.split_once(" · "))
+        .map(|(en, ru)| crate::i18n::choose(ru, en))
+        .unwrap_or(label)
+        .to_owned()
+}
+/// Existing ability image names from each original Warframe's catalogue record.
+/// Unknown abilities intentionally use the neutral source-data fallback.
+pub(crate) fn ability_image(label: &str) -> Option<&'static str> {
+    Some(match ability_id(label)? {
+        "roar" => "RhinoRadialBlast.png",
+        "eclipse" => "HarlequinLightDark.png",
+        "nourish" => "GrendelConsume.png",
+        "warcry" => "BerserkerScream.png",
+        "defy" => "WukongDefy.png",
+        "elemental_ward" => "DragonLuckyDragon.png",
+        "pillage" => "HildrynShieldPillage.png",
+        "xatas_whisper" => "BrokenFrameVoidRot.png",
+        "shooting_gallery" => "GunslingerRussianRoulette.png",
+        "wrathful_advance" => "KullervoExecute.png",
+        "molt" => "SarynMoult.png",
+        "fire_walker" => "NezhaTrail.png",
+        "gloom" => "WraithGloom.png",
+        "null_star" => "NovaNullStar.png",
+        "terrify" => "NecroTerrorTotem.png",
+        "tharros_strike" => "StyanaxShieldBash.png",
+        "fire_blast" => "EmberFireBlast.png",
+        "breach_surge" => "WispHarnessTheLight.png",
+        "dispensary" => "ProteaDispensary.png",
+        "condemn" => "PriestCondemn.png",
+        "spellbind" => "FaerieDust.png",
+        "blood_altar" => "GarudaSanguineSiphon.png",
+        "well_of_life" => "TrinityWellOfLife.png",
+        "rest_rage" => "YinYangTargetCalm.png",
+        "ophanim_eyes" => "ChoirEyesOfLight.png",
+        "lycaths_hunt" => "WerewolfLeap.png",
+        "evade" => "FrumentariusEvade.png",
+        "fractured_blast" => "CitrineBleedingShards.png",
+        "sentient_wrath" => "CalibanShockwave.png",
+        "wyrd_scythes" => "DagathImpiety.png",
+        _ => return None,
+    })
+}
+impl Nexus {
+    pub(crate) fn shard_visual(&self, shard: &Value, i: usize, size: f32) -> Div {
+        let t = THEMES[self.theme];
+        let color = shard["color"].as_str().unwrap_or("");
+        let tau = shard["tauforged"].as_bool().unwrap_or(false);
+        let effect = nexus_domain::editor_upgrades::EFFECTS
+            .iter()
+            .find(|(c, id, _)| *c == color && shard["effect"] == *id)
+            .map(|(_, _, title)| crate::i18n::label(title))
+            .or_else(|| shard["stat"].as_str())
+            .unwrap_or(crate::i18n::choose("Бонус не указан", "Bonus unavailable"));
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .min_w_0()
+            .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                "{} {}",
+                crate::i18n::choose("Слот", "Slot"),
+                i + 1
+            )));
+        if shard.is_null() || color.is_empty() {
+            return card
+                .child(
+                    div()
+                        .size(px(size))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .border_1()
+                        .border_color(rgba((t.foreground << 8) | 0x22))
+                        .rounded(px(8.))
+                        .text_color(rgb(t.muted))
+                        .child("◇"),
+                )
+                .child(crate::i18n::choose("Пусто", "Empty"));
+        }
+        let visual = if let Some(id) = shard_icon_id(color, tau) {
+            self.item_image(&id, size)
+        } else {
+            div()
+                .size(px(size))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(rgb(shard_color(color)))
+                .child("◇")
+        };
+        card = card
+            .child(visual)
+            .child(
+                div()
+                    .text_color(rgb(shard_color(color)))
+                    .text_center()
+                    .child(shard_title(color).to_owned()),
+            )
+            .child(div().text_xs().text_center().child(tr(effect.to_owned())));
+        if tau {
+            card = card.child(
+                div()
+                    .text_xs()
+                    .text_center()
+                    .text_color(rgb(t.accent))
+                    .child(crate::i18n::choose("Тау-кованый ×1,5", "Tauforged ×1.5")),
+            );
+        }
+        card
+    }
+    pub(crate) fn ability_icon(&self, label: &str, size: f32) -> Div {
+        if let Some(filename) = ability_image(label) {
+            self.item_image(&format!("ability:{filename}"), size)
+        } else {
+            let t = THEMES[self.theme];
+            div()
+                .size(px(size))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .bg(rgba(t.surface))
+                .text_color(rgb(t.muted))
+                .child("◇")
+        }
+    }
+    pub(crate) fn community_shards(&self, shards: &[Value]) -> Div {
+        let t = THEMES[self.theme];
+        let mut row = div().flex().flex_wrap().gap_2();
+        for (i, s) in shards.iter().enumerate().take(16) {
+            row = row.child(
+                crate::design_ui::panel(t)
+                    .w(px(140.))
+                    .p_2()
+                    .gap_2()
+                    .border_color(rgba(
+                        (shard_color(s["color"].as_str().unwrap_or("")) << 8) | 0x66,
+                    ))
+                    .child(self.shard_visual(s, i, 68.)),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_lg()
+                    .child(crate::i18n::choose("Осколки Архонта", "Archon Shards")),
+            )
+            .child(row)
+    }
+    pub(crate) fn community_helminth(&self, abilities: &serde_json::Map<String, Value>) -> Div {
+        let t = THEMES[self.theme];
+        let mut row = div().flex().flex_col().gap_2();
+        for (slot, a) in abilities.iter().take(8) {
+            let name = a["name"].as_str().unwrap_or("—");
+            let mut info = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.muted))
+                        .child(format!("{} {slot}", crate::i18n::choose("Слот", "Slot"))),
+                )
+                .child(
+                    div()
+                        .text_base()
+                        .text_color(rgb(t.accent))
+                        .child(ability_title(name)),
+                )
+                .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                    "{}: {}",
+                    crate::i18n::choose("Источник", "Source"),
+                    a["source"].as_str().unwrap_or("—")
+                )));
+            if let Some(desc) = a["description"].as_str().filter(|s| !s.is_empty()) {
+                info = info.child(div().text_xs().child(super::builds_ui::clean(desc)));
+            }
+            for stat in a["stats"].as_array().into_iter().flatten().take(12) {
+                if let Some(label) = stat["label"].as_str() {
+                    let mut line = super::builds_ui::clean(label);
+                    for (i, v) in stat["values"].as_array().into_iter().flatten().enumerate() {
+                        line = line.replace(
+                            &format!("|val{}|", i + 1),
+                            &v.as_str()
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| v.to_string()),
+                        );
+                    }
+                    info = info.child(div().text_xs().child(line));
+                }
+            }
+            row = row.child(
+                crate::design_ui::panel(t)
+                    .p_3()
+                    .flex_row()
+                    .items_start()
+                    .gap_3()
+                    .child(self.ability_icon(name, 64.))
+                    .child(info),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_lg()
+                    .child(crate::i18n::choose("Гельминт", "Helminth")),
+            )
+            .child(row)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn known_catalog_art_resolves_game_asset() {
+        assert_eq!(
+            ability_image("Xata's Whisper"),
+            Some("BrokenFrameVoidRot.png")
+        );
+        assert_eq!(
+            shard_icon_id("crimson", true).as_deref(),
+            Some("/Lotus/Types/Gameplay/NarmerSorties/ArchonCrystalAmarMythic")
+        );
+        assert_eq!(ability_image("Unknown ability"), None);
+    }
+    #[test]
+    fn exact_rank_translation_never_replaces_stale_source_values() {
+        let source = serde_json::json!({"levelStats":[{"stats":["+10% Damage"]}]});
+        let catalog = serde_json::json!({"levelStats":[{"stats":["+10% Damage"]}],"_ru":{"levelStats":[{"stats":["+10% урона"]}]}});
+        assert_eq!(
+            localized_effects(&source, &catalog, 0, false),
+            (vec!["+10% урона".to_owned()], false)
+        );
+        let stale = serde_json::json!({"levelStats":[{"stats":["+12% Damage"]}]});
+        assert_eq!(
+            localized_effects(&stale, &catalog, 0, false),
+            (vec!["+12% Damage".to_owned()], true)
+        );
+        assert_eq!(
+            localized_effects(&source, &catalog, 0, true),
+            (vec!["+10% Damage".to_owned()], false)
+        );
     }
 }

@@ -1,11 +1,12 @@
 use crate::Nexus;
+use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
 use gpui::{Context, Div, div, prelude::*, px, rgb, rgba};
 use nexus_domain::{
     relic::ExpectedValue,
     relic_economy::{parse_amount, project},
 };
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -36,7 +37,7 @@ impl Nexus {
         let own = self.economy.own_player;
         let slot = &self.live.relic_slots[own];
         let mut root=panel(t).w_full().gap_3()
-            .child(div().text_lg().text_color(rgb(t.accent)).child(tr("Экономика · мои расходы")))
+            .child(div().text_lg().line_height(gpui::px(24.)).text_color(rgb(t.accent)).child(tr("Экономика · мои расходы")))
             .child(div().flex().flex_wrap().gap_2().items_center().child(tr("Мой игрок:"))
                 .children((0..self.players).map(|index|button(t,own==index)
                     .id(("economy-player",index)).text_xs().child(tr((index+1).to_string()))
@@ -91,7 +92,7 @@ impl Nexus {
                     ))));
                 }
                 if let (Some(per_run), Some(total)) = (p.net_per_run, p.net_total) {
-                    root=root.child(div().text_lg().text_color(rgb(t.accent)).child(tr(format!("После затрат: {prefix}{per_run:.2} пл. / заход · {prefix}{total:.2} пл. всего"))));
+                    root=root.child(div().text_lg().line_height(gpui::px(24.)).text_color(rgb(t.accent)).child(tr(format!("После затрат: {prefix}{per_run:.2} пл. / заход · {prefix}{total:.2} пл. всего"))));
                 } else {
                     root=root.child(div().text_sm().child(tr("Затраты пока неизвестны. Укажи стоимость реликвии и прочие расходы для расчёта результата после затрат.")));
                 }
@@ -106,6 +107,7 @@ impl Nexus {
                     root = root.child(
                         div()
                             .text_lg()
+                            .line_height(gpui::px(24.))
                             .text_color(rgb(t.accent))
                             .child(tr(format!("После затрат за час: {prefix}{rate:.2} пл."))),
                     );

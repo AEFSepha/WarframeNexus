@@ -1,18 +1,19 @@
+use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
 use crate::{Nexus, live_ui::countdown};
 use gpui::{Context, Div, div, prelude::*, px, rgb, rgba};
 use nexus_data_sync::live::now;
 use nexus_database::profile::ProfileChange;
 use nexus_domain::foundry::utc;
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 #[derive(Default)]
 pub struct FoundryState {
-    pub open: bool,
     pub filter: usize,
     pub offset: usize,
     pub resources_offset: usize,
     pub candidate: Option<(String, String, u64)>,
     pub pending: bool,
+    pub(crate) ocr: crate::foundry_ocr::FoundryOcrState,
 }
 impl Nexus {
     pub(crate) fn foundry_ready(&self) -> usize {
@@ -24,10 +25,8 @@ impl Nexus {
             .unwrap_or(0)
     }
     pub(crate) fn open_foundry(&mut self, cx: &mut Context<Self>) {
-        self.foundry.open = true;
-        self.navigate(6, cx);
-        self.section_scroll[6].set_offset(gpui::point(px(0.), px(0.)));
-        self.transition += 1;
+        self.navigate(crate::FOUNDRY_SECTION, cx);
+        self.section_scroll[crate::FOUNDRY_SECTION].set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
     }
     pub(crate) fn prepare_foundry(
@@ -72,22 +71,18 @@ impl Nexus {
     }
     pub(crate) fn foundry_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let mut root = panel(t).w_full().gap_3().child(
+        let mut root = crate::design_ui::page(t).w_full().gap_3().child(
             div()
                 .flex()
                 .gap_3()
+                .flex_wrap()
                 .items_center()
                 .child(
-                    button(t, false)
-                        .id("foundry-back")
-                        .child(tr("← Цели"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.foundry.open = false;
-                            this.section_scroll[6].set_offset(gpui::point(px(0.), px(0.)));
-                            cx.notify();
-                        })),
+                    div()
+                        .text_2xl()
+                        .line_height(gpui::px(32.))
+                        .child(tr("Виртуальная кузница")),
                 )
-                .child(div().text_2xl().child(tr("Виртуальная кузница")))
                 .child(
                     button(t, false)
                         .id("foundry-refresh")
@@ -101,6 +96,7 @@ impl Nexus {
                 ),
         );
         root=root.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Ручной планировщик: не управляет игрой. Одна запись — одна партия рецепта. Запуск таймера не списывает ресурсы; завершение не выдаёт предмет и не закрывает цель. Сверяй изменения коллекции вручную.")));
+        root = root.child(self.foundry_ocr_panel(cx));
         if let Some(error) = &self.profile.error {
             root = root.child(div().text_color(rgb(t.accent)).child(tr(error.clone())));
         }
@@ -174,7 +170,7 @@ impl Nexus {
             .enumerate()
         {
             tabs = tabs.child(
-                button(t, self.foundry.filter == i)
+                crate::design_ui::tab(t, self.foundry.filter == i)
                     .id(("foundry-tab", i))
                     .child(tr(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -217,6 +213,7 @@ impl Nexus {
                 .child(
                     div()
                         .text_lg()
+                        .line_height(gpui::px(24.))
                         .text_color(rgb(t.accent))
                         .child(tr(format!("{} × {} · {state}", j.name, j.output))),
                 )
@@ -347,7 +344,7 @@ impl Nexus {
                 }),
             ));
         }
-        root=root.child(tr(paging)).child(div().text_lg().child(tr("Материалы запланированных партий")))
+        root=root.child(tr(paging)).child(div().text_lg().line_height(gpui::px(24.)).child(tr("Материалы запланированных партий")))
             .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Прямые компоненты снимков рецептов и кредиты. Запущенные партии исключены. Остаток — после резервов целей; очередь не создаёт вторых резервов и не раскрывает вложенные рецепты. Общая потребность чертежей без расходования берётся по максимуму.")));
         let needs = &view.foundry_needs;
         let offset = self

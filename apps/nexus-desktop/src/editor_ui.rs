@@ -1,4 +1,5 @@
 use crate::Nexus;
+use crate::design_ui::button;
 use crate::i18n::child as tr;
 use gpui::{Context, Div, Pixels, Point, Render, Window, div, prelude::*, px, rgb};
 use nexus_data_sync::{
@@ -10,13 +11,19 @@ use nexus_domain::{
     catalog::CatalogItem,
     editor::{self, Draft},
 };
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 use serde_json::{Value, json};
 #[derive(Default)]
 pub struct EditorState {
     pub items: Vec<CatalogItem>,
     pub item_generation: u64,
     pub item_error: Option<String>,
+    pub item_loading: bool,
+    pub item_scroll: gpui::ScrollHandle,
+    pub item_category: String,
+    pub focus_filter: Option<&'static str>,
+    pub delete_confirm: Option<String>,
+    pub deleting: Option<String>,
     pub library_offset: Point<Pixels>,
     pub requested_images: std::collections::BTreeSet<String>,
     pub pending_open: Option<(String, Option<Value>, Option<Draft>)>,
@@ -33,6 +40,7 @@ pub struct EditorState {
     pub arcane_target: (bool, usize),
     pub riven_form: Option<crate::editor_boosts_ui::RivenForm>,
     pub saved: Vec<Draft>,
+    pub saved_tags: std::collections::BTreeMap<String, std::collections::BTreeSet<&'static str>>,
     pub index: usize,
     pub generation: u64,
     pub epoch: u64,
@@ -72,12 +80,43 @@ impl Render for DragMod {
         )
     }
 }
+fn purpose_label(key: &str) -> &'static str {
+    let (ru, en) = match key {
+        "damage" => ("Урон", "Damage"),
+        "defense" => ("Выживаемость", "Survivability"),
+        "energy" => ("Энергия", "Energy"),
+        "strength" => ("Сила", "Strength"),
+        "duration" => ("Длительность", "Duration"),
+        "range" => ("Радиус", "Range"),
+        "balanced" => ("Несколько направлений", "Multi-focus"),
+        _ => ("Без выраженного уклона", "No pronounced focus"),
+    };
+    crate::i18n::choose(ru, en)
+}
+fn config_tags(d: &Draft) -> std::collections::BTreeSet<&'static str> {
+    d.configs
+        .iter()
+        .flat_map(|c| editor::focus_tags(&d.item, c))
+        .collect()
+}
+fn delta_color(name: &str, delta: f64, muted: u32) -> u32 {
+    if !delta.is_finite() || delta.abs() < 0.0001 {
+        return muted;
+    }
+    let lower_better = matches!(name, "Перезарядка" | "Бонус отдачи");
+    if (delta > 0.) != lower_better {
+        0x8bc49a
+    } else {
+        0xee8877
+    }
+}
 impl Nexus {
     fn editor_send(&mut self, c: EditorCommand, cx: &mut Context<Self>) {
         if self.core.commands.send(Command::Editor(c)).is_err() {
             self.editor.error = Some("Сервис редактора недоступен".into());
             self.editor.loading = false;
             self.editor.saving = false;
+            self.editor.deleting = None;
         }
         cx.notify();
     }
@@ -86,16 +125,28 @@ impl Nexus {
         if self.section == 8 && !self.editor.active {
             self.section_scroll[8].set_offset(Point::default());
         }
+        // Invalidate any previous query, including results arriving after clearing search.
         self.editor.item_generation += 1;
         self.editor.items.clear();
         self.editor.item_error = None;
-        self.editor_send(
-            EditorCommand::Items {
-                generation: self.editor.item_generation,
-                query,
-            },
-            cx,
-        );
+        self.editor.item_scroll.set_offset(Point::default());
+        let active = !query.trim().is_empty() || !self.editor.item_category.is_empty();
+        self.editor.item_loading = active;
+        if active
+            && self
+                .core
+                .commands
+                .send(Command::Editor(EditorCommand::Items {
+                    generation: self.editor.item_generation,
+                    category: self.editor.item_category.clone(),
+                    query,
+                }))
+                .is_err()
+        {
+            self.editor.item_error = Some("Сервис редактора недоступен".into());
+            self.editor.item_loading = false;
+        }
+        cx.notify();
     }
     pub(crate) fn editor_library(&mut self, cx: &mut Context<Self>) {
         if self.section != 8 || self.editor.active {
@@ -127,6 +178,9 @@ impl Nexus {
         pending: Option<Draft>,
         cx: &mut Context<Self>,
     ) {
+        if self.editor.deleting.is_some() {
+            return;
+        }
         if self.editor.dirty || self.editor.saving {
             self.editor.pending_open = Some((id, copy, pending));
             self.editor_save(cx);
@@ -187,14 +241,16 @@ impl Nexus {
             EditorEvent::Items { generation, items }
                 if generation == self.editor.item_generation =>
             {
-                self.editor.items = items
+                self.editor.items = items;
+                self.editor.item_loading = false;
             }
             EditorEvent::Error {
                 generation,
                 operation: "items",
                 message,
             } if generation == self.editor.item_generation => {
-                self.editor.item_error = Some(message)
+                self.editor.item_error = Some(message);
+                self.editor.item_loading = false;
             }
             EditorEvent::Open {
                 generation,
@@ -291,10 +347,38 @@ impl Nexus {
                     asset.path = Some(path);
                 }
             }
-            EditorEvent::List { builds, .. } => self.editor.saved = builds,
+            EditorEvent::List { builds, .. } => {
+                self.editor.saved_tags = builds
+                    .iter()
+                    .map(|d| (d.id.clone(), config_tags(d)))
+                    .collect();
+                self.editor.saved = builds;
+            }
+            EditorEvent::Deleted { id, .. } => {
+                self.editor.deleting = None;
+                self.editor.delete_confirm = None;
+                self.editor.saved.retain(|d| d.id != id);
+                self.editor.saved_tags.remove(&id);
+                if self.editor.draft.as_ref().is_some_and(|d| d.id == id) {
+                    self.editor.draft = None;
+                    self.editor.dirty = false;
+                    self.editor.active = false;
+                    self.editor.library = true;
+                    self.editor.pending_open = None;
+                    self.editor.undo.clear();
+                    self.editor.redo.clear();
+                    self.editor.selected = None;
+                }
+                self.editor.notice =
+                    crate::i18n::choose("Конфигурация удалена", "Configuration deleted").into();
+                self.editor.error = None;
+            }
             EditorEvent::Saved { epoch, draft, .. } => {
                 self.editor.saving = false;
                 self.editor.saved.retain(|d| d.id != draft.id);
+                self.editor
+                    .saved_tags
+                    .insert(draft.id.clone(), config_tags(&draft));
                 self.editor.saved.insert(0, *draft.clone());
                 if let Some((_, _, Some(pending))) = self.editor.pending_open.as_mut()
                     && pending.id == draft.id
@@ -320,8 +404,15 @@ impl Nexus {
                 generation,
                 operation,
                 message,
-            } if generation == self.editor.generation || operation == "save" => {
+            } if generation == self.editor.generation
+                || operation == "save"
+                || operation == "delete" =>
+            {
                 self.editor.error = Some(message);
+                if operation == "delete" {
+                    self.editor.deleting = None;
+                    self.editor.delete_confirm = None;
+                }
                 self.editor.pending_open = None;
                 self.editor.loading = false;
                 self.editor.saving = false;
@@ -365,8 +456,33 @@ impl Nexus {
             }
         }
     }
+    fn editor_delete(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.editor.saving
+            || self.editor.loading
+            || self.editor.deleting.is_some()
+            || self.editor.delete_confirm.as_deref() != Some(id)
+        {
+            return;
+        }
+        let Some(draft) = self.editor.saved.iter().find(|d| d.id == id) else {
+            return;
+        };
+        let revision = draft.revision;
+        if revision == 0 {
+            return;
+        }
+        self.editor.deleting = Some(id.to_owned());
+        self.editor_send(
+            EditorCommand::Delete {
+                generation: self.editor.generation,
+                id: id.to_owned(),
+                revision,
+            },
+            cx,
+        );
+    }
     pub(crate) fn editor_save(&mut self, cx: &mut Context<Self>) {
-        if self.editor.saving {
+        if self.editor.saving || self.editor.deleting.is_some() {
             return;
         }
         if let Some(draft) = self.editor.draft.clone() {
@@ -481,58 +597,412 @@ impl Nexus {
     }
     pub(crate) fn editor_library_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let mut root=panel(t).child(div().flex().gap_2().child(button(t,false).id("editor-community-back").child(tr("← Билды сообщества")).on_click(cx.listener(|this,_,_,cx|{this.navigate(7,cx);}))).child(div().text_xl().child(tr("КОНСТРУКТОР БИЛДОВ")))).child(tr(self.editor_item_query.clone())).child(div().text_xs().text_color(rgb(t.muted)).child(tr("Найди снаряжение и создай конфигурацию. Также можно редактировать копию любого билда сообщества.")));
+        let mut root = crate::design_ui::page(t)
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap_3()
+                    .child(crate::design_ui::heading(
+                        t,
+                        "Конструктор билдов",
+                        "Снаряжение, конфигурации и итоговые характеристики",
+                    ))
+                    .child(
+                        button(t, false)
+                            .id("editor-community-back")
+                            .child(tr("Билды сообщества →"))
+                            .on_click(cx.listener(|this, _, _, cx| this.navigate(7, cx))),
+                    ),
+            )
+            .child(
+                div()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(gpui::rgba(t.border))
+                    .child(tr(self.editor_item_query.clone())),
+            )
+            .child(div().text_sm().text_color(rgb(t.muted)).child(tr(
+                "Найди снаряжение для нового билда или открой сохранённую конфигурацию",
+            )));
         if let Some(e) = &self.editor.error {
             root = root.child(tr(e.clone()));
         }
-        if let Some(error) = &self.editor.item_error {
-            root = root.child(div().text_xs().child(tr(error.clone())));
+        let picker_active = !self.editor_item_query.read(cx).text().trim().is_empty()
+            || !self.editor.item_category.is_empty();
+        let categories = [
+            ("", "Все", "All"),
+            ("Warframes", "Варфреймы", "Warframes"),
+            ("Primary", "Основное", "Primary"),
+            ("Secondary", "Вторичное", "Secondary"),
+            ("Melee", "Ближний бой", "Melee"),
+            ("Sentinels", "Стражи", "Sentinels"),
+            ("Pets", "Питомцы", "Pets"),
+            ("Archwing", "Арчвинг", "Archwing"),
+            ("Arch-Gun", "Арч-пушки", "Archguns"),
+            ("Arch-Melee", "Арч-ближний бой", "Archmelee"),
+            ("SentinelWeapons", "Оружие стражей", "Companion weapons"),
+        ];
+        root = root.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children(
+                    categories
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (cat, ru, en))| {
+                            crate::design_ui::tab(t, self.editor.item_category == cat)
+                                .id(("editor-equipment-category", i))
+                                .text_xs()
+                                .child(crate::i18n::choose(ru, en))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.editor.item_category = cat.into();
+                                    let query = this.editor_item_query.read(cx).text().to_owned();
+                                    this.editor_search_items(query, cx);
+                                }))
+                        }),
+                ),
+        );
+        if picker_active {
+            let body = if self.editor.item_loading {
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.muted))
+                    .child(crate::i18n::choose(
+                        "Ищем снаряжение…",
+                        "Searching equipment…",
+                    ))
+            } else if let Some(error) = &self.editor.item_error {
+                div()
+                    .text_sm()
+                    .text_color(rgb(0xee8877))
+                    .child(tr(error.clone()))
+            } else if self.editor.items.is_empty() {
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.muted))
+                    .child(crate::i18n::choose(
+                        "Снаряжение не найдено",
+                        "No equipment matches",
+                    ))
+            } else {
+                let mut equipment = div().flex().flex_col().gap_2().min_w_0();
+                for (i, item) in self.editor.items.iter().enumerate() {
+                    if editor::category(item) == "unsupported" {
+                        continue;
+                    }
+                    let id = item.id.clone();
+                    equipment = equipment.child(
+                        button(t, false)
+                            .id(("new-editor-item", i))
+                            .active(|style| style.opacity(0.72))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .w_full()
+                            .child(tr(self.item_image(&item.id, 56.)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(tr(crate::core_ui::name(item).to_owned()))
+                                    .child(div().text_xs().text_color(rgb(t.muted)).child(tr(
+                                        crate::core_ui::category_name(&item.category).to_owned(),
+                                    ))),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(t.accent))
+                                    .child(crate::i18n::choose("Создать →", "Create →")),
+                            )
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.editor_open(id.clone(), None, None, cx)
+                            })),
+                    );
+                }
+                // Cap the result area; it scrolls independently without burying saved configs.
+                let visible_height = (self.editor.items.len() as f32 * 80. - 8.)
+                    .min(if self.compact { 200. } else { 280. });
+                div().child(
+                    div()
+                        .id("editor-equipment-results-scroll")
+                        .h(px(visible_height))
+                        .w_full()
+                        .min_w_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.editor.item_scroll)
+                        .child(equipment),
+                )
+            };
+            root = root.child(crate::design_ui::panel(t).child(body));
         }
-        for (i, item) in self.editor.items.iter().enumerate() {
-            if editor::category(item) == "unsupported" {
-                continue;
-            }
-            let id = item.id.clone();
+        root = root.child(
+            div()
+                .mt_4()
+                .text_size(px(18.))
+                .child(tr("Мои конфигурации")),
+        );
+        if self.editor.saved.is_empty() {
             root = root.child(
-                button(t, false)
-                    .id(("new-editor-item", i))
-                    .active(|style| style.opacity(0.72))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(tr(self.item_image(&item.id, 56.)))
-                    .child(tr(format!(
-                        "Создать: {}",
-                        if crate::i18n::is_english() || item.name_ru.is_empty() {
-                            &item.name
-                        } else {
-                            &item.name_ru
-                        }
-                    )))
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.muted))
+                    .child(tr("Сохранённых конфигураций пока нет")),
+            );
+        }
+        let mut filters = div().flex().flex_wrap().gap_1().child(
+            crate::design_ui::tab(t, self.editor.focus_filter.is_none())
+                .id("editor-focus-all")
+                .text_xs()
+                .child(crate::i18n::choose("Все", "All"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.editor.focus_filter = None;
+                    cx.notify();
+                })),
+        );
+        for key in [
+            "damage", "defense", "energy", "strength", "duration", "range", "balanced",
+        ] {
+            filters = filters.child(
+                crate::design_ui::tab(t, self.editor.focus_filter == Some(key))
+                    .id(format!("editor-focus-{key}"))
+                    .text_xs()
+                    .child(purpose_label(key))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.editor_open(id.clone(), None, None, cx)
+                        this.editor.focus_filter = Some(key);
+                        cx.notify();
                     })),
             );
         }
+        root = root.child(filters);
+        let mut shown = 0;
         for (i, d) in self.editor.saved.iter().enumerate() {
+            let tags = self
+                .editor
+                .saved_tags
+                .get(&d.id)
+                .cloned()
+                .unwrap_or_default();
+            if self
+                .editor
+                .focus_filter
+                .is_some_and(|key| !tags.contains(key))
+            {
+                continue;
+            }
+            shown += 1;
             let draft = d.clone();
+            let edit_draft = d.clone();
+            let delete_id = d.id.clone();
+            let action_group = format!("saved-build-actions-{}", d.id);
+            let edit_label = format!("{} «{}»", crate::i18n::choose("Изменить", "Edit"), d.title);
+            let delete_label =
+                format!("{} «{}»", crate::i18n::choose("Удалить", "Delete"), d.title);
+            let confirm_id = d.id.clone();
+            let deleting = self.editor.deleting.as_deref() == Some(d.id.as_str());
+            let confirm = self.editor.delete_confirm.as_deref() == Some(d.id.as_str());
+            let mut card = crate::design_ui::panel(t)
+                .group(action_group.clone())
+                .tab_group()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .items_center()
+                        .child(
+                            // The identity remains clickable, but the explicit edit/delete controls
+                            // are siblings so their events cannot trigger the card's open handler.
+                            div()
+                                .id(format!("saved-editor-{}", d.id))
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .cursor_pointer()
+                                .rounded(px(8.))
+                                .child(tr(self.item_image(&d.item.id, 56.)))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(d.title.clone())
+                                        .child(div().text_xs().text_color(rgb(t.muted)).child(tr(
+                                            format!(
+                                                "{} · {} конфиг.",
+                                                crate::core_ui::name(&d.item),
+                                                d.configs.len()
+                                            ),
+                                        ))),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.editor_open(
+                                        draft.item.id.clone(),
+                                        None,
+                                        Some(draft.clone()),
+                                        cx,
+                                    )
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_1()
+                                .items_center()
+                                .flex_shrink_0()
+                                .child(
+                                    button(t, false)
+                                        .id(format!("editor-edit-{}", d.id))
+                                        .tab_index(0)
+                                        .aria_label(edit_label)
+                                        .min_h(px(28.))
+                                        .px_2()
+                                        .py_1()
+                                        .text_xs()
+                                        .opacity(if confirm || deleting { 1. } else { 0. })
+                                        .group_hover(action_group.clone(), |st| st.opacity(1.))
+                                        .focus(|st| st.opacity(1.))
+                                        .focus_visible(move |st| {
+                                            st.opacity(1.).border_color(rgb(t.accent))
+                                        })
+                                        .child(crate::i18n::choose("Изменить", "Edit"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.editor_open(
+                                                edit_draft.item.id.clone(),
+                                                None,
+                                                Some(edit_draft.clone()),
+                                                cx,
+                                            );
+                                        })),
+                                )
+                                .child(
+                                    button(t, false)
+                                        .id(format!("editor-delete-ask-{}", d.id))
+                                        .tab_index(0)
+                                        .aria_label(delete_label)
+                                        .min_h(px(28.))
+                                        .px_2()
+                                        .py_1()
+                                        .text_xs()
+                                        .text_color(rgb(0xee8877))
+                                        .opacity(if confirm || deleting { 1. } else { 0. })
+                                        .group_hover(action_group, |st| st.opacity(1.))
+                                        .focus(|st| st.opacity(1.))
+                                        .focus_visible(move |st| {
+                                            st.opacity(1.).border_color(rgb(t.accent))
+                                        })
+                                        .child(crate::i18n::choose("Удалить", "Delete"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            if !this.editor.saving && this.editor.deleting.is_none()
+                                            {
+                                                this.editor.delete_confirm =
+                                                    Some(delete_id.clone());
+                                                cx.notify();
+                                            }
+                                        })),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .children(tags.iter().map(|tag| {
+                            div()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(gpui::rgba(t.border))
+                                .px_2()
+                                .py_1()
+                                .text_xs()
+                                .text_color(rgb(t.accent))
+                                .child(purpose_label(tag))
+                        })),
+                );
+            if confirm {
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().text_sm().child(format!(
+                            "{} «{}»?",
+                            crate::i18n::choose("Удалить конфигурацию", "Delete configuration"),
+                            d.title
+                        )))
+                        .child(
+                            button(t, false)
+                                .id(("editor-delete-confirm", i))
+                                .tab_index(0)
+                                .aria_label(format!(
+                                    "{} «{}»",
+                                    crate::i18n::choose("Подтвердить удаление", "Confirm deletion"),
+                                    d.title
+                                ))
+                                .focus_visible(move |st| st.border_color(rgb(t.accent)))
+                                .text_xs()
+                                .text_color(rgb(0xee8877))
+                                .child(crate::i18n::choose("Да, удалить", "Yes, delete"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.editor_delete(&confirm_id, cx)
+                                })),
+                        )
+                        .child(
+                            button(t, false)
+                                .id(("editor-delete-cancel", i))
+                                .tab_index(0)
+                                .aria_label(crate::i18n::choose(
+                                    "Отменить удаление",
+                                    "Cancel deletion",
+                                ))
+                                .focus_visible(move |st| st.border_color(rgb(t.accent)))
+                                .text_xs()
+                                .child(crate::i18n::choose("Отмена", "Cancel"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if this.editor.deleting.is_none() {
+                                        this.editor.delete_confirm = None;
+                                        cx.notify();
+                                    }
+                                })),
+                        ),
+                );
+            }
+            if deleting {
+                card = card.child(
+                    div()
+                        .text_xs()
+                        .child(crate::i18n::choose("Удаляем…", "Deleting…")),
+                );
+            }
+            root = root.child(card);
+        }
+        if shown == 0 && !self.editor.saved.is_empty() {
             root = root.child(
-                button(t, false)
-                    .id(("saved-editor", i))
-                    .active(|style| style.opacity(0.72))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(tr(self.item_image(&d.item.id, 56.)))
-                    .child(tr(format!(
-                        "{} · {} · {} конфиг.",
-                        d.title,
-                        d.item.name,
-                        d.configs.len()
-                    )))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.editor_open(draft.item.id.clone(), None, Some(draft.clone()), cx)
-                    })),
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.muted))
+                    .child(crate::i18n::choose(
+                        "Нет конфигураций с выбранным направлением",
+                        "No configurations match the selected focus",
+                    )),
             );
         }
         if let Some(d) = &self.editor.draft {
@@ -542,6 +1012,9 @@ impl Nexus {
                     .id("resume-editor")
                     .child(tr("Продолжить текущий черновик →"))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.editor.deleting.is_some() {
+                            return;
+                        }
                         this.editor.active = true;
                         this.editor.library = false;
                         this.editor.draft = Some(draft.clone());
@@ -553,47 +1026,43 @@ impl Nexus {
     }
     pub(crate) fn editor_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let mut root = panel(t)
-            .p_3()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        button(t, false)
-                            .id("editor-back")
-                            .text_xs()
-                            .child(tr("← Мои билды"))
-                            .on_click(cx.listener(|this, _, _, cx| this.editor_library(cx))),
-                    )
-                    .child(
-                        button(t, true)
-                            .id("editor-save")
-                            .text_xs()
-                            .child(tr(if self.editor.saving {
-                                "Сохранение…"
-                            } else {
-                                "Сохранить"
-                            }))
-                            .on_click(cx.listener(|this, _, _, cx| this.editor_save(cx))),
-                    )
-                    .child(
-                        button(t, false)
-                            .id("editor-undo")
-                            .text_xs()
-                            .child(tr("↶ Отменить"))
-                            .on_click(cx.listener(|this, _, _, cx| this.editor_history(false, cx))),
-                    )
-                    .child(
-                        button(t, false)
-                            .id("editor-redo")
-                            .text_xs()
-                            .child(tr("↷ Повторить"))
-                            .on_click(cx.listener(|this, _, _, cx| this.editor_history(true, cx))),
-                    ),
-            )
-            .child(tr(self.editor_title.clone()));
+        let mut root = crate::design_ui::page(t).p_4().gap_3().child(
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    button(t, false)
+                        .id("editor-back")
+                        .text_xs()
+                        .child(tr("← Мои билды"))
+                        .on_click(cx.listener(|this, _, _, cx| this.editor_library(cx))),
+                )
+                .child(
+                    crate::design_ui::primary(t)
+                        .id("editor-save")
+                        .text_xs()
+                        .child(tr(if self.editor.saving {
+                            "Сохранение…"
+                        } else {
+                            "Сохранить"
+                        }))
+                        .on_click(cx.listener(|this, _, _, cx| this.editor_save(cx))),
+                )
+                .child(
+                    button(t, false)
+                        .id("editor-undo")
+                        .text_xs()
+                        .child(tr("↶ Отменить"))
+                        .on_click(cx.listener(|this, _, _, cx| this.editor_history(false, cx))),
+                )
+                .child(
+                    button(t, false)
+                        .id("editor-redo")
+                        .text_xs()
+                        .child(tr("↷ Повторить"))
+                        .on_click(cx.listener(|this, _, _, cx| this.editor_history(true, cx))),
+                ),
+        );
         if self.editor.loading {
             return root.child(tr("Загрузка снаряжения и локального каталога модов…"));
         }
@@ -605,16 +1074,46 @@ impl Nexus {
         };
         let cap = editor::capacity(&d.item, c);
         let stats = editor::stats(&d.item, c);
-        root = root.child(div().flex().gap_2().text_xs().child(tr(format!(
-            "{} · {} · {}",
-            d.item.name,
-            if self.editor.dirty {
-                "Есть изменения"
-            } else {
-                "Сохранено"
-            },
-            self.editor.notice
-        ))));
+        let mut unmodded = editor::new_config(&d.item);
+        unmodded["attack"] = c["attack"].clone();
+        let base_stats = editor::stats(&d.item, &unmodded);
+        root = root.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(self.item_image(&d.item.id, 64.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(20.))
+                                .line_height(px(28.))
+                                .child(tr(crate::core_ui::name(&d.item).to_owned())),
+                        )
+                        .child(
+                            div()
+                                .rounded(px(8.))
+                                .border_1()
+                                .border_color(gpui::rgba(t.border))
+                                .child(tr(self.editor_title.clone())),
+                        )
+                        .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
+                            "{} · {}",
+                            if self.editor.dirty {
+                                "Есть изменения"
+                            } else {
+                                "Сохранено"
+                            },
+                            self.editor.notice
+                        )))),
+                ),
+        );
         if let Some(e) = &self.editor.error {
             root = root.child(
                 div()
@@ -626,7 +1125,7 @@ impl Nexus {
         let mut tabs = div().flex().flex_wrap().gap_2();
         for (i, v) in d.configs.iter().enumerate() {
             tabs = tabs.child(
-                button(t, self.editor.index == i)
+                crate::design_ui::tab(t, self.editor.index == i)
                     .id(("editor-config", i))
                     .text_xs()
                     .child(tr(v["label"].as_str().unwrap_or("Конфигурация").to_owned()))
@@ -661,7 +1160,30 @@ impl Nexus {
                     cx.notify();
                 })),
         );
-        root = root.child(tr(tabs));
+        root = root.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(tabs)
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(if cap.used <= cap.available {
+                            t.accent
+                        } else {
+                            0xee8877
+                        }))
+                        .child(tr(format!(
+                            "Вместимость: {} / {} · свободно {}",
+                            cap.used,
+                            cap.available,
+                            cap.available - cap.used
+                        ))),
+                ),
+        );
         let mut settings = div()
             .flex()
             .flex_wrap()
@@ -707,7 +1229,7 @@ impl Nexus {
                     })),
             );
         }
-        root = root.child(tr(settings));
+
         let mut rank = div().flex().flex_wrap().gap_2().items_center().text_xs();
         for (key, label, max) in [
             (
@@ -739,7 +1261,7 @@ impl Nexus {
                 );
             }
         }
-        root = root.child(tr(rank)).child(self.editor_boosts_view(c, cx));
+        let equipment_controls = div().flex().flex_col().gap_4().child(settings).child(rank);
         let mut left = div().flex_1().min_w_0().flex().flex_col().gap_2();
         for (r, row) in builds::mod_rows(&d.category, c).iter().enumerate() {
             let special = row
@@ -889,10 +1411,10 @@ impl Nexus {
             .id("editor-palette")
             .max_h(px(320.))
             .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_1();
-        for (i, m) in found.iter().take(100).enumerate() {
+            .grid()
+            .grid_cols(2)
+            .gap_2();
+        for (i, m) in found.iter().take(48).enumerate() {
             let placed =
                 json!({"mod":m.data,"rank":m.data["fusionLimit"].as_u64().unwrap_or(0).min(20)});
             let Some(drag) = self.editor_drag(None, placed) else {
@@ -904,17 +1426,18 @@ impl Nexus {
                 button(t, false)
                     .id(("editor-palette-mod", i))
                     .text_xs()
-                    .child(tr(if crate::i18n::is_english() || m.name_ru.is_empty() {
-                        m.name.clone()
-                    } else {
-                        m.name_ru.clone()
-                    }))
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .text_color(rgb(t.muted))
-                            .child(tr(m.name.clone())),
-                    )
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .child(self.item_image(&m.id, 32.))
+                    .child(div().flex_1().min_w_0().line_clamp(2).child(tr(
+                        if crate::i18n::is_english() || m.name_ru.is_empty() {
+                            m.name.clone()
+                        } else {
+                            m.name_ru.clone()
+                        },
+                    )))
                     .on_drag(drag, |drag: &DragMod, pos, _, cx| {
                         cx.new(|_| {
                             let mut d = drag.clone();
@@ -930,7 +1453,7 @@ impl Nexus {
         palette = palette
             .child(list)
             .child(div().text_xs().text_color(rgb(t.muted)).child(tr(
-            "Показано до 100 совпадений; уточни поиск. Ауры/стойки доступны при выборе их слота.",
+            "Показано до 48 совпадений; уточни поиск. Ауры/стойки доступны при выборе их слота.",
         )));
         let workspace = div()
             .flex()
@@ -938,7 +1461,12 @@ impl Nexus {
             .gap_3()
             .flex_1()
             .min_w_0()
-            .child(div().text_lg().child(tr("Моды · выбранная конфигурация")))
+            .child(
+                div()
+                    .text_lg()
+                    .line_height(gpui::px(24.))
+                    .child(tr("Моды · выбранная конфигурация")),
+            )
             .child(tr(left))
             .child(tr(palette.w_full()));
         for e in &cap.errors {
@@ -956,20 +1484,123 @@ impl Nexus {
             .p_3()
             .border_t_1()
             .border_color(rgb(t.accent))
-            .child(div().text_lg().child(tr(if stats.warnings.is_empty() {
-                "Итоговые параметры · выбранный сценарий"
-            } else {
-                "Параметры · неполный расчёт эффектов"
-            })));
-        for (name, n, unit) in &stats.values {
-            results = results.child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_sm()
-                    .child(tr(name.clone()))
-                    .child(tr(format!("{n:.2}{unit}"))),
+            .child(div().text_lg().line_height(gpui::px(24.)).child(tr(
+                if stats.warnings.is_empty() {
+                    "Характеристики"
+                } else {
+                    "Неполный расчёт эффектов"
+                },
+            )));
+        results = results.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_between()
+                .gap_1()
+                .text_xs()
+                .text_color(rgb(t.muted))
+                .child(crate::i18n::choose("Без модификаций", "Unmodded"))
+                .child(crate::i18n::choose("С билдом / Δ", "With build / Δ")),
+        );
+        let purpose = editor::focus_tags(&d.item, c);
+        let mut purpose_row = div().flex().flex_wrap().gap_1().items_center().child(
+            div()
+                .text_xs()
+                .text_color(rgb(t.muted))
+                .child(if c["nexusFocusOverride"].is_array() {
+                    crate::i18n::choose("Метки вручную", "Manual focus")
+                } else {
+                    crate::i18n::choose("Метки по характеристикам", "Focus by stats")
+                }),
+        );
+        for key in editor::FOCUS_TAGS {
+            let selected = purpose.contains(&key);
+            purpose_row = purpose_row.child(
+                button(t, selected)
+                    .id(format!("editor-purpose-{key}"))
+                    .text_xs()
+                    .child(purpose_label(key))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.editor_change(
+                            |item, c| {
+                                let mut tags = editor::focus_tags(item, c);
+                                if tags.contains(&key) {
+                                    tags.retain(|tag| *tag != key);
+                                } else {
+                                    tags.push(key);
+                                }
+                                c["nexusFocusOverride"] = json!(tags);
+                                Ok(())
+                            },
+                            cx,
+                        );
+                    })),
             );
+        }
+        purpose_row = purpose_row.child(
+            button(t, false)
+                .id("editor-purpose-auto")
+                .text_xs()
+                .child(crate::i18n::choose("Авто", "Auto"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.editor_change(
+                        |_, c| {
+                            c["nexusFocusOverride"] = Value::Null;
+                            Ok(())
+                        },
+                        cx,
+                    );
+                })),
+        );
+        results = results.child(purpose_row);
+        for (name, n, unit) in &stats.values {
+            let baseline = base_stats
+                .values
+                .iter()
+                .find(|(k, _, u)| k == name && u == unit)
+                .map(|(_, v, _)| *v);
+            let delta = baseline.map(|v| n - v);
+            let mut row = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .py_1()
+                .border_b_1()
+                .border_color(gpui::rgba(t.border))
+                .text_sm()
+                .child(tr(name.clone()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_1()
+                        .child(
+                            div().text_xs().text_color(rgb(t.muted)).child(
+                                baseline
+                                    .map(|v| format!("{v:.2}{unit}"))
+                                    .unwrap_or_else(|| "—".into()),
+                            ),
+                        )
+                        .child(div().text_sm().child(format!("{n:.2}{unit}"))),
+                );
+            if let Some(delta) = delta {
+                row = row.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(delta_color(name, delta, t.muted)))
+                        .child(format!(
+                            "{delta:+.2}{}",
+                            if unit == "%" {
+                                crate::i18n::choose(" п.п.", " pp")
+                            } else {
+                                unit.as_str()
+                            }
+                        )),
+                );
+            }
+            results = results.child(row);
         }
         if let Some(a) = d.item.data["attacks"].as_array().filter(|a| !a.is_empty()) {
             let mut attacks = div().flex().flex_wrap().gap_2();
@@ -1018,16 +1649,47 @@ impl Nexus {
             d.rules,
             editor::RULES
         ))));
+        let inspector_tabs = div()
+            .flex()
+            .flex_wrap()
+            .gap_1()
+            .border_b_1()
+            .border_color(gpui::rgba(t.border))
+            .children(
+                ["Статы", "Снаряжение", "Усиления"]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, label)| {
+                        crate::design_ui::tab(t, self.editor_inspector_tab == index)
+                            .id(("editor-inspector-tab", index))
+                            .text_xs()
+                            .px_2()
+                            .child(tr(label))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.editor_inspector_tab = index;
+                                cx.notify();
+                            }))
+                    }),
+            );
+        let inspector_body = match self.editor_inspector_tab {
+            1 => equipment_controls,
+            2 => self.editor_boosts_view(c, cx),
+            _ => results,
+        };
+        let inspector = crate::design_ui::panel(t)
+            .gap_3()
+            .when(!self.compact, |el| el.w(px(288.)).flex_shrink_0())
+            .when(self.compact, |el| el.w_full())
+            .child(inspector_tabs)
+            .child(inspector_body);
         root.child(
             div()
                 .flex()
-                .gap_3()
+                .gap_4()
                 .items_start()
                 .when(self.compact, |el| el.flex_col())
                 .child(workspace)
-                .child(tr(results
-                    .when(!self.compact, |el| el.w(px(270.)).flex_shrink_0())
-                    .when(self.compact, |el| el.w_full()))),
+                .child(inspector),
         )
     }
 }

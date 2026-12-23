@@ -78,7 +78,7 @@ impl Nexus {
             }
             3 => {
                 if let Some(world) = &self.live.world {
-                    for news in world.data["news"].as_array().into_iter().flatten().take(5) {
+                    for news in world.data["news"].as_array().into_iter().flatten().take(16) {
                         if let Some(url) = news["imageLink"].as_str() {
                             requests.push((url.into(), None, Some(url.into())));
                         }
@@ -148,6 +148,49 @@ impl Nexus {
                 if let Some(detail) = &self.builds.detail {
                     let id = &detail.data.summary.item_id;
                     requests.push((id.clone(), Some(id.clone()), None));
+                    let config = &detail.data.config;
+                    let variant = config["variants"]
+                        .as_array()
+                        .and_then(|v| v.get(self.builds.variant))
+                        .unwrap_or(config);
+                    let shard_source = variant
+                        .get("shards")
+                        .or_else(|| {
+                            variant["formIndex"]
+                                .as_u64()
+                                .and_then(|i| config["formShards"].get(i.to_string()))
+                        })
+                        .or_else(|| config.get("shards"));
+                    for shard in shard_source
+                        .and_then(serde_json::Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .take(5)
+                    {
+                        if let Some(key) = crate::builds_mods_ui::shard_icon_id(
+                            shard["color"].as_str().unwrap_or(""),
+                            shard["tauforged"].as_bool().unwrap_or(false),
+                        ) {
+                            requests.push((key.clone(), Some(key), None));
+                        }
+                    }
+                    for ability in variant["helminth"]
+                        .as_object()
+                        .into_iter()
+                        .flat_map(|m| m.values())
+                        .take(8)
+                    {
+                        if let Some(image) = ability["name"]
+                            .as_str()
+                            .and_then(crate::builds_mods_ui::ability_image)
+                        {
+                            requests.push((
+                                format!("ability:{image}"),
+                                None,
+                                Some(format!("https://cdn.warframestat.us/img/{image}")),
+                            ));
+                        }
+                    }
                 }
                 for item in self.builds.items.iter().take(24) {
                     requests.push((item.id.clone(), Some(item.id.clone()), None));
@@ -156,26 +199,72 @@ impl Nexus {
             5 => {
                 if let Some(view) = &self.profile.view {
                     let tokens = nexus_domain::catalog::normalize(&self.profile.query);
-                    for owned in view
+                    if let Some((identity, _)) = &self.profile.editing {
+                        requests.push((identity.id.clone(), Some(identity.id.clone()), None));
+                    }
+                    if self.profile.collection_tab == 1 {
+                        for id in view
+                            .plan
+                            .missing
+                            .keys()
+                            .filter(|id| {
+                                let label =
+                                    view.recipes.get(*id).map(|r| r.name.as_str()).unwrap_or(id);
+                                let text =
+                                    nexus_domain::catalog::normalize(&format!("{label} {id}"));
+                                tokens.split_whitespace().all(|w| text.contains(w))
+                            })
+                            .skip(self.profile.offset)
+                            .take(48)
+                        {
+                            requests.push((id.clone(), Some(id.clone()), None));
+                        }
+                    } else {
+                        for owned in view
+                            .profile
+                            .inventory
+                            .iter()
+                            .filter(|o| {
+                                self.profile.collection_tab != 2
+                                    || view.plan.reserved.get(&o.item_id).copied().unwrap_or(0) > 0
+                            })
+                            .filter(|o| {
+                                let name = view
+                                    .profile
+                                    .identities
+                                    .iter()
+                                    .find(|i| i.id == o.item_id)
+                                    .map(|i| i.name.as_str())
+                                    .unwrap_or(&o.item_id);
+                                let text = nexus_domain::catalog::normalize(&format!(
+                                    "{name} {}",
+                                    o.item_id
+                                ));
+                                tokens.split_whitespace().all(|w| text.contains(w))
+                            })
+                            .skip(self.profile.offset)
+                            .take(48)
+                        {
+                            requests.push((
+                                owned.item_id.clone(),
+                                Some(owned.item_id.clone()),
+                                None,
+                            ));
+                        }
+                    }
+                }
+            }
+            6 => {
+                if let Some(view) = &self.profile.view {
+                    for id in view
                         .profile
-                        .inventory
+                        .goals
                         .iter()
-                        .filter(|o| {
-                            let name = view
-                                .profile
-                                .identities
-                                .iter()
-                                .find(|i| i.id == o.item_id)
-                                .map(|i| i.name.as_str())
-                                .unwrap_or(&o.item_id);
-                            let text =
-                                nexus_domain::catalog::normalize(&format!("{name} {}", o.item_id));
-                            tokens.split_whitespace().all(|w| text.contains(w))
-                        })
-                        .skip(self.profile.offset)
-                        .take(48)
+                        .map(|g| &g.item_id)
+                        .chain(view.plan.missing.keys())
+                        .take(60)
                     {
-                        requests.push((owned.item_id.clone(), Some(owned.item_id.clone()), None));
+                        requests.push((id.clone(), Some(id.clone()), None));
                     }
                 }
             }
@@ -186,6 +275,63 @@ impl Nexus {
                 }
                 for item in self.editor.items.iter().take(48) {
                     requests.push((item.id.clone(), Some(item.id.clone()), None));
+                }
+            }
+            8 => {
+                if let Some(draft) = &self.editor.draft {
+                    requests.push((draft.item.id.clone(), Some(draft.item.id.clone()), None));
+                    if self.editor.boost_panel == 3 {
+                        for (color, _) in nexus_domain::editor_upgrades::COLORS {
+                            for tau in [false, true] {
+                                if let Some(key) = crate::builds_mods_ui::shard_icon_id(color, tau)
+                                {
+                                    requests.push((key.clone(), Some(key), None));
+                                }
+                            }
+                        }
+                    } else if self.editor.boost_panel == 4 {
+                        if let Some(selected)=draft.configs.get(self.editor.index).and_then(|c|c[nexus_domain::editor_upgrades::helminth_key(&draft.item)]["ability"].as_str()).and_then(crate::builds_mods_ui::ability_image) {
+                            requests.push((format!("ability:{selected}"),None,Some(format!("https://cdn.warframestat.us/img/{selected}"))));
+                        }
+                        let query = nexus_domain::catalog::normalize(&self.editor.helminth_query);
+                        for (id, label) in nexus_domain::editor_upgrades::ABILITIES {
+                            let text = nexus_domain::catalog::normalize(&format!(
+                                "{label} {}",
+                                nexus_domain::editor_helminth::source(id).unwrap_or("Helminth")
+                            ));
+                            if query.is_empty() || text.contains(&query) {
+                                if let Some(image) = crate::builds_mods_ui::ability_image(id) {
+                                    requests.push((
+                                        format!("ability:{image}"),
+                                        None,
+                                        Some(format!("https://cdn.warframestat.us/img/{image}")),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    let selected = self.editor.selected.as_deref().unwrap_or("normal-0");
+                    let query = nexus_domain::catalog::normalize(&self.editor.query);
+                    for item in self
+                        .editor
+                        .mods
+                        .iter()
+                        .filter(|item| {
+                            nexus_domain::editor::compatible(&draft.item, &item.data, selected)
+                                .is_ok()
+                        })
+                        .filter(|item| {
+                            query.is_empty()
+                                || nexus_domain::catalog::normalize(&format!(
+                                    "{} {}",
+                                    item.name, item.name_ru
+                                ))
+                                .contains(&query)
+                        })
+                        .take(48)
+                    {
+                        requests.push((item.id.clone(), Some(item.id.clone()), None));
+                    }
                 }
             }
             _ => {}

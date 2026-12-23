@@ -38,12 +38,16 @@ pub struct TextInput {
     content: SharedString,
     pub placeholder: SharedString,
     pub clearable: bool,
+    pub prominent: bool,
+    blink_visible: bool,
+    blink_task: Option<gpui::Task<()>>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
+    scroll_offset: Pixels,
 }
 
 impl TextInput {
@@ -125,6 +129,8 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
+        self.reset_caret_blink();
+        cx.stop_propagation();
         self.is_selecting = true;
         window.request_virtual_keyboard();
 
@@ -181,7 +187,13 @@ impl TextInput {
         }
     }
 
+    fn reset_caret_blink(&mut self) {
+        self.blink_visible = true;
+        self.blink_task = None;
+    }
+
     fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+        self.reset_caret_blink();
         self.selected_range = offset..offset;
         self.selection_reversed = false;
         window.notify_text_selection_changed(&self.focus_handle);
@@ -211,7 +223,7 @@ impl TextInput {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        line.closest_index_for_x(position.x - bounds.left() + self.scroll_offset)
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -351,6 +363,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reset_caret_blink();
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -376,6 +389,7 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.reset_caret_blink();
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -421,11 +435,11 @@ impl EntityInputHandler for TextInput {
         let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start),
+                bounds.left() + last_layout.x_for_index(range.start) - self.scroll_offset,
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end),
+                bounds.left() + last_layout.x_for_index(range.end) - self.scroll_offset,
                 bounds.bottom(),
             ),
         ))
@@ -455,7 +469,7 @@ impl EntityInputHandler for TextInput {
         if last_layout.text != self.content {
             return None;
         }
-        let utf8_index = last_layout.closest_index_for_x(line_point.x);
+        let utf8_index = last_layout.closest_index_for_x(line_point.x + self.scroll_offset);
         Some(self.offset_to_utf16(utf8_index))
     }
 }
@@ -468,6 +482,7 @@ struct PrepaintState {
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
+    scroll_offset: Pixels,
 }
 
 impl Element for TextElement {
@@ -560,15 +575,28 @@ impl Element for TextElement {
             .shape_line(display_text, font_size, &runs, None);
 
         let cursor_pos = line.x_for_index(cursor);
+        let scroll_offset = if input.content.is_empty() {
+            px(0.)
+        } else {
+            caret_scroll(
+                input.scroll_offset,
+                cursor_pos,
+                line.width,
+                bounds.size.width,
+            )
+        };
         let (selection, cursor) = if selected_range.is_empty() {
             (
                 None,
                 Some(fill(
                     Bounds::new(
-                        point(bounds.left() + cursor_pos, bounds.top()),
-                        size(px(2.), bounds.bottom() - bounds.top()),
+                        point(
+                            bounds.left() + cursor_pos - scroll_offset,
+                            bounds.top() + px(5.),
+                        ),
+                        size(px(2.), (bounds.size.height - px(10.)).max(px(2.))),
                     ),
-                    gpui::blue(),
+                    rgb(input.theme.accent),
                 )),
             )
         } else {
@@ -576,15 +604,15 @@ impl Element for TextElement {
                 Some(fill(
                     Bounds::from_corners(
                         point(
-                            bounds.left() + line.x_for_index(selected_range.start),
+                            bounds.left() + line.x_for_index(selected_range.start) - scroll_offset,
                             bounds.top(),
                         ),
                         point(
-                            bounds.left() + line.x_for_index(selected_range.end),
+                            bounds.left() + line.x_for_index(selected_range.end) - scroll_offset,
                             bounds.bottom(),
                         ),
                     ),
-                    rgba(0x3311ff30),
+                    rgba((input.theme.accent << 8) | 0x38),
                 )),
                 None,
             )
@@ -593,6 +621,7 @@ impl Element for TextElement {
             line: Some(line),
             cursor,
             selection,
+            scroll_offset,
         }
     }
 
@@ -617,7 +646,7 @@ impl Element for TextElement {
         }
         let line = prepaint.line.take().unwrap();
         line.paint(
-            bounds.origin,
+            point(bounds.left() - prepaint.scroll_offset, bounds.top()),
             window.line_height(),
             gpui::TextAlign::Left,
             None,
@@ -626,13 +655,16 @@ impl Element for TextElement {
         )
         .unwrap();
 
-        if focus_handle.is_focused(window)
+        if window.is_window_active()
+            && focus_handle.is_focused(window)
+            && self.input.read(cx).blink_visible
             && let Some(cursor) = prepaint.cursor.take()
         {
             window.paint_quad(cursor);
         }
 
         self.input.update(cx, |input, _cx| {
+            input.scroll_offset = prepaint.scroll_offset;
             input.last_layout = Some(line);
             input.last_bounds = Some(bounds);
         });
@@ -640,7 +672,24 @@ impl Element for TextElement {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = window.is_window_active() && self.focus_handle.is_focused(window);
+        if focused {
+            if self.blink_task.is_none() {
+                self.blink_task = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(550))
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.blink_visible = !this.blink_visible;
+                        this.blink_task = None;
+                        cx.notify();
+                    });
+                }));
+            }
+        } else {
+            self.reset_caret_blink();
+        }
         div()
             .flex()
             .items_center()
@@ -648,6 +697,25 @@ impl Render for TextInput {
             .key_context("TextInput")
             .track_focus(&self.focus_handle(cx))
             .cursor(CursorStyle::IBeam)
+            .when(self.prominent, |el| {
+                el.rounded(px(8.))
+                    .border_1()
+                    .border_color(rgba(if focused {
+                        (self.theme.accent << 8) | 0x88
+                    } else {
+                        self.theme.border
+                    }))
+                    .bg(rgba(self.theme.surface))
+                    .px_2()
+                    .gap_1()
+                    .child(
+                        div()
+                            .font_family("Segoe MDL2 Assets")
+                            .text_size(px(14.))
+                            .text_color(rgb(self.theme.muted))
+                            .child("\u{e721}"),
+                    )
+            })
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
@@ -723,12 +791,16 @@ impl TextInput {
             content: "".into(),
             placeholder: "Поиск по названию · русский / English".into(),
             clearable: false,
+            prominent: false,
+            blink_visible: true,
+            blink_task: None,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
             last_layout: None,
             last_bounds: None,
             is_selecting: false,
+            scroll_offset: px(0.),
         }
     }
 }
@@ -749,4 +821,26 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("home", Home, Some("TextInput")),
         KeyBinding::new("end", End, Some("TextInput")),
     ]);
+}
+
+// Keep the insertion point visible without scrolling a short query away from its start.
+fn caret_scroll(previous: Pixels, caret: Pixels, text_width: Pixels, viewport: Pixels) -> Pixels {
+    let visible = (viewport - px(2.)).max(px(0.));
+    let maximum = (text_width - visible).max(px(0.));
+    previous
+        .min(caret)
+        .max(caret - visible)
+        .max(px(0.))
+        .min(maximum)
+}
+#[cfg(test)]
+mod caret_tests {
+    use super::*;
+    #[test]
+    fn follows_typing_and_returning_to_start() {
+        let end = caret_scroll(px(0.), px(300.), px(300.), px(100.));
+        assert_eq!(end, px(202.));
+        assert_eq!(caret_scroll(end, px(0.), px(300.), px(100.)), px(0.));
+        assert_eq!(caret_scroll(end, px(20.), px(20.), px(100.)), px(0.));
+    }
 }

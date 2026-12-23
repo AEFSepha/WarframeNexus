@@ -94,6 +94,7 @@ impl Service {
         query: &Query,
         force: bool,
     ) -> Result<(Snapshot<Page>, Option<String>)> {
+        ensure!(query.validate(), "Неверные фильтры билдов");
         if query.search.is_empty() {
             let url = list_url(query)?;
             return self
@@ -103,6 +104,17 @@ impl Service {
         // Arsenyx ranks text matches before the requested sort. Collect every
         // matching page before sorting/paginating, never just reorder one page.
         let mut source = query.clone();
+        if builds::needs_localized_search(&query.search) {
+            // Search local RU/EN catalogue aliases; the domain resolver accepts
+            // only a complete unique equipment name, never a partial/typo hit.
+            // Keep the original query for the UI and all explicit filters.
+            // A missing/unavailable localization falls back to original text.
+            if let Ok(items) = self.db.search(&query.search, "", 0).await
+                && let Some(localized) = builds::localized_equipment_search(&query.search, &items)
+            {
+                source.search = localized.to_owned();
+            }
+        }
         source.page = 1;
         source.sort = builds::Sort::Newest;
         let key = format!("community-build-search-v1:{}", list_url(&source)?);

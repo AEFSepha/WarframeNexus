@@ -1,11 +1,12 @@
 use crate::Nexus;
+use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
 use gpui::{Context, Div, ScrollHandle, div, prelude::*, px, rgb, rgba};
 use nexus_domain::{
     catalog::CatalogItem,
     comparison::{self, AddError, Selection},
 };
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 
 #[derive(Default)]
 pub(crate) struct ComparisonState {
@@ -15,6 +16,45 @@ pub(crate) struct ComparisonState {
     pub message: Option<String>,
     pub outer_scroll: ScrollHandle,
     scroll: ScrollHandle,
+}
+fn compare_delta_color(
+    label: &str,
+    value: &comparison::Cell,
+    base: &comparison::Cell,
+    muted: u32,
+) -> u32 {
+    let (comparison::Cell::Number(n, unit), comparison::Cell::Number(b, base_unit)) = (value, base)
+    else {
+        return muted;
+    };
+    if unit != base_unit || (n - b).abs() < 0.000001 {
+        return muted;
+    }
+    let lower_better = matches!(label, "Перезарядка" | "Изготовление" | "Время изготовления");
+    let higher_better = matches!(
+        label,
+        "Здоровье"
+            | "Щиты"
+            | "Броня"
+            | "Энергия"
+            | "Скорость бега"
+            | "Базовый урон"
+            | "Критический шанс"
+            | "Критический множитель"
+            | "Шанс статуса"
+            | "Темп стрельбы / атак"
+            | "Мультивыстрел"
+            | "Магазин"
+            | "Боезапас"
+    );
+    if !lower_better && !higher_better {
+        return muted;
+    }
+    if (n > b) != lower_better {
+        0x8bc49a
+    } else {
+        0xee8877
+    }
 }
 fn name(item: &CatalogItem) -> String {
     if crate::i18n::is_english() || item.name_ru.is_empty() {
@@ -195,7 +235,15 @@ impl Nexus {
                             .when(index > 0, |el| {
                                 el.when_some(value.delta(&row.cells[0]), |el, delta| {
                                     el.child(
-                                        div().text_xs().text_color(rgb(t.accent)).child(tr(delta)),
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(compare_delta_color(
+                                                row.label,
+                                                value,
+                                                &row.cells[0],
+                                                t.muted,
+                                            )))
+                                            .child(tr(delta)),
                                     )
                                 })
                             })
@@ -206,7 +254,7 @@ impl Nexus {
             .child(div().flex().flex_wrap().gap_2().items_center()
                 .child(button(t,false).id("comparison-back").child(tr("← Назад"))
                     .on_click(cx.listener(|this,_,_,cx|this.close_comparison(cx))))
-                .child(div().text_2xl().child(tr("Сравнение предметов")))
+                .child(div().text_2xl().line_height(gpui::px(32.)).child(tr("Сравнение предметов")))
                 .child(button(t,self.comparison.differences_only).id("comparison-differences")
                     .child(tr(if self.comparison.differences_only {"Только различия · вкл."}else{"Только различия"}))
                     .on_click(cx.listener(|this,_,_,cx| {
@@ -216,8 +264,9 @@ impl Nexus {
                     .on_click(cx.listener(|this,_,_,cx|this.scroll_comparison(200.,cx))))
                 .child(button(t,false).id("comparison-right").px_3().py_1().child(tr("→"))
                     .on_click(cx.listener(|this,_,_,cx|this.scroll_comparison(-200.,cx)))))
-            .child(div().text_sm().text_color(rgb(t.muted)).child(tr(
-                "Базовые поля каталога без модов. Разница — относительно первой колонки; «—» — нет данных. Режимы атак не объединяются. Плюс и минус не означают «лучше/хуже».")))
+            .child(div().text_sm().text_color(rgb(t.muted)).child(crate::i18n::choose(
+                "Базовые поля каталога без модов. Разница относительно первой колонки; «—» — нет данных. Цвет обозначает обычное направление улучшения, а неоднозначные параметры нейтральны.",
+                "Base catalogue fields without mods. Differences refer to the first column; — means unavailable. Color marks the usual direction of improvement; ambiguous values stay neutral.")))
             .child(self.comparison_tray(cx));
         if items.len() < 2 {
             body = body.child(div().text_sm().child(tr(

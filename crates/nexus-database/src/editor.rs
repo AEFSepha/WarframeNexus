@@ -41,6 +41,21 @@ impl Database {
         .map(|s| Ok(serde_json::from_str(&s)?))
         .collect()
     }
+    /// Delete only the version explicitly confirmed by the user.
+    pub async fn delete_build(&self, id: &str, revision: u64) -> Result<()> {
+        ensure!(
+            revision > 0 && revision <= i64::MAX as u64,
+            "Некорректная версия билда"
+        );
+        let affected = sqlx::query("DELETE FROM local_builds WHERE id=? AND revision=?")
+            .bind(id)
+            .bind(revision as i64)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+        ensure!(affected == 1, "Билд изменился в другом окне или уже удалён");
+        Ok(())
+    }
     pub async fn save_build(&self, draft: &Draft, now: i64) -> Result<Draft> {
         editor::validate(draft).map_err(anyhow::Error::msg)?;
         let mut saved = draft.clone();
@@ -119,6 +134,11 @@ mod tests {
         assert_eq!(rows[0].revision, 2);
         assert_eq!(rows[0].title, "Latest");
         assert_eq!(rows[0].configs, saved.configs);
+        assert!(db.delete_build(&saved.id, 1).await.is_err());
+        assert_eq!(db.local_builds().await.unwrap().len(), 1);
+        db.delete_build(&saved.id, saved.revision).await.unwrap();
+        assert!(db.local_builds().await.unwrap().is_empty());
+        assert!(db.delete_build(&saved.id, saved.revision).await.is_err());
     }
     #[tokio::test]
     async fn riven_arcane_conditions_and_independent_configs_survive_sqlite_roundtrip() {

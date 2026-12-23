@@ -1,8 +1,9 @@
 use crate::Nexus;
+use crate::design_ui::button;
 use crate::i18n::child as tr;
 use gpui::{Context, Div, div, prelude::*, px};
 use nexus_domain::{editor, editor_upgrades as upgrades};
-use nexus_glass::{THEMES, button};
+use nexus_glass::THEMES;
 use serde_json::{Value, json};
 
 impl Nexus {
@@ -22,29 +23,15 @@ impl Nexus {
         let mut slots = div().flex().flex_wrap().gap_2();
         for i in 0..5 {
             let v = &c[key][i];
-            let label = upgrades::EFFECTS
-                .iter()
-                .find(|(_, id, _)| v["effect"] == *id)
-                .map(|(_, _, label)| *label)
-                .unwrap_or(if v.is_null() {
-                    "Пусто"
-                } else {
-                    "Импорт"
-                });
             slots = slots.child(
                 button(t, slot == i)
                     .id(format!("shard-slot-{i}"))
-                    .text_xs()
-                    .child(tr(format!(
-                        "{} · {}{}",
-                        i + 1,
-                        label,
-                        if v["tauforged"] == true {
-                            " · Тау"
-                        } else {
-                            ""
-                        }
-                    )))
+                    .w(px(136.))
+                    .p_2()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(self.shard_visual(v, i, 60.))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor.shard_slot = i;
                         if let Some(index) = upgrades::COLORS.iter().position(|(id, _)| {
@@ -62,11 +49,18 @@ impl Nexus {
         }
         root = root.child(tr(slots));
         let mut colors = div().flex().flex_wrap().gap_2();
-        for (i, (_, label)) in upgrades::COLORS.iter().enumerate() {
+        for (i, (color, label)) in upgrades::COLORS.iter().enumerate() {
+            let visual = crate::builds_mods_ui::shard_icon_id(color, false);
             colors = colors.child(
                 button(t, self.editor.shard_color == i)
                     .id(format!("shard-color-{i}"))
                     .text_xs()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .when_some(visual, |button, key| {
+                        button.child(self.item_image(&key, 24.))
+                    })
                     .child(tr(*label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor.shard_color = i;
@@ -271,10 +265,37 @@ impl Nexus {
         let selected = upgrades::ABILITIES
             .iter()
             .find(|(id, _)| v["ability"] == *id);
-        if let Some((id, label)) = selected {
-            root = root
-                .child(tr(format!("Выбрано: {label}")))
-                .child(tr(nexus_domain::editor_helminth::note(id)));
+        if let Some((id, _)) = selected {
+            root =
+                root.child(
+                    crate::design_ui::panel(t)
+                        .p_2()
+                        .flex_row()
+                        .items_start()
+                        .child(self.ability_icon(id, 64.))
+                        .child(
+                            div()
+                                .min_w_0()
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .child(crate::builds_mods_ui::ability_title(id)),
+                                )
+                                .child(div().text_xs().text_color(gpui::rgb(t.muted)).child(
+                                    format!(
+                                        "{}: {}",
+                                        crate::i18n::choose("Источник", "Source"),
+                                        nexus_domain::editor_helminth::source(id)
+                                            .unwrap_or("Helminth")
+                                    ),
+                                ))
+                                .child(tr(nexus_domain::editor_helminth::note(id))),
+                        ),
+                );
         }
         let mut abilities = div().flex().flex_wrap().gap_2();
         for (id, label) in upgrades::ABILITIES {
@@ -299,7 +320,22 @@ impl Nexus {
                 button(t, v["ability"] == *id)
                     .id(format!("helminth-{id}"))
                     .text_xs()
-                    .child(tr(*label))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w(px(144.))
+                    .child(self.ability_icon(id, 36.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(crate::builds_mods_ui::ability_title(id))
+                            .child(div().text_xs().text_color(gpui::rgb(t.muted)).child(
+                                nexus_domain::editor_helminth::source(id).unwrap_or("Helminth"),
+                            )),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_change(
                             |item, c| {

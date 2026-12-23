@@ -1,3 +1,4 @@
+use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
 use crate::{Nexus, core_ui::category_name};
 use gpui::{Context, Div, div, prelude::*, px, rgb};
@@ -6,7 +7,7 @@ use nexus_domain::{
     catalog::normalize,
     mastery::{MasteryEntry, MasteryRecord, rank_name, threshold},
 };
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 #[derive(Default)]
 pub struct MasteryState {
     pub open: bool,
@@ -100,7 +101,7 @@ impl Nexus {
     }
     pub(crate) fn mastery_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let mut root = panel(t).w_full().gap_3().child(
+        let mut root = crate::design_ui::page(t).w_full().gap_3().child(
             div()
                 .flex()
                 .gap_3()
@@ -117,7 +118,12 @@ impl Nexus {
                             cx.notify();
                         })),
                 )
-                .child(div().text_2xl().child(tr("Мастерство")))
+                .child(
+                    div()
+                        .text_2xl()
+                        .line_height(gpui::px(32.))
+                        .child(tr("Мастерство")),
+                )
                 .child(
                     button(t, false)
                         .id("mastery-refresh")
@@ -139,7 +145,7 @@ impl Nexus {
         if let Some(e) = &self.mastery.editing {
             let id = e.item.identity.id.clone();
             root=root.child(panel(t).p_3().gap_2()
-                .child(div().text_lg().text_color(rgb(t.accent)).child(tr(format!("История XP · {}",crate::i18n::choose(&e.item.identity.name, &e.item.name_en)))))
+                .child(div().text_lg().line_height(gpui::px(24.)).text_color(rgb(t.accent)).child(tr(format!("История XP · {}",crate::i18n::choose(&e.item.identity.name, &e.item.name_en)))))
                 .child(div().text_xs().child(tr(format!("Высший достигнутый ранг (0–{}), не текущий ранг после Формы. Эта запись заменяет оценку из коллекции; количество предметов не меняется.",e.item.max_rank))))
                 .child(div().border_1().border_color(gpui::rgba(t.border)).rounded_lg().child(tr(self.mastery_fields[2].clone())))
                 .when(e.item.gilding,|p|p.child(button(t,self.mastery.gilded).id("mastery-gilded").text_xs().child(tr(if self.mastery.gilded {"Золочение подтверждено"}else{"Без подтверждения золочения: XP не начисляется"})).on_click(cx.listener(|this,_,_,cx|{this.mastery.gilded= !this.mastery.gilded;cx.notify();}))))
@@ -153,7 +159,7 @@ impl Nexus {
         let total = report.earned + settings.extra_xp;
         let mastered = report.entries.iter().filter(|e| e.remaining == 0).count();
         let next = threshold(settings.passed_rank + 1);
-        root=root.child(div().text_lg().text_color(rgb(t.accent)).child(tr(format!("Учтено {} XP · освоено {} / {}",report.earned,mastered,report.entries.len()))))
+        root=root.child(div().text_lg().line_height(gpui::px(24.)).text_color(rgb(t.accent)).child(tr(format!("Учтено {} XP · освоено {} / {}",report.earned,mastered,report.entries.len()))))
             .child(tr(format!("Потенциал каталога: {} XP · осталось {} XP · в наличии ещё {} XP",report.maximum,report.maximum-report.earned,report.owned_remaining)))
             .child(tr(format!("Пройденный {} · XP вне каталога {} · всего учтено {}",rank_name(settings.passed_rank),settings.extra_xp,total)))
             .child(tr(if total>=next {format!("По учтённому XP порог {} достигнут. Испытание и условия нужно пройти в игре.",rank_name(settings.passed_rank+1))}else{format!("До порога {}: {} XP (порог {}).",rank_name(settings.passed_rank+1),next-total,next)}))
@@ -332,9 +338,17 @@ impl Nexus {
                 panel(t)
                     .p_3()
                     .gap_2()
-                    .child(div().text_lg().text_color(rgb(t.accent)).child(tr(
-                        crate::i18n::choose(&e.item.identity.name, &e.item.name_en).to_owned(),
-                    )))
+                    .child(
+                        div()
+                            .text_lg()
+                            .line_height(gpui::px(24.))
+                            .text_color(rgb(t.accent))
+                            .child(tr(crate::i18n::choose(
+                                &e.item.identity.name,
+                                &e.item.name_en,
+                            )
+                            .to_owned())),
+                    )
                     .child(tr(format!(
                         "{} · ранг {}/{} · XP {}/{} · осталось {} · MR {}{}{}",
                         category(&e.item.category),

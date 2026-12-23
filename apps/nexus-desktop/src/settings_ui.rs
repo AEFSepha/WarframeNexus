@@ -1,6 +1,7 @@
 use crate::Nexus;
+use crate::design_ui::{button, panel};
 use gpui::{Context, Div, Window, WindowBackgroundAppearance, div, prelude::*, px, rgb, size};
-use nexus_glass::{THEMES, button, panel};
+use nexus_glass::THEMES;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -8,6 +9,7 @@ use std::path::PathBuf;
 #[serde(default)]
 pub(crate) struct Preferences {
     pub theme: usize,
+    pub interface_font: usize,
     pub language: crate::i18n::Language,
     pub performance: bool,
     pub sidebar_collapsed: bool,
@@ -23,6 +25,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             theme: 0,
+            interface_font: crate::preview_fonts::DEFAULT_FONT,
             language: crate::i18n::Language::System,
             performance: false,
             sidebar_collapsed: false,
@@ -55,6 +58,9 @@ impl Preferences {
     }
     fn normalize(&mut self) {
         self.theme = self.theme.min(THEMES.len() - 1);
+        if self.interface_font >= crate::preview_fonts::FAMILIES.len() {
+            self.interface_font = crate::preview_fonts::DEFAULT_FONT;
+        }
         if !self.update_source_configured && self.update_repository.is_empty() {
             self.update_repository = crate::updates::DEFAULT_REPOSITORY.into();
         }
@@ -69,6 +75,7 @@ impl Nexus {
     pub(crate) fn persist_preferences(&self) -> anyhow::Result<()> {
         let p = Preferences {
             theme: self.theme,
+            interface_font: self.preview_font,
             language: crate::i18n::selection(),
             performance: self.performance,
             sidebar_collapsed: self.sidebar_collapsed,
@@ -88,9 +95,10 @@ impl Nexus {
     pub(crate) fn settings_view(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         use crate::i18n::{Language, child as tr};
         let t = THEMES[self.theme];
-        panel(t).w_full().gap_4()
-            .child(div().text_2xl().child(tr("Настройки")))
-            .child(div().text_lg().child(tr("Язык интерфейса")))
+        crate::design_ui::page(t).w_full().gap_4()
+            .child(div().text_2xl().line_height(gpui::px(32.)).child(tr("Настройки")))
+            .child(panel(t).gap_3()
+            .child(div().text_lg().line_height(gpui::px(24.)).child(tr("Язык интерфейса")))
             .child(div().flex().flex_wrap().gap_2().children([
                 (Language::System, crate::i18n::choose("Автоматически · язык Windows", "Automatic · Windows language")),
                 (Language::Russian, "Русский"),
@@ -108,7 +116,12 @@ impl Nexus {
                     }))
             })))
             .child(div().text_sm().text_color(rgb(t.muted)).child(tr("Автоматически: русский для Windows на русском, английский для остальных языков. Выбор сохраняется и применяется сразу.")))
-            .child(div().text_lg().child(tr("Оформление")))
+            .child(div().text_lg().line_height(gpui::px(24.)).child(tr("Шрифт интерфейса")))
+            .child(self.interface_font_picker(cx))
+            .child(div().text_sm().text_color(rgb(t.muted)).child(tr("Применяется сразу и сохраняется на этом устройстве.")))
+)
+            .child(panel(t).gap_3()
+            .child(div().text_lg().line_height(gpui::px(24.)).child(tr("Оформление")))
             .child(div().flex().flex_wrap().gap_3().children(THEMES.iter().copied().enumerate().map(|(index, theme)| {
                 let selected = self.theme == index;
                 button(t, selected).id(("settings-theme", index)).w(px(164.)).p_2()
@@ -132,10 +145,12 @@ impl Nexus {
                         this.performance = true; window.set_background_appearance(WindowBackgroundAppearance::Opaque);
                         this.save_preferences(); cx.notify();
                     }))))
-            .child(div().text_lg().child(tr("Окно и навигация")))
+)
+            .child(panel(t).gap_3()
+            .child(div().text_lg().line_height(gpui::px(24.)).child(tr("Окно и навигация")))
             .child(div().flex().flex_wrap().gap_2()
                 .child(button(t, self.sidebar_collapsed).id("settings-sidebar").child(tr("Компактная боковая панель"))
-                    .on_click(cx.listener(|this, _, _, cx| { this.sidebar_collapsed = !this.sidebar_collapsed; this.save_preferences(); cx.notify(); })))
+                    .on_click(cx.listener(|this, _, _, cx| { this.toggle_sidebar(cx); })))
                 .child(button(t, window.is_maximized()).id("settings-maximize").child(tr("Развернуть / восстановить окно"))
                     .on_click(|_, window, _| crate::shell_ui::toggle_maximize(window)))
                 .child(button(t, window.is_fullscreen()).id("settings-fullscreen").child(tr("Полный экран · F11"))
@@ -145,8 +160,9 @@ impl Nexus {
                     .on_click(|_, window, _| resize_window(window, 800., 600.)))
                 .child(button(t, false).id("settings-normal-window").child(tr("Обычное окно · 1200 × 780"))
                     .on_click(|_, window, _| resize_window(window, 1200., 780.))))
+)
             .child(self.updates_view(cx))
-            .child(div().text_lg().child(tr("Данные")))
+            .child(div().text_lg().line_height(gpui::px(24.)).child(tr("Данные")))
             .child(div().text_sm().text_color(rgb(t.muted)).child(tr(self.startup.status.clone())))
             .child(button(t, false).id("settings-sync").child(tr(if self.core.syncing { "Обновление каталога…" } else { "Обновить каталог" }))
                 .on_click(cx.listener(|this, _, _, cx| this.sync_catalog(cx))))
@@ -240,10 +256,13 @@ mod preference_tests {
         let mut old: Preferences =
             serde_json::from_str(r#"{"theme":2,"performance":false}"#).unwrap();
         assert_eq!(old.language, Language::System);
+        assert_eq!(old.interface_font, crate::preview_fonts::DEFAULT_FONT);
+        old.interface_font = 2;
         old.language = Language::English;
         let restored: Preferences =
             serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
         assert_eq!(restored.language, Language::English);
+        assert_eq!(restored.interface_font, 2);
         assert_eq!(restored.theme, 2);
         assert!(!restored.performance);
         let future: Preferences =

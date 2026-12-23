@@ -1,4 +1,5 @@
 //! Public community build metadata. Publication and modification are distinct.
+use crate::catalog::{CatalogItem, aliases, normalize};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +92,38 @@ impl Query {
                 .is_none_or(|id| id.starts_with("/Lotus/") && id.len() <= 1024)
     }
 }
+/// Only map a complete, unambiguous Russian equipment name from the local
+/// catalogue. The free-text search remains a free-text query: do not infer a
+/// specific item filter or rewrite arbitrary user-authored title/guide text.
+pub fn needs_localized_search(search: &str) -> bool {
+    search.chars().any(|c| matches!(c, '\u{0400}'..='\u{052f}'))
+}
+pub fn localized_equipment_search<'a>(search: &str, items: &'a [CatalogItem]) -> Option<&'a str> {
+    if !needs_localized_search(search) {
+        return None;
+    }
+    let normalized = normalize(search);
+    let alias = aliases(search);
+    let names = items
+        .iter()
+        .filter(|item| crate::editor::category(item) != "unsupported")
+        .filter(|item| {
+            item.id.starts_with("/Lotus/") && !item.name.is_empty() && !item.name_ru.is_empty()
+        })
+        .filter(|item| {
+            let ru = normalize(&item.name_ru);
+            let ru_alias = aliases(&item.name_ru);
+            normalized == ru || alias == ru_alias
+        })
+        .map(|item| item.name.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+    if names.len() == 1 {
+        names.into_iter().next()
+    } else {
+        None
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Summary {
     pub id: String,
@@ -526,5 +559,63 @@ mod tests {
                 .unwrap()
                 .contains("Not cached")
         );
+    }
+}
+
+#[cfg(test)]
+mod localized_search_tests {
+    use super::*;
+    fn equipment(id: &str, name: &str, name_ru: &str, category: &str) -> CatalogItem {
+        CatalogItem {
+            id: id.into(),
+            name: name.into(),
+            name_ru: name_ru.into(),
+            category: category.into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: serde_json::json!({}),
+        }
+    }
+    #[test]
+    fn russian_equipment_text_search_preserves_exact_variants_and_rejects_non_names() {
+        let items = [
+            equipment(
+                "/Lotus/Powersuits/AntiMatter/Anti",
+                "Nova",
+                "Нова",
+                "Warframes",
+            ),
+            equipment(
+                "/Lotus/Powersuits/AntiMatter/NovaPrime",
+                "Nova Prime",
+                "Нова Прайм",
+                "Warframes",
+            ),
+            equipment(
+                "/Lotus/Types/Items/Chassis",
+                "Chassis",
+                "Каркас",
+                "Components",
+            ),
+        ];
+        assert_eq!(localized_equipment_search("Нова", &items), Some("Nova"));
+        assert_eq!(
+            localized_equipment_search("НОВА прайм", &items),
+            Some("Nova Prime")
+        );
+        assert_eq!(
+            localized_equipment_search("Нова Prime", &items),
+            Some("Nova Prime")
+        );
+        assert_eq!(localized_equipment_search("Nova", &items), None);
+        assert_eq!(localized_equipment_search("Нова урон", &items), None);
+        assert_eq!(localized_equipment_search("Новаа", &items), None);
+        assert_eq!(localized_equipment_search("Каркас", &items), None);
+        assert_eq!(localized_equipment_search("Нова", &[]), None);
+        let ambiguous = [
+            items[0].clone(),
+            equipment("/Lotus/Weapons/Other", "Other", "Нова", "Primary"),
+        ];
+        assert_eq!(localized_equipment_search("Нова", &ambiguous), None);
     }
 }
