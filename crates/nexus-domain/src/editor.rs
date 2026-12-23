@@ -448,17 +448,16 @@ pub fn validate(d: &Draft) -> Result<(), String> {
         return Err("Некорректный билд".into());
     }
     for c in &d.configs {
-        if let Some(tags) = c.get("nexusFocusOverride") {
-            if !tags.is_null()
-                && tags.as_array().is_none_or(|tags| {
-                    tags.len() > FOCUS_TAGS.len()
-                        || tags
-                            .iter()
-                            .any(|tag| tag.as_str().is_none_or(|key| !FOCUS_TAGS.contains(&key)))
-                })
-            {
-                return Err("Некорректные метки билда".into());
-            }
+        if let Some(tags) = c.get("nexusFocusOverride")
+            && !tags.is_null()
+            && tags.as_array().is_none_or(|tags| {
+                tags.len() > FOCUS_TAGS.len()
+                    || tags
+                        .iter()
+                        .any(|tag| tag.as_str().is_none_or(|key| !FOCUS_TAGS.contains(&key)))
+            })
+        {
+            return Err("Некорректные метки билда".into());
         }
         fx::validate(&d.item, c)?;
         crate::editor_upgrades::validate(&d.item, c)?;
