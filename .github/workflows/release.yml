@@ -2,12 +2,18 @@ name: Windows release
 on:
   push:
     tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing stable version tag (e.g. v0.3.0)'
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.release_tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -19,6 +25,7 @@ jobs:
     env:
       CARGO_BUILD_JOBS: 2
       GH_TOKEN: ${{ github.token }}
+      NEXUS_RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
     defaults:
       run:
         shell: pwsh
@@ -26,20 +33,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
       - name: Validate version and check existing release
         id: version
         run: |
+          $PSNativeCommandUseErrorActionPreference = $false
           $version = python -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])"
-          if ($env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag must match workspace version' }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($env:NEXUS_RELEASE_TAG -ne "v$version") { throw 'Tag must match workspace version' }
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'This workflow publishes stable versions only' }
           "version=$version" >> $env:GITHUB_OUTPUT
-          $existing = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:GITHUB_REF_NAME" 2>&1
+          $existing = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:NEXUS_RELEASE_TAG" 2>&1
           if ($LASTEXITCODE -eq 0) {
             'skip=true' >> $env:GITHUB_OUTPUT
             Write-Output 'Release already exists; existing assets will not be overwritten.'
           } elseif (($existing -join "`n") -match 'HTTP 404') {
             'skip=false' >> $env:GITHUB_OUTPUT
           } else { throw ($existing -join "`n") }
+          # A missing release is expected for a new tag. Explicitly clear native exit status.
+          exit 0
       - name: Rust Stable
         if: steps.version.outputs.skip == 'false'
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
@@ -88,7 +100,7 @@ jobs:
         run: |
           $notes = "docs/releases/$env:NEXUS_VERSION.md"
           if (-not (Test-Path -LiteralPath $notes)) { throw "Release notes missing: $notes" }
-          gh release create $env:GITHUB_REF_NAME "dist/WarframeNexus-$env:NEXUS_VERSION-Setup-x64.exe" dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "Warframe Nexus $env:NEXUS_VERSION" --notes-file $notes
+          gh release create $env:NEXUS_RELEASE_TAG "dist/WarframeNexus-$env:NEXUS_VERSION-Setup-x64.exe" dist/SHA256SUMS.txt --repo $env:GITHUB_REPOSITORY --verify-tag --draft --title "Warframe Nexus $env:NEXUS_VERSION" --notes-file $notes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          gh release edit $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --draft=false --latest
+          gh release edit $env:NEXUS_RELEASE_TAG --repo $env:GITHUB_REPOSITORY --draft=false --latest
           exit $LASTEXITCODE
