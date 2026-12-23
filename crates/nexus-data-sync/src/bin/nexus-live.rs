@@ -17,6 +17,22 @@ async fn main() -> Result<()> {
         .nth(1)
         .unwrap_or_else(|| "target/release/data".into());
     let db = Database::open(&std::path::Path::new(&folder).join("nexus.sqlite3")).await?;
+    if std::env::args().any(|a| a == "--cycles-only") {
+        let source = nexus_data_sync::live::world_cycles::fetch(
+            &Http::new()?,
+            nexus_data_sync::live::world_cycles::URL,
+        )
+        .await?;
+        println!(
+            "DE cycle source {}; {} cycles",
+            source.source_at,
+            source.cycles.len()
+        );
+        for (key, cycle) in &source.cycles {
+            println!("{key}: {} until {}", cycle.state, cycle.expires_at);
+        }
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--world-only") {
         let language = if std::env::args().any(|a| a == "--english") {
             "en"
@@ -37,6 +53,21 @@ async fn main() -> Result<()> {
         let mut world = None;
         for event in receiver.try_iter() {
             match event {
+                Event::Live(LiveEvent::WorldCycles { snapshot, error }) => {
+                    if let Some(snapshot) = snapshot {
+                        println!(
+                            "DE cycle source {}; {} cycles",
+                            snapshot.data.source_at,
+                            snapshot.data.cycles.len()
+                        );
+                        for (key, cycle) in &snapshot.data.cycles {
+                            println!("{key}: {} until {}", cycle.state, cycle.expires_at);
+                        }
+                    }
+                    if let Some(error) = error {
+                        eprintln!("DE cycle fallback: {error}");
+                    }
+                }
                 Event::Live(LiveEvent::Error { message, .. }) => anyhow::bail!(message),
                 Event::Live(LiveEvent::World { snapshot, .. }) => world = Some(snapshot),
                 _ => {}

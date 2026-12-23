@@ -133,6 +133,15 @@ pub(crate) async fn run(
             refreshing: false,
         }));
     }
+    if let Ok(Some(snapshot)) = db
+        .cached::<live::world_cycles::CycleSnapshot>(live::world_cycles::CACHE_KEY)
+        .await
+    {
+        let _ = events.send(Event::Live(live::LiveEvent::WorldCycles {
+            snapshot: Some(snapshot),
+            error: None,
+        }));
+    }
     if let Ok(Some(Snapshot { fetched_at, .. })) = db.cached::<Value>("market-manifest").await {
         let _ = events.send(Event::Live(live::LiveEvent::Manifest {
             i64_time: fetched_at,
@@ -183,7 +192,7 @@ pub(crate) async fn run(
         ),
         bounded(
             "Состояние мира",
-            Duration::from_secs(40),
+            Duration::from_secs(45),
             refresh_live(
                 &live,
                 live::LiveCommand::World {

@@ -5,6 +5,64 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Exact aliases from the reward-only store records, plus the game icon for Forma.
+fn catalog_override(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "/Lotus/Types/Items/MiscItems/Forma" | "/Lotus/StoreItems/Types/Items/MiscItems/Forma" => {
+            "Forma.png"
+        }
+        "/Lotus/StoreItems/Types/Items/FusionTreasures/OroFusexF" => "OroFusexF.png",
+        "/Lotus/StoreItems/Types/Items/MiscItems/Kuva" => "Kuva.png",
+        "/Lotus/StoreItems/Types/Items/MiscItems/UtilityUnlocker" => "UtilityModule.png",
+        "/Lotus/StoreItems/Types/Recipes/Components/OrokinCatalystBlueprint" => {
+            "ComponentCatalyst.png"
+        }
+        "/Lotus/StoreItems/Types/Recipes/Components/OrokinReactorBlueprint" => {
+            "ComponentReactor.png"
+        }
+        "/Lotus/StoreItems/Upgrades/Mods/FusionBundles/RareFusionBundle" => {
+            "EndoIconRenderLarge.png"
+        }
+        "/Lotus/StoreItems/Upgrades/Mods/Randomized/RawMeleeRandomMod"
+        | "/Lotus/StoreItems/Upgrades/Mods/Randomized/RawModularMeleeRandomMod"
+        | "/Lotus/StoreItems/Upgrades/Mods/Randomized/RawModularPistolRandomMod"
+        | "/Lotus/StoreItems/Upgrades/Mods/Randomized/RawPistolRandomMod"
+        | "/Lotus/StoreItems/Upgrades/Mods/Randomized/RawRifleRandomMod"
+        | "/Lotus/StoreItems/Upgrades/Mods/Randomized/RawShotgunRandomMod" => {
+            "OmegaModIndistinctUnveiled.jpg"
+        }
+        // This is a feature record, not a playable Warframe. Its actual in-game feature icon.
+        "/Lotus/Powersuits/PowersuitAbilities/Helminth" => "FeedHelminthResource.png",
+        _ => return None,
+    })
+}
+
+fn extra_remote(id: &str) -> Option<&'static str> {
+    Some(match id {
+        // Digital Extremes PublicExport/ExportManifest, three-day booster variants.
+        "/Lotus/Types/StoreItems/Boosters/AffinityBoosterStoreItem" => {
+            "https://content.warframe.com/PublicExport/Lotus/Interface/Icons/StoreIcons/Boosters/AffinityBoosterBronze.png!00_PMfRgOeg+yCKWxLKPquEuA"
+        }
+        "/Lotus/Types/StoreItems/Boosters/ModDropChanceBoosterStoreItem" => {
+            "https://content.warframe.com/PublicExport/Lotus/Interface/Icons/StoreIcons/Boosters/ModDropChanceBoosterBronze.png!00_y8AcM+6xYn-2a+VrRtMhOQ"
+        }
+        "/Lotus/Types/StoreItems/Boosters/ResourceDropChanceBoosterStoreItem" => {
+            "https://content.warframe.com/PublicExport/Lotus/Interface/Icons/StoreIcons/Boosters/ResourceBoosterBlueBronze.png!00_g5SdhIPlOLGXpc2hEFK3+g"
+        }
+        // Exact reward identity, verified against Market's legendary_fusion_core catalog entry.
+        "/Lotus/StoreItems/Upgrades/Mods/Fusers/LegendaryModFuser" => {
+            "https://warframe.market/static/assets/items/images/en/legendary_fusion_core.094c2850f995a3d365d934296517c0d5.webp"
+        }
+        _ => return None,
+    })
+}
+
+fn catalog_item_name<'a>(id: &str, data: &'a serde_json::Value) -> Option<&'a str> {
+    catalog_override(id)
+        .or_else(|| data["imageName"].as_str())
+        .filter(|name| catalog_name(name))
+}
+
 pub(super) async fn cache_item(
     db: &nexus_database::Database,
     http: &Http,
@@ -12,8 +70,13 @@ pub(super) async fn cache_item(
     id: &str,
 ) -> Option<PathBuf> {
     if let Ok(item) = db.item(id).await
-        && let Some(name) = item.data["imageName"].as_str()
+        && let Some(name) = catalog_item_name(id, &item.data)
         && let Ok(path) = crate::cache_image(http, dir, name).await
+    {
+        return Some(path);
+    }
+    if let Some(url) = extra_remote(id)
+        && let Ok(path) = cache_remote(http, dir, url).await
     {
         return Some(path);
     }
@@ -29,7 +92,7 @@ fn image_url(value: &str) -> bool {
             && url.username().is_empty()
             && url.password().is_none()
             && url.port().is_none_or(|p| p == 443)
-            && matches!(
+            && (matches!(
                 url.host_str(),
                 Some(
                     "cdn.warframestat.us"
@@ -39,12 +102,17 @@ fn image_url(value: &str) -> bool {
                         | "www-static.warframe.com"
                         | "www.warframe.com"
                 )
-            )
+            ) || (url.host_str() == Some("content.warframe.com")
+                && url
+                    .path()
+                    .starts_with("/PublicExport/Lotus/Interface/Icons/")
+                && url.query().is_none()
+                && url.fragment().is_none()))
     })
 }
 pub(super) async fn cache_remote(http: &Http, dir: &Path, url: &str) -> Result<PathBuf> {
     ensure!(image_url(url), "Неподдерживаемый источник изображения");
-    cache_file(http, remote_path(dir, url), || http.get_image(url)).await
+    cache_file(http, remote_path(dir, url), || download_image(http, url)).await
 }
 fn remote_path(dir: &Path, url: &str) -> PathBuf {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -59,17 +127,22 @@ async fn cached_request(
 ) -> Option<PathBuf> {
     if let Some(name) = ability_image_name(&request.0) {
         let path = dir.join("images").join(name);
-        if path.is_file() {
+        if valid_cached(&path) {
             return Some(path);
         }
     }
     if let Some(id) = &request.1 {
         if let Ok(item) = db.item(id).await
-            && let Some(name) = item.data["imageName"].as_str()
-            && catalog_name(name)
+            && let Some(name) = catalog_item_name(id, &item.data)
         {
             let path = dir.join("images").join(name);
-            if path.is_file() {
+            if valid_cached(&path) {
+                return Some(path);
+            }
+        }
+        if let Some(url) = extra_remote(id) {
+            let path = remote_path(dir, url);
+            if valid_cached(&path) {
                 return Some(path);
             }
         }
@@ -79,20 +152,26 @@ async fn cached_request(
         };
         if let Some(url) = market.and_then(|m| m.image_url()) {
             let path = remote_path(dir, &url);
-            if path.is_file() {
+            if valid_cached(&path) {
                 return Some(path);
             }
         }
     }
     let path = remote_path(dir, request.2.as_deref()?);
-    path.is_file().then_some(path)
+    valid_cached(&path).then_some(path)
 }
 fn catalog_name(name: &str) -> bool {
     !name.is_empty()
+        && name.len() <= 240
         && name
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '\''))
         && !name.starts_with('.')
+        && !name.contains("..")
+        && matches!(
+            name.rsplit_once('.').map(|(_, ext)| ext),
+            Some("png" | "jpg" | "jpeg" | "webp" | "gif")
+        )
 }
 
 /// Ability art follows exactly the same validated catalog filename and
@@ -100,6 +179,45 @@ fn catalog_name(name: &str) -> bool {
 fn ability_image_name(key: &str) -> Option<&str> {
     key.strip_prefix("ability:")
         .filter(|name| catalog_name(name) && name.ends_with(".png"))
+}
+
+// Do not accept HTML error pages, truncated images, or huge decoded images into
+// the cache. Existing invalid cached files are replaced under their image lock.
+const MAX_IMAGE_BYTES: u64 = 12 * 1024 * 1024;
+fn valid_image(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return false;
+    }
+    let Ok(mut reader) = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()
+    else {
+        return false;
+    };
+    if !matches!(
+        reader.format(),
+        Some(
+            image::ImageFormat::Png
+                | image::ImageFormat::Jpeg
+                | image::ImageFormat::WebP
+                | image::ImageFormat::Gif
+        )
+    ) {
+        return false;
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(80 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().is_ok()
+}
+fn valid_cached(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_IMAGE_BYTES)
+        && std::fs::read(path).is_ok_and(|bytes| valid_image(&bytes))
+}
+async fn download_image(http: &Http, url: &str) -> Result<Vec<u8>> {
+    let bytes = http.get_image(url).await?;
+    ensure!(valid_image(&bytes), "Invalid image payload");
+    Ok(bytes)
 }
 
 // A lock belongs to the actual cache file, rather than a UI key. Relic refinements,
@@ -132,11 +250,11 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<Vec<u8>>>,
 {
-    if path.is_file() {
+    if valid_cached(&path) {
         return Ok(path);
     }
     let mut failure = http.images.acquire(&path).await;
-    if path.is_file() {
+    if valid_cached(&path) {
         return Ok(path);
     }
     ensure!(
@@ -145,10 +263,7 @@ where
     );
     let result = async {
         let bytes = download().await?;
-        ensure!(
-            !bytes.is_empty() && bytes.len() <= 12 * 1024 * 1024,
-            "Неверный размер изображения"
-        );
+        ensure!(valid_image(&bytes), "Неверный размер изображения");
         std::fs::create_dir_all(path.parent().expect("image cache directory"))?;
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let temporary = path.with_extension(format!(
@@ -157,9 +272,17 @@ where
             NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
         std::fs::write(&temporary, bytes)?;
+        // An existing invalid cache file may prevent rename on Windows.
+        if path.is_file()
+            && !valid_cached(&path)
+            && let Err(error) = std::fs::remove_file(&path)
+        {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(error.into());
+        }
         if let Err(error) = std::fs::rename(&temporary, &path) {
             let _ = std::fs::remove_file(&temporary);
-            if !path.is_file() {
+            if !valid_cached(&path) {
                 return Err(error.into());
             }
         }
@@ -172,18 +295,23 @@ where
 pub(super) async fn cache_catalog(http: &Http, dir: &Path, name: &str) -> Result<PathBuf> {
     ensure!(catalog_name(name), "Недопустимое имя изображения");
     cache_file(http, dir.join("images").join(name), || async {
-        match http
-            .get_image(&format!(
-                "https://cdn.jsdelivr.net/gh/WFCD/warframe-items@master/data/img/{name}"
-            ))
-            .await
-        {
-            Ok(bytes) => Ok(bytes),
-            Err(_) => {
-                http.get_image(&format!("https://cdn.warframestat.us/img/{name}"))
-                    .await
+        // The raw GitHub repository is an independent mirror of the exact WFCD
+        // asset. A CDN can reject some valid filenames or be regionally unavailable.
+        for base in [
+            "https://cdn.jsdelivr.net/gh/WFCD/warframe-items@master/data/img/",
+            "https://raw.githubusercontent.com/WFCD/warframe-items/master/data/img/",
+            "https://cdn.warframestat.us/img/",
+        ] {
+            let mut url = reqwest::Url::parse(base)?;
+            url.path_segments_mut()
+                .map_err(|_| anyhow::anyhow!("Invalid image source"))?
+                .pop_if_empty()
+                .push(name);
+            if let Ok(bytes) = download_image(http, url.as_str()).await {
+                return Ok(bytes);
             }
         }
+        anyhow::bail!("All image sources unavailable")
     })
     .await
 }
@@ -285,6 +413,43 @@ pub(super) fn start_queue(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn test_png() -> Vec<u8> {
+        let image = image::DynamicImage::new_rgba8(2, 2);
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        bytes.into_inner()
+    }
+    #[test]
+    fn catalog_exact_aliases_and_safe_filename() {
+        assert!(catalog_name("NewLokaAmaryn'sRetreat.png"));
+        for name in [
+            "../x.png",
+            "a/b.png",
+            "a\\b.png",
+            "a.png?x",
+            "a.png:stream",
+            "a.exe",
+        ] {
+            assert!(!catalog_name(name));
+        }
+        assert_eq!(
+            catalog_override("/Lotus/StoreItems/Types/Items/MiscItems/Kuva"),
+            Some("Kuva.png")
+        );
+        assert_eq!(
+            catalog_override("/Lotus/Types/Items/MiscItems/Forma"),
+            Some("Forma.png")
+        );
+        assert!(catalog_override("/Lotus/Unrelated/Kuva").is_none());
+        assert!(
+            extra_remote("/Lotus/Types/StoreItems/Boosters/AffinityBoosterStoreItem")
+                .is_some_and(image_url)
+        );
+        assert!(!image_url("https://content.warframe.com/private.png"));
+        assert!(!valid_image(b"<html>not an image</html>"));
+        assert!(valid_image(&test_png()));
+        assert!(!valid_image(&test_png()[..20]));
+    }
     #[test]
     fn ability_art_uses_catalog_png_only() {
         assert_eq!(
@@ -338,7 +503,7 @@ mod tests {
         let download = || async {
             calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            Ok(vec![1, 2, 3])
+            Ok(test_png())
         };
         let (a, b) = tokio::join!(
             cache_file(&http, path.clone(), download),
@@ -355,10 +520,67 @@ mod tests {
         assert!(cache_file(&http, missing.clone(), fail).await.is_err());
         assert!(cache_file(&http, missing, fail).await.is_err());
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
-        assert_eq!(std::fs::read(path)?, vec![1, 2, 3]);
+        assert_eq!(std::fs::read(&path)?, test_png());
+        std::fs::write(&path, b"<html>not an image</html>")?;
+        assert!(!valid_cached(&path));
+        assert_eq!(cache_file(&http, path.clone(), download).await?, path);
+        assert!(valid_cached(&path));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
         std::fs::remove_dir_all(folder)?;
         Ok(())
     }
+    /// Opt-in real-network probe for all previously missing item art, against
+    /// an isolated copy of the public catalog (never a user's profile).
+    #[tokio::test]
+    #[ignore = "requires NEXUS_ART_AUDIT_DIR with a copied public catalog and live network"]
+    async fn public_catalog_art_smoke() -> Result<()> {
+        let folder = PathBuf::from(std::env::var("NEXUS_ART_AUDIT_DIR")?);
+        ensure!(
+            folder.join("nexus.sqlite3").is_file(),
+            "public fixture missing"
+        );
+        let db = nexus_database::Database::open(&folder.join("nexus.sqlite3")).await?;
+        let http = Http::new()?;
+        let ids = [
+            "/Lotus/StoreItems/Types/Items/FusionTreasures/OroFusexF",
+            "/Lotus/StoreItems/Types/Items/MiscItems/Forma",
+            "/Lotus/StoreItems/Types/Items/MiscItems/Kuva",
+            "/Lotus/StoreItems/Types/Items/MiscItems/UtilityUnlocker",
+            "/Lotus/StoreItems/Types/Recipes/Components/OrokinCatalystBlueprint",
+            "/Lotus/StoreItems/Types/Recipes/Components/OrokinReactorBlueprint",
+            "/Lotus/StoreItems/Upgrades/Mods/FusionBundles/RareFusionBundle",
+            "/Lotus/StoreItems/Upgrades/Mods/Randomized/RawMeleeRandomMod",
+            "/Lotus/StoreItems/Upgrades/Mods/Randomized/RawModularMeleeRandomMod",
+            "/Lotus/StoreItems/Upgrades/Mods/Randomized/RawModularPistolRandomMod",
+            "/Lotus/StoreItems/Upgrades/Mods/Randomized/RawPistolRandomMod",
+            "/Lotus/StoreItems/Upgrades/Mods/Randomized/RawRifleRandomMod",
+            "/Lotus/StoreItems/Upgrades/Mods/Randomized/RawShotgunRandomMod",
+            "/Lotus/StoreItems/Upgrades/Mods/Fusers/LegendaryModFuser",
+            "/Lotus/Types/StoreItems/Boosters/AffinityBoosterStoreItem",
+            "/Lotus/Types/StoreItems/Boosters/ModDropChanceBoosterStoreItem",
+            "/Lotus/Types/StoreItems/Boosters/ResourceDropChanceBoosterStoreItem",
+            "/Lotus/Powersuits/PowersuitAbilities/Helminth",
+            "/Lotus/Types/Items/MiscItems/PhotoboothTileSyndicateNewLoka",
+            "/Lotus/Types/Items/MiscItems/Forma",
+        ];
+        for id in ids {
+            let path = cache_item(&db, &http, &folder, id)
+                .await
+                .ok_or_else(|| anyhow::anyhow!("No art for {id}"))?;
+            ensure!(valid_cached(&path), "Unreadable art for {id}");
+            let request = (id.to_owned(), Some(id.to_owned()), None);
+            ensure!(
+                cached_request(&db, &folder, &request).await == Some(path.clone()),
+                "Cache key mismatch"
+            );
+            println!(
+                "verified: {id} -> {}",
+                path.file_name().unwrap().to_string_lossy()
+            );
+        }
+        Ok(())
+    }
+
     #[test]
     fn accepts_provider_images_only() {
         assert!(image_url("https://cdn.warframestat.us/img/fieldron.png"));

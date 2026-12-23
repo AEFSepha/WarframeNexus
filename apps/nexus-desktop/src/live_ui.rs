@@ -4,7 +4,7 @@ use crate::i18n::child as tr;
 use gpui::{Context, Div, div, prelude::*, px, rgb};
 use nexus_data_sync::{
     Command,
-    live::{LiveCommand, LiveEvent, now},
+    live::{LiveCommand, LiveEvent, now, world_cycles},
 };
 use nexus_domain::{
     catalog::CatalogItem,
@@ -32,6 +32,8 @@ pub struct LiveState {
     pub filter_values: [String; 4],
     pub world: Option<Snapshot<Value>>,
     pub world_error: Option<String>,
+    pub world_cycles: Option<Snapshot<world_cycles::CycleSnapshot>>,
+    pub world_cycles_error: Option<String>,
     pub world_loading: bool,
     pub world_attempt: i64,
     pub world_request_language: Option<&'static str>,
@@ -76,6 +78,8 @@ impl Default for LiveState {
             filter_values: Default::default(),
             world: None,
             world_error: None,
+            world_cycles: None,
+            world_cycles_error: None,
             world_loading: false,
             world_attempt: 0,
             world_request_language: None,
@@ -122,7 +126,7 @@ pub fn countdown(end: i64) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 const WORLD_REFRESH_SECONDS: i64 = 10 * 60;
-const WORLD_REQUEST_TIMEOUT_SECONDS: i64 = 50;
+const WORLD_REQUEST_TIMEOUT_SECONDS: i64 = 55;
 const WORLD_CYCLE_RETRY_SECONDS: i64 = 60;
 const WORLD_CYCLES: [&str; 6] = [
     "earthCycle",
@@ -155,6 +159,21 @@ fn world_refresh_due(snapshot: Option<&Snapshot<Value>>, attempted_at: i64, curr
     })
 }
 
+fn fallback_boundary_due(
+    snapshot: Option<&Snapshot<world_cycles::CycleSnapshot>>,
+    attempted_at: i64,
+    current: i64,
+) -> bool {
+    snapshot.is_some_and(|s| {
+        s.data.cycles.values().any(|cycle| {
+            let expiry = cycle.expires_at;
+            expiry <= current
+                && (expiry > attempted_at
+                    || (current.saturating_sub(expiry) <= 300
+                        && current.saturating_sub(attempted_at) >= 60))
+        })
+    })
+}
 fn string<'a>(v: &'a Value, key: &str) -> &'a str {
     v[key].as_str().unwrap_or("—")
 }
@@ -592,9 +611,32 @@ impl Nexus {
             }
             if self.live.world_request_language.is_none()
                 && !self.live.world_loading
-                && (world_refresh_due(self.live.world.as_ref(), self.live.world_attempt, current)
-                    || (self.live.world.is_none()
-                        && current.saturating_sub(self.live.world_attempt) >= 60))
+                && (world_refresh_due(
+                    self.live.world.as_ref().filter(|s| {
+                        !world_cycles::needs_fallback(&s.data, s.fetched_at, current)
+                            || self
+                                .live
+                                .world_cycles
+                                .as_ref()
+                                .is_none_or(|c| !c.data.fresh(current))
+                    }),
+                    self.live.world_attempt,
+                    current,
+                ) || fallback_boundary_due(
+                    self.live.world_cycles.as_ref().filter(|_| {
+                        self.live.world.as_ref().is_none_or(|s| {
+                            world_cycles::needs_fallback(&s.data, s.fetched_at, current)
+                        })
+                    }),
+                    self.live.world_attempt,
+                    current,
+                ) || (self.live.world.is_none()
+                    && self
+                        .live
+                        .world_cycles
+                        .as_ref()
+                        .is_none_or(|c| !c.data.fresh(current))
+                    && current.saturating_sub(self.live.world_attempt) >= 60))
             {
                 // A forced request also bypasses the worker's short cache TTL at cycle rollover.
                 self.refresh_world(true, cx);
@@ -649,6 +691,15 @@ impl Nexus {
             }
             LiveEvent::Link { generation, item } if generation == self.core.detail_generation => {
                 self.core.market_link = item;
+            }
+            LiveEvent::WorldCycles { snapshot, error } => {
+                if let Some(snapshot) = snapshot {
+                    self.live.world_cycles = Some(snapshot);
+                }
+                if let Some(message) = &error {
+                    crate::diagnostics::note(&format!("DE cycle fallback failed: {message}"));
+                }
+                self.live.world_cycles_error = error;
             }
             LiveEvent::World {
                 language,
@@ -849,6 +900,129 @@ impl Nexus {
             rank: values[3],
         })
     }
+    fn world_cycle_panel(&self, primary: Option<&Snapshot<Value>>) -> Div {
+        let t = THEMES[self.theme];
+        let current = now();
+        let fallback = self.live.world_cycles.as_ref();
+        let mut grid = div()
+            .grid()
+            .grid_cols(if self.compact { 1 } else { 2 })
+            .gap_3();
+        for (key, label) in [
+            ("earthCycle", "Земля"),
+            ("cetusCycle", "Цетус"),
+            ("vallisCycle", "Долина Сфер"),
+            ("cambionCycle", "Камбион"),
+            ("zarimanCycle", "Зариман"),
+            ("duviriCycle", "Дувири"),
+        ] {
+            let normal = primary
+                .filter(|s| world_cycles::usable_primary(&s.data, key, s.fetched_at, current));
+            let alternate = fallback
+                .filter(|s| s.data.fresh(current))
+                .and_then(|s| s.data.cycles.get(key))
+                .filter(|c| c.expires_at > current);
+            let selected = normal
+                .and_then(|data| {
+                    Some((
+                        data.data[key]["state"].as_str()?,
+                        data.data[key]["expiry"].as_str().and_then(timestamp)?,
+                        false,
+                    ))
+                })
+                .or_else(|| alternate.map(|cycle| (cycle.state.as_str(), cycle.expires_at, true)));
+            let (state, time, source) = match selected {
+                Some((state, expiry, true)) => (
+                    state,
+                    countdown(expiry),
+                    crate::i18n::choose("Расчёт · DE", "Calculated · DE"),
+                ),
+                Some((state, expiry, false)) => (state, countdown(expiry), "WarframeStat.us"),
+                None => (
+                    "Ожидаем снимок",
+                    "—".into(),
+                    crate::i18n::choose("Нет актуального источника", "No current source"),
+                ),
+            };
+            let label_state = match state {
+                "day" => "День",
+                "night" => "Ночь",
+                "warm" => "Тепло",
+                "cold" => "Холод",
+                "fass" => "Фасс",
+                "vome" => "Воум",
+                "grineer" => "Гринир",
+                "corpus" => "Корпус",
+                "joy" => "Радость",
+                "anger" => "Гнев",
+                "envy" => "Зависть",
+                "sorrow" => "Печаль",
+                "fear" => "Страх",
+                other => other,
+            };
+            grid = grid.child(
+                panel(t)
+                    .w_full()
+                    .min_h(px(112.))
+                    .p_4()
+                    .gap_2()
+                    .child(div().text_lg().line_height(px(24.)).child(tr(label)))
+                    .child(
+                        div()
+                            .text_color(rgb(t.accent))
+                            .child(tr(label_state.to_owned())),
+                    )
+                    .child(div().text_size(px(24.)).line_height(px(28.)).child(time))
+                    .child(div().text_xs().text_color(rgb(t.muted)).child(source)),
+            );
+        }
+        let mut result = div().flex().flex_col().gap_3().child(
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_between()
+                .items_center()
+                .child(div().text_lg().child(tr("Циклы локаций")))
+                .child(
+                    button(t, false)
+                        .id("external-game-timer")
+                        .text_xs()
+                        .child("GameTimerPro ↗")
+                        .on_click(|_, _, cx| {
+                            cx.open_url("https://www.gametimerpro.com/warframe-timers/")
+                        }),
+                ),
+        );
+        let using_fallback =
+            primary.is_none_or(|d| world_cycles::needs_fallback(&d.data, d.fetched_at, current));
+        if using_fallback {
+            if let Some(snapshot) = fallback {
+                result = result.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(rgb(t.muted))
+                        .child(crate::i18n::choose(
+                            "Снимок Digital Extremes ·",
+                            "Digital Extremes snapshot ·",
+                        ))
+                        .child(tr(age(snapshot.data.source_at))),
+                );
+            }
+            if self.live.world_cycles_error.is_some() {
+                result = result.child(div().text_sm().text_color(rgb(t.accent)).child(
+                    crate::i18n::choose(
+                        "Резервный источник циклов доступен не полностью. Повторим при обновлении.",
+                        "The backup cycle source is not fully available. Will retry on refresh.",
+                    ),
+                ));
+            }
+        }
+        result.child(grid)
+    }
     pub fn world_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let now = now();
@@ -888,11 +1062,13 @@ impl Nexus {
             );
         }
         let Some(snapshot) = &self.live.world else {
-            return root.child(tr(if self.live.world_loading {
-                "Загрузка Worldstate… Сохранённого снимка пока нет."
-            } else {
-                "Данные мира пока недоступны. Нажмите «Обновить мир», чтобы попробовать снова."
-            }));
+            return root.child(self.world_cycle_panel(None)).child(tr(
+                if self.live.world_loading {
+                    "Загрузка Worldstate… Сохранённого снимка пока нет."
+                } else {
+                    "Данные мира пока недоступны. Нажмите «Обновить мир», чтобы попробовать снова."
+                },
+            ));
         };
         let data = &snapshot.data;
         if data["_nexus_default_locale"].as_bool() == Some(true) {
@@ -946,65 +1122,7 @@ impl Nexus {
         let mut invasions_view = div().flex().flex_col().gap_3();
         let mut nightwave_view = div().flex().flex_col().gap_3();
         let mut news_view = div().flex().flex_col().gap_3();
-        let mut cycles = div()
-            .grid()
-            .grid_cols(if self.compact { 1 } else { 2 })
-            .gap_3();
-        for (key, label) in [
-            ("earthCycle", "Земля"),
-            ("cetusCycle", "Цетус"),
-            ("vallisCycle", "Долина Сфер"),
-            ("cambionCycle", "Камбион"),
-            ("zarimanCycle", "Зариман"),
-            ("duviriCycle", "Дувири"),
-        ] {
-            let cycle = &data[key];
-            if cycle.is_object() {
-                let active = is_active(cycle, now);
-                cycles = cycles.child(
-                    panel(t)
-                        .w_full()
-                        .min_h(px(112.))
-                        .p_4()
-                        .gap_2()
-                        .child(div().text_lg().line_height(gpui::px(24.)).child(tr(label)))
-                        .child(div().text_color(rgb(t.accent)).child(tr(if active {
-                            match string(cycle, "state") {
-                                "day" => "День",
-                                "night" => "Ночь",
-                                "warm" => "Тепло",
-                                "cold" => "Холод",
-                                "fass" => "Фэз",
-                                "vome" => "Воум",
-                                "grineer" => "Гринир",
-                                "corpus" => "Корпус",
-                                "joy" => "Радость",
-                                "anger" => "Гнев",
-                                "envy" => "Зависть",
-                                "sorrow" => "Печаль",
-                                "fear" => "Страх",
-                                other => other,
-                            }
-                            .to_owned()
-                        } else {
-                            "Ожидаем снимок".into()
-                        })))
-                        .child(
-                            div()
-                                .text_size(px(24.))
-                                .line_height(px(28.))
-                                .child(tr(if active { left(cycle) } else { "—".into() })),
-                        ),
-                );
-            }
-        }
-
-        let cycles = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(div().text_lg().child(tr("Циклы локаций")))
-            .child(cycles);
+        let cycles = self.world_cycle_panel(Some(snapshot));
         let mut overview_links = div()
             .grid()
             .grid_cols(if self.compact { 1 } else { 3 })

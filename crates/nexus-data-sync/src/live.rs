@@ -1,3 +1,4 @@
+pub mod world_cycles;
 use super::{Database, Event, Http};
 use anyhow::{Context, Result, ensure};
 use nexus_domain::{
@@ -81,6 +82,10 @@ pub enum LiveEvent {
         language: &'static str,
         snapshot: Snapshot<Value>,
         refreshing: bool,
+    },
+    WorldCycles {
+        snapshot: Option<Snapshot<world_cycles::CycleSnapshot>>,
+        error: Option<String>,
     },
     RelicResults {
         generation: u64,
@@ -259,6 +264,7 @@ pub struct Service {
     manifest: Arc<Mutex<()>>,
     world: Arc<Mutex<()>>,
     world_en: Arc<Mutex<()>>,
+    cycle_attempt: Arc<Mutex<i64>>,
     pub(crate) orders: Arc<Mutex<()>>,
     pub(crate) price_generation: Arc<AtomicU64>,
 }
@@ -270,8 +276,79 @@ impl Service {
             manifest: Arc::default(),
             world: Arc::default(),
             world_en: Arc::default(),
+            cycle_attempt: Arc::default(),
             orders: Arc::default(),
             price_generation: Arc::default(),
+        }
+    }
+    async fn refresh_cycle_fallback(&self, events: &mpsc::Sender<Event>, url: &str) {
+        let Ok(mut attempt) = self.cycle_attempt.try_lock() else {
+            return;
+        };
+        let current = now();
+        let cached = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            self.db
+                .cached::<world_cycles::CycleSnapshot>(world_cycles::CACHE_KEY),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten();
+        let usable = cached.as_ref().is_some_and(|s| {
+            !s.stale(current, 600)
+                && s.data.fresh(current)
+                && s.data.cycles.len() == world_cycles::KEYS.len()
+                && s.data.cycles.values().all(|c| c.expires_at > current)
+        });
+        if let Some(snapshot) = &cached {
+            let _ = events.send(Event::Live(LiveEvent::WorldCycles {
+                snapshot: Some(snapshot.clone()),
+                error: None,
+            }));
+        }
+        if usable || current.saturating_sub(*attempt) < 60 {
+            return;
+        }
+        *attempt = current;
+        match world_cycles::fetch(&self.http, url).await {
+            Ok(data) => {
+                let missing = data.cycles.len() != world_cycles::KEYS.len();
+                let snapshot = Snapshot {
+                    fetched_at: now(),
+                    data,
+                };
+                let _ = events.send(Event::Live(LiveEvent::WorldCycles {
+                    snapshot: Some(snapshot.clone()),
+                    error: missing.then(|| "DE did not supply all required cycle anchors".into()),
+                }));
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    self.db.cache(world_cycles::CACHE_KEY, &snapshot),
+                )
+                .await;
+            }
+            Err(error) => {
+                eprintln!("DE cycle fallback failed: {error:#}");
+                let _ = events.send(Event::Live(LiveEvent::WorldCycles {
+                    snapshot: cached,
+                    error: Some(format!("{error:#}")),
+                }));
+            }
+        }
+    }
+    async fn fetch_world_or_cycles(
+        &self,
+        urls: &[&str],
+        cycle_url: &str,
+        events: &mpsc::Sender<Event>,
+    ) -> Result<Value> {
+        match fetch_world_from(&self.http, urls).await {
+            Ok(data) => Ok(data),
+            Err(error) => {
+                self.refresh_cycle_fallback(events, cycle_url).await;
+                Err(error)
+            }
         }
     }
     /// Attach local translated names to a presentation-only world snapshot. Raw cached/API
@@ -617,9 +694,13 @@ impl Service {
                     }
                     if refresh {
                         let url = format!("https://api.warframestat.us/pc?language={language}");
-                        let data =
-                            fetch_world_from(&self.http, &[&url, "https://api.warframestat.us/pc"])
-                                .await?;
+                        let data = self
+                            .fetch_world_or_cycles(
+                                &[&url, "https://api.warframestat.us/pc"],
+                                world_cycles::URL,
+                                &events,
+                            )
+                            .await?;
                         let snapshot = Snapshot {
                             fetched_at: now(),
                             data,
@@ -636,7 +717,12 @@ impl Service {
                             } else {
                                 key
                             };
-                        let (cache_result, localized) = tokio::join!(
+                        let needs_cycles = world_cycles::needs_fallback(
+                            &snapshot.data,
+                            snapshot.fetched_at,
+                            now(),
+                        );
+                        let (cache_result, localized, _) = tokio::join!(
                             tokio::time::timeout(
                                 std::time::Duration::from_secs(5),
                                 self.db.cache(cache_key, &snapshot)
@@ -645,6 +731,12 @@ impl Service {
                                 std::time::Duration::from_secs(5),
                                 self.localized_world(snapshot.clone(), language)
                             ),
+                            async {
+                                if needs_cycles {
+                                    self.refresh_cycle_fallback(&events, world_cycles::URL)
+                                        .await;
+                                }
+                            },
                         );
                         if !matches!(cache_result, Ok(Ok(()))) {
                             eprintln!("Worldstate cache could not be saved: {cache_result:?}");
@@ -655,6 +747,10 @@ impl Service {
                             refreshing: false,
                         });
                     } else if let Some(old) = old {
+                        if world_cycles::needs_fallback(&old.data, old.fetched_at, now()) {
+                            self.refresh_cycle_fallback(&events, world_cycles::URL)
+                                .await;
+                        }
                         let localized = tokio::time::timeout(
                             std::time::Duration::from_secs(5),
                             self.localized_world(old.clone(), language),
@@ -770,6 +866,83 @@ mod tests {
         assert_eq!(data["fissures"][0]["id"], "provided-by-server");
         assert_eq!(data["_nexus_default_locale"], true);
         assert!(fetch_world_from(&http, &[&url]).await.is_err());
+    }
+    #[tokio::test]
+    async fn primary_failure_emits_only_independent_cycles_and_keeps_caches_separate() {
+        use std::io::{Read, Write};
+        let folder = std::env::temp_dir().join(format!(
+            "nexus-cycle-fallback-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&folder).unwrap();
+        let db = Database::open(&folder.join("test.sqlite3")).await.unwrap();
+        let service = Service::new(db.clone(), Http::new().unwrap());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            // First endpoint is unavailable; second returns actual-shaped cycle-only source.
+            for (status, body) in [
+                ("503 Unavailable", "{}".into()),
+                (
+                    "200 OK",
+                    serde_json::json!({"Time":now(),"BuildLabel":"test","SyndicateMissions":[]})
+                        .to_string(),
+                ),
+            ] {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = [0; 4096];
+                assert!(socket.read(&mut request).unwrap() > 0);
+                write!(
+                    socket,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let (sender, receiver) = mpsc::channel();
+        assert!(
+            service
+                .fetch_world_or_cycles(&[&url], &url, &sender)
+                .await
+                .is_err()
+        );
+        server.join().unwrap();
+        let event = receiver.try_recv().unwrap();
+        assert!(matches!(
+            event,
+            Event::Live(LiveEvent::WorldCycles {
+                snapshot: Some(_),
+                error: Some(_)
+            })
+        ));
+        assert!(receiver.try_recv().is_err());
+        assert!(
+            db.cached::<Value>(world_cache_key("ru"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            db.cached::<world_cycles::CycleSnapshot>(world_cycles::CACHE_KEY)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        // Temporary database is isolated; close pool before removing test files.
+        drop(service);
+        drop(db);
+        let _ = std::fs::remove_file(folder.join("test.sqlite3"));
+        let _ = std::fs::remove_file(folder.join("test.sqlite3-wal"));
+        let _ = std::fs::remove_file(folder.join("test.sqlite3-shm"));
+        let _ = std::fs::remove_dir(&folder);
     }
     #[test]
     fn world_languages_keep_separate_cache_keys() {
