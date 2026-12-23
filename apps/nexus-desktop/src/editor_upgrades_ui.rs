@@ -32,6 +32,13 @@ impl Nexus {
                     .flex_col()
                     .items_center()
                     .child(self.shard_visual(v, i, 60.))
+                    .child(self.shard_source_button(
+                        v["color"].as_str().unwrap_or(""),
+                        v["tauforged"].as_bool().unwrap_or(false),
+                        format!("editor-installed-shard-source-{i}"),
+                        crate::i18n::choose("Где добыть →", "Where to get →"),
+                        cx,
+                    ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor.shard_slot = i;
                         if let Some(index) = upgrades::COLORS.iter().position(|(id, _)| {
@@ -69,6 +76,26 @@ impl Nexus {
             );
         }
         root = root.child(tr(colors));
+        root = root.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(self.shard_source_button(
+                    color,
+                    false,
+                    "editor-shard-source-normal".into(),
+                    crate::i18n::choose("Обычный · где добыть →", "Normal · where to get →"),
+                    cx,
+                ))
+                .child(self.shard_source_button(
+                    color,
+                    true,
+                    "editor-shard-source-tau".into(),
+                    crate::i18n::choose("Тау-кованый · где добыть →", "Tauforged · where to get →"),
+                    cx,
+                )),
+        );
         let mut effects = div().flex().flex_col().gap_2();
         for (_, id, label) in upgrades::EFFECTS.iter().filter(|(col, _, _)| *col == color) {
             effects = effects.child(
@@ -281,23 +308,21 @@ impl Nexus {
                                     format!(
                                         "{}: {}",
                                         crate::i18n::choose("Источник", "Source"),
-                                        nexus_domain::editor_helminth::source(id)
-                                            .unwrap_or("Helminth")
+                                        crate::helminth_ui::source(id, "Helminth")
                                     ),
                                 ))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .child(crate::helminth_ui::overview(id).unwrap_or("")),
+                                )
                                 .child(tr(nexus_domain::editor_helminth::note(id))),
                         ),
                 );
         }
         let mut abilities = div().flex().flex_wrap().gap_2();
         for (id, label) in upgrades::ABILITIES {
-            if !query.is_empty()
-                && !nexus_domain::catalog::normalize(&format!(
-                    "{label} {}",
-                    nexus_domain::editor_helminth::source(id).unwrap_or("Helminth")
-                ))
-                .contains(&query)
-            {
+            if !crate::helminth_ui::matches_query(id, label, &query) {
                 continue;
             }
             if frame
@@ -324,9 +349,12 @@ impl Nexus {
                             .flex_col()
                             .gap_1()
                             .child(crate::builds_mods_ui::ability_title(id))
-                            .child(div().text_xs().text_color(gpui::rgb(t.muted)).child(
-                                nexus_domain::editor_helminth::source(id).unwrap_or("Helminth"),
-                            )),
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(gpui::rgb(t.muted))
+                                    .child(crate::helminth_ui::source(id, "Helminth")),
+                            ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_change(
@@ -438,7 +466,7 @@ impl Nexus {
                     key,
                     None,
                     "armor",
-                    "Defy · фактически накопленная броня",
+                    &crate::helminth_ui::effect_label("Defy · фактически накопленная броня"),
                     0,
                     750,
                     100,
@@ -456,12 +484,21 @@ impl Nexus {
                 ),
             ] {
                 if v["ability"] == ability {
-                    root = root
-                        .child(self.upgrade_counter(c, key, None, field, label, 0, max, step, cx));
+                    root = root.child(self.upgrade_counter(
+                        c,
+                        key,
+                        None,
+                        field,
+                        &crate::helminth_ui::effect_label(label),
+                        0,
+                        max,
+                        step,
+                        cx,
+                    ));
                 }
             }
             if v["ability"] == "empower" {
-                root=root.child(tr("Empower добавляет 50 п.п. силы только следующему применению. Включай его для расчёта именно этого применения."));
+                root=root.child(crate::i18n::choose("Потенцирование добавляет 50 п.п. силы только следующему применению. Включай его для расчёта именно этого применения.", "Empower adds 50 percentage points of strength to the next cast only. Enable it when calculating that cast."));
             }
             if !frame {
                 for (field, label) in [

@@ -11,6 +11,59 @@ pub struct Source {
     pub detail: String,
 }
 pub type Index = BTreeMap<String, Vec<Source>>;
+/// Exact catalogue identity: a regular shard and its Tauforged variant have
+/// different drop-table rewards and must never be treated as interchangeable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArchonShard {
+    pub color: &'static str,
+    pub tauforged: bool,
+}
+impl ArchonShard {
+    pub fn from_id(id: &str) -> Option<Self> {
+        let kind = id.strip_prefix("/Lotus/Types/Gameplay/NarmerSorties/ArchonCrystal")?;
+        let (kind, tauforged) = kind
+            .strip_suffix("Mythic")
+            .map_or((kind, false), |k| (k, true));
+        let color = match kind {
+            "Amar" => "crimson",
+            "Boreal" => "azure",
+            "Nira" => "amber",
+            "Violet" => "violet",
+            "Orange" => "topaz",
+            "Green" => "emerald",
+            _ => return None,
+        };
+        Some(Self { color, tauforged })
+    }
+    pub fn hunt(self) -> Option<&'static str> {
+        match self.color {
+            "crimson" => Some("Amar"),
+            "azure" => Some("Boreal"),
+            "amber" => Some("Nira"),
+            _ => None,
+        }
+    }
+    /// Chance of this *quality* per successful hunt of its color, starting
+    /// after a Tauforged reward and increasing the pity counter on normal.
+    pub fn hunt_chances(self) -> Option<[u8; 5]> {
+        self.hunt().map(|_| {
+            if self.tauforged {
+                [20, 40, 60, 80, 100]
+            } else {
+                [80, 60, 40, 20, 0]
+            }
+        })
+    }
+    pub fn coalescent_ingredients(self) -> Option<[&'static str; 2]> {
+        match self.color {
+            "violet" => Some(["crimson", "azure"]),
+            "topaz" => Some(["crimson", "amber"]),
+            "emerald" => Some(["amber", "azure"]),
+            _ => None,
+        }
+    }
+}
+
 fn number(v: &Value) -> Option<f64> {
     let n = v.as_f64().or_else(|| v.as_str()?.parse().ok())?;
     (n.is_finite() && (0.0..=100.0).contains(&n)).then_some(n)
@@ -255,6 +308,35 @@ pub fn sources(data: &Value) -> Vec<Source> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn exact_shard_identity_separates_hunt_quality_and_fusion() {
+        let prefix = "/Lotus/Types/Gameplay/NarmerSorties/ArchonCrystal";
+        for color in ["Amar", "Boreal", "Nira", "Violet", "Orange", "Green"] {
+            let base = ArchonShard::from_id(&format!("{prefix}{color}")).unwrap();
+            let tau = ArchonShard::from_id(&format!("{prefix}{color}Mythic")).unwrap();
+            assert_eq!(base.color, tau.color);
+            assert!(!base.tauforged && tau.tauforged);
+            if base.hunt().is_some() {
+                let b = base.hunt_chances().unwrap();
+                let t = tau.hunt_chances().unwrap();
+                for i in 0..5 {
+                    assert_eq!(b[i] + t[i], 100);
+                }
+                assert_eq!(t, [20, 40, 60, 80, 100]);
+            } else {
+                assert!(base.coalescent_ingredients().is_some());
+                assert_eq!(base.hunt_chances(), None);
+            }
+        }
+        assert!(ArchonShard::from_id(&format!("{prefix}NotAShard")).is_none());
+        let d = json!({"name":"Crimson Archon Shard","drops":[
+            {"type":"Crimson Archon Shard","location":"Netracell Coffer","chance":17.5},
+            {"type":"Tauforged Crimson Archon Shard","location":"Netracell Coffer","chance":4.17}
+        ]});
+        let rows = sources(&d);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].chance, Some(17.5));
+    }
     #[test]
     fn enemy_probabilities_are_unconditional_and_unknown_is_not_guaranteed() {
         let i = parse(&json!({"missionRewards":{"Venus":{}},"modLocations":[{"modName":"Serration","enemies":[{"enemyName":"Scorpion","enemyModDropChance":3,"chance":7.37},{"enemyName":"Unknown","chance":100}]}]})).unwrap();

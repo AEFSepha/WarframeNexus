@@ -26,19 +26,6 @@ fn label(slot: &str) -> String {
             .unwrap_or_else(|| "МИСТИФИКАТОР".into()),
     }
 }
-fn polarity(s: &str) -> &'static str {
-    match s {
-        "madurai" => "V",
-        "vazarin" => "D",
-        "naramon" => "—",
-        "zenurik" => "=",
-        "unairu" => "R",
-        "umbra" => "U",
-        "penjaga" => "Y",
-        "any" => "◇",
-        _ => "·",
-    }
-}
 fn rarity(m: &Value) -> u32 {
     if nexus_domain::editor_effects::is_riven(m) {
         return 0xb99aef;
@@ -235,6 +222,9 @@ impl Nexus {
                     .size_full()
                     .text_color(rgb(color))));
         let drain = m["baseDrain"].as_i64().map(|n| n.unsigned_abs() + rank);
+        let polarity = m["polarity"]
+            .as_str()
+            .or_else(|| self.mod_catalog(m)["polarity"].as_str());
         card = card.child(
             div()
                 .flex()
@@ -247,11 +237,19 @@ impl Nexus {
                 } else {
                     label(slot)
                 }))
-                .child(tr(format!(
-                    "{} {}",
-                    drain.map(|n| n.to_string()).unwrap_or_else(|| "◇".into()),
-                    polarity(m["polarity"].as_str().unwrap_or(""))
-                ))),
+                .when(kind == "mod", |row| {
+                    row.items_center().child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(crate::polarity_ui::name(polarity))
+                            .child(tr(drain
+                                .map(|n| n.to_string())
+                                .unwrap_or_else(|| "—".into())))
+                            .child(crate::polarity_ui::icon(polarity, color, 18.)),
+                    )
+                }),
         );
         if let Some(path) = self.mod_art(m) {
             card = card.child(
@@ -364,6 +362,7 @@ impl Nexus {
         &self,
         slot: &str,
         placed: &Value,
+        slot_polarity: Option<&str>,
         small: bool,
         bottom: bool,
         cx: &mut Context<Self>,
@@ -430,24 +429,33 @@ impl Nexus {
             .size_full()
             .text_color(rgb(color))));
         let drain = m["baseDrain"].as_i64().map(|n| n.unsigned_abs() + rank);
-        tile = tile.child(
-            div()
-                .absolute()
-                .top(px(8.))
-                .right(px(10.))
-                .px_1()
-                .bg(rgba(0x0b121ce8))
-                .text_size(px(11.))
-                .child(tr(if filled {
-                    format!(
-                        "{} {}",
-                        drain.map(|n| n.to_string()).unwrap_or_else(|| "—".into()),
-                        polarity(m["polarity"].as_str().unwrap_or(""))
-                    )
-                } else {
-                    "◇".into()
-                })),
-        );
+        let polarity = if filled {
+            m["polarity"]
+                .as_str()
+                .or_else(|| self.mod_catalog(m)["polarity"].as_str())
+        } else {
+            slot_polarity
+        };
+        if filled || polarity.is_some_and(|p| !p.is_empty()) {
+            tile = tile.child(
+                div()
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(10.))
+                    .px_1()
+                    .bg(rgba(0x0b121ce8))
+                    .text_size(px(11.))
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .when(filled, |row| {
+                        row.child(tr(drain
+                            .map(|n| n.to_string())
+                            .unwrap_or_else(|| "—".into())))
+                    })
+                    .child(crate::polarity_ui::icon(polarity, color, 16.)),
+            );
+        }
         tile = tile.child(
             div()
                 .relative()
@@ -531,6 +539,7 @@ impl Nexus {
                 let tile = self.mod_tile(
                     slot,
                     &config["slots"][slot],
+                    config["formaPolarities"][slot].as_str(),
                     special,
                     r + 1 == rows.len(),
                     cx,
@@ -740,66 +749,11 @@ fn shard_title(color: &str) -> &str {
     };
     crate::i18n::choose(ru, en)
 }
-fn ability_id(label: &str) -> Option<&'static str> {
-    let key = nexus_domain::catalog::normalize(label);
-    nexus_domain::editor_upgrades::ABILITIES
-        .iter()
-        .find_map(|(id, title)| {
-            let (en, ru) = title.split_once(" · ").unwrap_or((title, title));
-            (key == nexus_domain::catalog::normalize(id)
-                || key == nexus_domain::catalog::normalize(en)
-                || key == nexus_domain::catalog::normalize(ru))
-            .then_some(*id)
-        })
-}
 pub(crate) fn ability_title(label: &str) -> String {
-    let Some(id) = ability_id(label) else {
-        return label.to_owned();
-    };
-    nexus_domain::editor_upgrades::ABILITIES
-        .iter()
-        .find(|(key, _)| *key == id)
-        .and_then(|(_, title)| title.split_once(" · "))
-        .map(|(en, ru)| crate::i18n::choose(ru, en))
-        .unwrap_or(label)
-        .to_owned()
+    crate::helminth_ui::title(label)
 }
-/// Existing ability image names from each original Warframe's catalogue record.
-/// Unknown abilities intentionally use the neutral source-data fallback.
 pub(crate) fn ability_image(label: &str) -> Option<&'static str> {
-    Some(match ability_id(label)? {
-        "roar" => "RhinoRadialBlast.png",
-        "eclipse" => "HarlequinLightDark.png",
-        "nourish" => "GrendelConsume.png",
-        "warcry" => "BerserkerScream.png",
-        "defy" => "WukongDefy.png",
-        "elemental_ward" => "DragonLuckyDragon.png",
-        "pillage" => "HildrynShieldPillage.png",
-        "xatas_whisper" => "BrokenFrameVoidRot.png",
-        "shooting_gallery" => "GunslingerRussianRoulette.png",
-        "wrathful_advance" => "KullervoExecute.png",
-        "molt" => "SarynMoult.png",
-        "fire_walker" => "NezhaTrail.png",
-        "gloom" => "WraithGloom.png",
-        "null_star" => "NovaNullStar.png",
-        "terrify" => "NecroTerrorTotem.png",
-        "tharros_strike" => "StyanaxShieldBash.png",
-        "fire_blast" => "EmberFireBlast.png",
-        "breach_surge" => "WispHarnessTheLight.png",
-        "dispensary" => "ProteaDispensary.png",
-        "condemn" => "PriestCondemn.png",
-        "spellbind" => "FaerieDust.png",
-        "blood_altar" => "GarudaSanguineSiphon.png",
-        "well_of_life" => "TrinityWellOfLife.png",
-        "rest_rage" => "YinYangTargetCalm.png",
-        "ophanim_eyes" => "ChoirEyesOfLight.png",
-        "lycaths_hunt" => "WerewolfLeap.png",
-        "evade" => "FrumentariusEvade.png",
-        "fractured_blast" => "CitrineBleedingShards.png",
-        "sentient_wrath" => "CalibanShockwave.png",
-        "wyrd_scythes" => "DagathImpiety.png",
-        _ => return None,
-    })
+    crate::helminth_ui::image(label)
 }
 impl Nexus {
     pub(crate) fn shard_visual(&self, shard: &Value, i: usize, size: f32) -> Div {
@@ -887,19 +841,63 @@ impl Nexus {
                 .child("◇")
         }
     }
-    pub(crate) fn community_shards(&self, shards: &[Value]) -> Div {
+    pub(crate) fn shard_source_button(
+        &self,
+        color: &str,
+        tau: bool,
+        identity: String,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let Some(id) = shard_icon_id(color, tau) else {
+            return div();
+        };
+        let t = THEMES[self.theme];
+        div().child(
+            button(t, false)
+                .id(identity)
+                .text_xs()
+                .text_center()
+                .px_1()
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_full_item(id.clone(), cx);
+                    this.core.detail_tab = 1;
+                    cx.notify();
+                })),
+        )
+    }
+
+    pub(crate) fn community_shards(&self, shards: &[Value], cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let mut row = div().flex().flex_wrap().gap_2();
         for (i, s) in shards.iter().enumerate().take(16) {
+            let color = s["color"].as_str().unwrap_or("");
+            let tau = s["tauforged"].as_bool().unwrap_or(false);
             row = row.child(
                 crate::design_ui::panel(t)
                     .w(px(140.))
                     .p_2()
                     .gap_2()
-                    .border_color(rgba(
-                        (shard_color(s["color"].as_str().unwrap_or("")) << 8) | 0x66,
+                    .border_color(rgba((shard_color(color) << 8) | 0x66))
+                    .child(self.shard_visual(s, i, 68.))
+                    .child(self.shard_source_button(
+                        color,
+                        tau,
+                        format!("community-shard-source-{i}"),
+                        crate::i18n::choose("Где добыть →", "Where to get →"),
+                        cx,
                     ))
-                    .child(self.shard_visual(s, i, 68.)),
+                    .id(format!("community-shard-card-{i}"))
+                    .when_some(shard_icon_id(color, tau), |card, id| {
+                        card.cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_full_item(id.clone(), cx);
+                                this.core.detail_tab = 1;
+                                cx.notify();
+                            }))
+                    }),
             );
         }
         div()
@@ -917,7 +915,7 @@ impl Nexus {
         let t = THEMES[self.theme];
         let mut row = div().flex().flex_col().gap_2();
         for (slot, a) in abilities.iter().take(8) {
-            let name = a["name"].as_str().unwrap_or("—");
+            let name = crate::helminth_ui::community_key(a);
             let mut info = div()
                 .flex_1()
                 .min_w_0()
@@ -939,14 +937,25 @@ impl Nexus {
                 .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
                     "{}: {}",
                     crate::i18n::choose("Источник", "Source"),
-                    a["source"].as_str().unwrap_or("—")
+                    crate::helminth_ui::source(name, a["source"].as_str().unwrap_or("—"))
                 )));
-            if let Some(desc) = a["description"].as_str().filter(|s| !s.is_empty()) {
+            let desc = a["description"].as_str().filter(|s| !s.is_empty());
+            if !crate::i18n::is_english() {
+                if let Some(summary) = crate::helminth_ui::overview(name) {
+                    info = info.child(div().text_xs().child(summary));
+                } else if let Some(desc) = desc {
+                    info = info.child(div().text_xs().child(format!(
+                        "Описание источника (EN): {}",
+                        super::builds_ui::clean(desc)
+                    )));
+                }
+            } else if let Some(desc) = desc {
                 info = info.child(div().text_xs().child(super::builds_ui::clean(desc)));
             }
             for stat in a["stats"].as_array().into_iter().flatten().take(12) {
                 if let Some(label) = stat["label"].as_str() {
-                    let mut line = super::builds_ui::clean(label);
+                    let mut line =
+                        crate::helminth_ui::community_stat_label(&super::builds_ui::clean(label));
                     for (i, v) in stat["values"].as_array().into_iter().flatten().enumerate() {
                         line = line.replace(
                             &format!("|val{}|", i + 1),

@@ -1,0 +1,2360 @@
+[
+  {
+    "game_id": "/Lotus/Powersuits/Ninja/Abilities/GlaiveAbility",
+    "name": "Shuriken",
+    "ru": "Сюрикен",
+    "source": "Ash",
+    "source_ru": "Эш",
+    "image": "NinjaStar.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Ninja/Abilities/SmokeScreenAbility",
+    "name": "Smoke Screen",
+    "ru": "Дымовая Завеса",
+    "source": "Ash",
+    "source_ru": "Эш",
+    "image": "NinjaSmokeScreen.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Ninja/Abilities/TeleportToAbility",
+    "name": "Teleport",
+    "ru": "Телепорт",
+    "source": "Ash",
+    "source_ru": "Эш",
+    "image": "NinjaTeleport.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Ninja/Abilities/NinjaStormAbility",
+    "name": "Blade Storm",
+    "ru": "Буря Клинков",
+    "source": "Ash",
+    "source_ru": "Эш",
+    "image": "NinjaStorm.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Brawler/Abilities/BrawlerPunchAbility",
+    "name": "Landslide",
+    "ru": "Оползень",
+    "source": "Atlas",
+    "source_ru": "Атлас",
+    "image": "AtlasRockPunch.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Brawler/Abilities/BrawlerBarrierAbility",
+    "name": "Tectonics",
+    "ru": "Тектоника",
+    "source": "Atlas",
+    "source_ru": "Атлас",
+    "image": "AtlasBarrier.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Brawler/Abilities/BrawlerGazeAbility",
+    "name": "Petrify",
+    "ru": "Остолбенение",
+    "source": "Atlas",
+    "source_ru": "Атлас",
+    "image": "AtlasStoneGaze.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Brawler/Abilities/BrawlerSummonAbility",
+    "name": "Rumblers",
+    "ru": "Рокотуны",
+    "source": "Atlas",
+    "source_ru": "Атлас",
+    "image": "AtlasSummon.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Banshee/Abilities/PushAbility",
+    "name": "Sonic Boom",
+    "ru": "Звуковой Удар",
+    "source": "Banshee",
+    "source_ru": "Банши",
+    "image": "BansheeSonicBoom.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Banshee/Abilities/SonarAbility",
+    "name": "Sonar",
+    "ru": "Сонар",
+    "source": "Banshee",
+    "source_ru": "Банши",
+    "image": "BansheeSonar.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Banshee/Abilities/SilenceAbility",
+    "name": "Silence",
+    "ru": "Тишина",
+    "source": "Banshee",
+    "source_ru": "Банши",
+    "image": "BansheeSilence.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Banshee/Abilities/SonicEarthQuakeAbility",
+    "name": "Sound Quake",
+    "ru": "Звуковой Взрыв",
+    "source": "Banshee",
+    "source_ru": "Банши",
+    "image": "BansheeSoundQuake.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Pacifist/Abilities/PacifistDodgeAbility",
+    "name": "Elude",
+    "ru": "Изворотливость",
+    "source": "Baruuk",
+    "source_ru": "Баруук",
+    "image": "BaruukBulletDodger.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Pacifist/Abilities/PacifistWaveAbility",
+    "name": "Lull",
+    "ru": "Убаюкивание",
+    "source": "Baruuk",
+    "source_ru": "Баруук",
+    "image": "BaruukCalmingWave.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Pacifist/Abilities/PacifistDisarmAbility",
+    "name": "Desolate Hands",
+    "ru": "Длани Опустошения",
+    "source": "Baruuk",
+    "source_ru": "Баруук",
+    "image": "BaruukOrbitalDisarm.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Pacifist/Abilities/PacifistFistAbility",
+    "name": "Serene Storm",
+    "ru": "Безмятежный Шторм",
+    "source": "Baruuk",
+    "source_ru": "Баруук",
+    "image": "BaruukOverTheEdge.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Brysko/Abilities/BryskoCardsAbility",
+    "name": "Deadman's Hand",
+    "ru": "Рука Мертвеца",
+    "source": "Brysko",
+    "source_ru": "Бриско",
+    "image": "BryskoDeadmansHand.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Brysko/Abilities/BryskoHoundAbility",
+    "name": "Takedown",
+    "ru": "Облава",
+    "source": "Brysko",
+    "source_ru": "Бриско",
+    "image": "BryskoTakedown.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Brysko/Abilities/BryskoGritAbility",
+    "name": "Blood Gambit",
+    "ru": "Кровавый Гамбит",
+    "source": "Brysko",
+    "source_ru": "Бриско",
+    "image": "BryskoBloodGambit.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Brysko/Abilities/BryskoRevolverAbility",
+    "name": "Corecracker",
+    "ru": "Ядрокол",
+    "source": "Brysko",
+    "source_ru": "Бриско",
+    "image": "BryskoCorecracker.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Sentient/Abilities/SentientWhirlwindAbility",
+    "name": "Razor Gyre",
+    "ru": "Вихрь Смерти",
+    "source": "Caliban",
+    "source_ru": "Калибан",
+    "image": "CalibanWhirlwind.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Sentient/Abilities/SentientStompAbility",
+    "name": "Sentient Wrath",
+    "ru": "Ярость Разума",
+    "source": "Caliban",
+    "source_ru": "Калибан",
+    "image": "CalibanShockwave.png",
+    "id": "sentient_wrath",
+    "alias_ru": "Гнев Владеющих Разумом"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Sentient/Abilities/SentientSummonAbility",
+    "name": "Lethal Progeny",
+    "ru": "Смертоносные Исчадия",
+    "source": "Caliban",
+    "source_ru": "Калибан",
+    "image": "CalibanSummonSentients.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Sentient/Abilities/SentientBlastAbility",
+    "name": "Fusion Strike",
+    "ru": "Конвергентный Удар",
+    "source": "Caliban",
+    "source_ru": "Калибан",
+    "image": "CalibanTriLaser.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Dragon/Abilities/DragonBreathAbility",
+    "name": "Spectral Scream",
+    "ru": "Призрачный Вопль",
+    "source": "Chroma",
+    "source_ru": "Хрома",
+    "image": "DragonElementalAttack.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Dragon/Abilities/DragonLuckAbility",
+    "name": "Elemental Ward",
+    "ru": "Элементальный Страж",
+    "source": "Chroma",
+    "source_ru": "Хрома",
+    "image": "DragonLuckyDragon.png",
+    "id": "elemental_ward",
+    "alias_ru": "Элементальный страж"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Dragon/Abilities/DragonScalesAbility",
+    "name": "Vex Armor",
+    "ru": "Дразнящая Броня",
+    "source": "Chroma",
+    "source_ru": "Хрома",
+    "image": "DragonDragonScales.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Dragon/Abilities/DragonPeltAbility",
+    "name": "Effigy",
+    "ru": "Образ",
+    "source": "Chroma",
+    "source_ru": "Хрома",
+    "image": "DragonSentient.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Geode/Abilities/GeodeShardsAbility",
+    "name": "Fractured Blast",
+    "ru": "Разломный взрыв",
+    "source": "Citrine",
+    "source_ru": "Цитрина",
+    "image": "CitrineBleedingShards.png",
+    "id": "fractured_blast",
+    "alias_ru": "Расколотый взрыв"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Geode/Abilities/GeodeShellAbility",
+    "name": "Preserving Shell",
+    "ru": "Оберегающая Оболочка",
+    "source": "Citrine",
+    "source_ru": "Цитрина",
+    "image": "CitrineProtectiveShell.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Geode/Abilities/GeodeCrystalAbility",
+    "name": "Prismatic Gem",
+    "ru": "Призматический самоцвет",
+    "source": "Citrine",
+    "source_ru": "Цитрина",
+    "image": "CitrineChromaticGeode.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Geode/Abilities/GeodeGrowthsAbility",
+    "name": "Crystallize",
+    "ru": "Кристаллизация",
+    "source": "Citrine",
+    "source_ru": "Цитрина",
+    "image": "CitrineCrystalGrowths.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Frumentarius/Abilities/FrumentariusScanAbility",
+    "name": "Seek",
+    "ru": "Поиск",
+    "source": "Cyte-09",
+    "source_ru": "Цит-09",
+    "image": "FrumentariusSeek.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Frumentarius/Abilities/FrumentariusAmmoAbility",
+    "name": "Resupply",
+    "ru": "Доставка",
+    "source": "Cyte-09",
+    "source_ru": "Цит-09",
+    "image": "FrumentariusResupply.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Frumentarius/Abilities/FrumentariusCloakAbility",
+    "name": "Evade",
+    "ru": "Уклонение",
+    "source": "Cyte-09",
+    "source_ru": "Цит-09",
+    "image": "FrumentariusEvade.png",
+    "id": "evade",
+    "alias_ru": "Уклонение"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Frumentarius/Abilities/FrumentariusSniperAbility",
+    "name": "Neutralize",
+    "ru": "Нейтрализация",
+    "source": "Cyte-09",
+    "source_ru": "Цит-09",
+    "image": "FrumentariusNeutralize.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Dagath/Abilities/DagathVolleyAbility",
+    "name": "Wyrd Scythes",
+    "ru": "Фатальные серпы",
+    "source": "Dagath",
+    "source_ru": "Дагас",
+    "image": "DagathImpiety.png",
+    "id": "wyrd_scythes",
+    "alias_ru": "Коса Вирд"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Dagath/Abilities/DagathCurseAbility",
+    "name": "Doom",
+    "ru": "Обречение",
+    "source": "Dagath",
+    "source_ru": "Дагас",
+    "image": "DagathUnhallowed.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Dagath/Abilities/DagathApparitionAbility",
+    "name": "Grave Spirit",
+    "ru": "Могильный дух",
+    "source": "Dagath",
+    "source_ru": "Дагас",
+    "image": "DagathApparition.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Dagath/Abilities/DagathHorseAbility",
+    "name": "Rakhali's Cavalry",
+    "ru": "Кавалерия Ракхали",
+    "source": "Dagath",
+    "source_ru": "Дагас",
+    "image": "DagathUndyingGallop.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Pagemaster/Abilities/PagemasterBookAbility",
+    "name": "Noctua",
+    "ru": "Ноктуа",
+    "source": "Dante",
+    "source_ru": "Данте",
+    "image": "DanteNoctua.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Pagemaster/Abilities/PagemasterLifeAbility",
+    "name": "Light Verse",
+    "ru": "Куплет света",
+    "source": "Dante",
+    "source_ru": "Данте",
+    "image": "DanteLightVerse.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Pagemaster/Abilities/PagemasterDeathAbility",
+    "name": "Dark Verse",
+    "ru": "Куплет тьмы",
+    "source": "Dante",
+    "source_ru": "Данте",
+    "image": "DanteDarkVerse.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Pagemaster/Abilities/PagemasterFinalChapterAbility",
+    "name": "Final Verse",
+    "ru": "Последний куплет",
+    "source": "Dante",
+    "source_ru": "Данте",
+    "image": "DanteResolution.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Ember/Abilities/FireBallAbility",
+    "name": "Fireball",
+    "ru": "Огненный Шар",
+    "source": "Ember",
+    "source_ru": "Эмбер",
+    "image": "EmberFireBall.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Ember/Abilities/EmberImmolationAbility",
+    "name": "Immolation",
+    "ru": "Самосожжение",
+    "source": "Ember",
+    "source_ru": "Эмбер",
+    "image": "EmberImmolation.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Ember/Abilities/FireBlastAbility",
+    "name": "Fire Blast",
+    "ru": "Огненный Взрыв",
+    "source": "Ember",
+    "source_ru": "Эмбер",
+    "image": "EmberFireBlast.png",
+    "id": "fire_blast",
+    "alias_ru": "Огненный взрыв"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Ember/Abilities/EmberInfernoAbility",
+    "name": "Inferno",
+    "ru": "Инферно",
+    "source": "Ember",
+    "source_ru": "Эмбер",
+    "image": "EmberInferno.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/YinYang/Abilities/YinYangSwitchAbility",
+    "name": "Metamorphosis",
+    "ru": "Метаморфоза",
+    "source": "Equinox",
+    "source_ru": "Эквинокс",
+    "image": "YinYangSwitch.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/YinYang/Abilities/YinYangTargetAbility",
+    "name": "Rest & Rage",
+    "ru": "Покой и Ярость",
+    "source": "Equinox",
+    "source_ru": "Эквинокс",
+    "image": "YinYangTargetCalm.png",
+    "id": "rest_rage",
+    "alias_ru": "Покой и ярость"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/YinYang/Abilities/YinYangAuraAbility",
+    "name": "Pacify & Provoke",
+    "ru": "Смирение и Провокация",
+    "source": "Equinox",
+    "source_ru": "Эквинокс",
+    "image": "YinYangAuraEnemyDamage.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/YinYang/Abilities/YinYangBurstAbility",
+    "name": "Mend & Maim",
+    "ru": "Лечение и Травмирование",
+    "source": "Equinox",
+    "source_ru": "Эквинокс",
+    "image": "YinYangBlastHeal.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Excalibur/Abilities/SlashDashNewAbility",
+    "name": "Slash Dash",
+    "ru": "Рассекающий Рывок",
+    "source": "Excalibur",
+    "source_ru": "Экскалибур",
+    "image": "Power04.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Excalibur/Abilities/RadialBlindAbility",
+    "name": "Radial Blind",
+    "ru": "Ослепляющий Свет",
+    "source": "Excalibur",
+    "source_ru": "Экскалибур",
+    "image": "Power01.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Excalibur/Abilities/RadialJavelinAbility",
+    "name": "Radial Javelin",
+    "ru": "Сияющее Копье",
+    "source": "Excalibur",
+    "source_ru": "Экскалибур",
+    "image": "Power03.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Excalibur/Abilities/SwordOfDoomAbility",
+    "name": "Exalted Blade",
+    "ru": "Величественный Клинок",
+    "source": "Excalibur",
+    "source_ru": "Экскалибур",
+    "image": "ExcaliburSwordOfDoom.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Inkblot/Abilities/InkFieldAbility",
+    "name": "Forced Perspective",
+    "ru": "Принудительная перспектива",
+    "source": "Follie",
+    "source_ru": "Фолли",
+    "image": "InkblotField.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Inkblot/Abilities/InkSketchAbility",
+    "name": "Shadowgraph",
+    "ru": "Тенеграф",
+    "source": "Follie",
+    "source_ru": "Фолли",
+    "image": "InkblotSketch.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Inkblot/Abilities/InkCloneAbility",
+    "name": "Self Portrait",
+    "ru": "Автопортрет",
+    "source": "Follie",
+    "source_ru": "Фолли",
+    "image": "InkblotClone.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Inkblot/Abilities/InkBalloonAbility",
+    "name": "Plein Air",
+    "ru": "Пленэр",
+    "source": "Follie",
+    "source_ru": "Фолли",
+    "image": "InkblotBalloon.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Frost/Abilities/IcicleAbility",
+    "name": "Freeze",
+    "ru": "Заморозка",
+    "source": "Frost",
+    "source_ru": "Фрост",
+    "image": "FrostFreeze.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Frost/Abilities/IceSpikeAbility",
+    "name": "Ice Wave",
+    "ru": "Ледяная Волна",
+    "source": "Frost",
+    "source_ru": "Фрост",
+    "image": "FrostIceWave.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Frost/Abilities/IceShieldAbility",
+    "name": "Snow Globe",
+    "ru": "Снежная Сфера",
+    "source": "Frost",
+    "source_ru": "Фрост",
+    "image": "FrostSnowGlobe.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Frost/Abilities/AvalancheAbility",
+    "name": "Avalanche",
+    "ru": "Лавина",
+    "source": "Frost",
+    "source_ru": "Фрост",
+    "image": "FrostAvalanche.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Glass/Abilities/GlassShankAbility",
+    "name": "Shattered Lash",
+    "ru": "Дробленая Плеть",
+    "source": "Gara",
+    "source_ru": "Гара",
+    "image": "GlassShank.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Glass/Abilities/GlassShatterAbility",
+    "name": "Splinter Storm",
+    "ru": "Осколочный Шторм",
+    "source": "Gara",
+    "source_ru": "Гара",
+    "image": "GlassShatteredAura.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Glass/Abilities/GlassFragmentAbility",
+    "name": "Spectrorage",
+    "ru": "Спектрогнев",
+    "source": "Gara",
+    "source_ru": "Гара",
+    "image": "GlassFragmentedReality.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Glass/Abilities/GlassRingAbility",
+    "name": "Mass Vitrify",
+    "ru": "Витрификация Материи",
+    "source": "Gara",
+    "source_ru": "Гара",
+    "image": "GlassRing.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Garuda/Abilities/GarudaShieldAbility",
+    "name": "Dread Mirror",
+    "ru": "Зеркало Отчаяния",
+    "source": "Garuda",
+    "source_ru": "Гаруда",
+    "image": "GarudaMeatShield.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Garuda/Abilities/GarudaSiphonAbility",
+    "name": "Blood Altar",
+    "ru": "Алтарь Крови",
+    "source": "Garuda",
+    "source_ru": "Гаруда",
+    "image": "GarudaSanguineSiphon.png",
+    "id": "blood_altar",
+    "alias_ru": "Кровавый алтарь"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Garuda/Abilities/GarudaBloodAbility",
+    "name": "Bloodletting",
+    "ru": "Кровопускание",
+    "source": "Garuda",
+    "source_ru": "Гаруда",
+    "image": "GarudaBloodSunder.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Garuda/Abilities/GarudaUnstoppableAbility",
+    "name": "Seeking Talons",
+    "ru": "Рыщущие Когти",
+    "source": "Garuda",
+    "source_ru": "Гаруда",
+    "image": "GarudaBoneZone.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Runner/Abilities/RunnerRushAbility",
+    "name": "Mach Rush",
+    "ru": "Рывок Маха",
+    "source": "Gauss",
+    "source_ru": "Гаусс",
+    "image": "RunnerMachRush.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Runner/Abilities/RunnerPlatingAbility",
+    "name": "Kinetic Plating",
+    "ru": "Кинетическая Броня",
+    "source": "Gauss",
+    "source_ru": "Гаусс",
+    "image": "RunnerKineticPlating.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Runner/Abilities/RunnerTransferAbility",
+    "name": "Thermal Sunder",
+    "ru": "Термальный Раскол",
+    "source": "Gauss",
+    "source_ru": "Гаусс",
+    "image": "RunnerEnergyTransfer.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Runner/Abilities/RunnerRedlineAbility",
+    "name": "Redline",
+    "ru": "Красная Черта",
+    "source": "Gauss",
+    "source_ru": "Гаусс",
+    "image": "RunnerRedline.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Devourer/Abilities/DevourerDevourAbility",
+    "name": "Feast",
+    "ru": "Пир",
+    "source": "Grendel",
+    "source_ru": "Грендель",
+    "image": "GrendelDevour.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Devourer/Abilities/DevourerConsumeAbility",
+    "name": "Nourish",
+    "ru": "Подпитка",
+    "source": "Grendel",
+    "source_ru": "Грендель",
+    "image": "GrendelConsume.png",
+    "id": "nourish",
+    "alias_ru": "Поглощение"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Devourer/Abilities/DevourerBowlAbility",
+    "name": "Pulverize",
+    "ru": "Пульверизация",
+    "source": "Grendel",
+    "source_ru": "Грендель",
+    "image": "GrendelBellyBowling.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Devourer/Abilities/DevourerRegurgitateAbility",
+    "name": "Regurgitate",
+    "ru": "Плевок",
+    "source": "Grendel",
+    "source_ru": "Грендель",
+    "image": "GrendelRegurgitate.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Gyre/Abilities/GyrePulseAbility",
+    "name": "Arcsphere",
+    "ru": "Сферическая дуга",
+    "source": "Gyre",
+    "source_ru": "Джайра",
+    "image": "GyrePulse.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Gyre/Abilities/GyreSphereAbility",
+    "name": "Coil Horizon",
+    "ru": "Горизонт спирали",
+    "source": "Gyre",
+    "source_ru": "Джайра",
+    "image": "GyreSphere.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Gyre/Abilities/GyreEnergizedAbility",
+    "name": "Cathode Grace",
+    "ru": "Катодная грация",
+    "source": "Gyre",
+    "source_ru": "Джайра",
+    "image": "GyreEnergised.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Gyre/Abilities/GyreOverchargedAbility",
+    "name": "Rotorswell",
+    "ru": "Роторный выброс",
+    "source": "Gyre",
+    "source_ru": "Джайра",
+    "image": "GyreOvercharged.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Priest/Abilities/PriestCondemnAbility",
+    "name": "Condemn",
+    "ru": "Порицание",
+    "source": "Harrow",
+    "source_ru": "Харроу",
+    "image": "PriestCondemn.png",
+    "id": "condemn",
+    "alias_ru": "Осуждение"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Priest/Abilities/PriestPenanceAbility",
+    "name": "Penance",
+    "ru": "Епитимья",
+    "source": "Harrow",
+    "source_ru": "Харроу",
+    "image": "PriestPenance.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Priest/Abilities/PriestRavageAbility",
+    "name": "Thurible",
+    "ru": "Кадило",
+    "source": "Harrow",
+    "source_ru": "Харроу",
+    "image": "PriestRavage.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Priest/Abilities/PriestPactAbility",
+    "name": "Covenant",
+    "ru": "Завет",
+    "source": "Harrow",
+    "source_ru": "Харроу",
+    "image": "PriestPact.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthEfficiencyAbility",
+    "name": "Energized Munitions",
+    "ru": "Энергетические Боеприпасы",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelminthEfficiencyAbility.png",
+    "id": "energized_munitions",
+    "alias_ru": "Энергетические боеприпасы"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthCompanionAbility",
+    "name": "Master's Summons",
+    "ru": "Зов Хозяина",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelminthCompanionAbility.png",
+    "id": "masters_summons",
+    "alias_ru": "Призыв хозяина"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthEnergyShareAbility",
+    "name": "Voracious Metastasis",
+    "ru": "Ненасытные Метастазы",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelminthAbilitiesEnergyTransfer.png",
+    "id": "voracious_metastasis",
+    "alias_ru": "Ненасытные метастазы"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthHackAbility",
+    "name": "Perspicacity",
+    "ru": "Проницательность",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelminthHackAbility.png",
+    "id": "perspicacity",
+    "alias_ru": "Проницательность"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthMaxStatusAbility",
+    "name": "Sickening Pulse",
+    "ru": "Тошнотворная Пульсация",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelminthAbilitiesMaximizeStatus.png",
+    "id": "sickening_pulse",
+    "alias_ru": "Поражающий импульс"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthProcBlockAbility",
+    "name": "Hideous Resistance",
+    "ru": "Сопротивление Скверне",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelminthAbilitiesUnstoppableForce.png",
+    "id": "hideous_resistance",
+    "alias_ru": "Чудовищная устойчивость"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthShieldArmorAbility",
+    "name": "Parasitic Armor",
+    "ru": "Паразитическая Броня",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelminthAbilitiesRerouteShields.png",
+    "id": "parasitic_armor",
+    "alias_ru": "Паразитная броня"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthShieldsAbility",
+    "name": "Rebuild Shields",
+    "ru": "Заживление Щитов",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelmintShieldAbility.png",
+    "id": "rebuild_shields",
+    "alias_ru": "Восстановление щитов"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthSpeedAbility",
+    "name": "Infested Mobility",
+    "ru": "Заражённая Подвижность",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelminthSpeedAbility.png",
+    "id": "infested_mobility",
+    "alias_ru": "Заражённая мобильность"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthStatusAbility",
+    "name": "Expedite Suffering",
+    "ru": "Ускоренное Страдание",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelminthStatusAbility.png",
+    "id": "expedite_suffering",
+    "alias_ru": "Ускоренное страдание"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthStrengthAbility",
+    "name": "Empower",
+    "ru": "Потенцирование",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelminthStrengthAbility.png",
+    "id": "empower",
+    "alias_ru": "Усиление"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthStunAbility",
+    "name": "Marked For Death",
+    "ru": "Метка Смерти",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelminthStunAbility.png",
+    "id": "marked_for_death",
+    "alias_ru": "Метка смерти"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PowersuitAbilities/HelminthTreasureAbility",
+    "name": "Golden Instinct",
+    "ru": "Золотой Инстинкт",
+    "source": "Helminth",
+    "source_ru": "Гельминт",
+    "image": "HelminthAbilitiesTreasureSeeker.png",
+    "id": "golden_instinct",
+    "alias_ru": "Золотой инстинкт"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/IronFrame/Abilities/IronFrameBlastAbility",
+    "name": "Balefire",
+    "ru": "Погребальный Огонь",
+    "source": "Hildryn",
+    "source_ru": "Хильдрин",
+    "image": "HildrynBalefire.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/IronFrame/Abilities/IronFrameStripAbility",
+    "name": "Pillage",
+    "ru": "Грабёж",
+    "source": "Hildryn",
+    "source_ru": "Хильдрин",
+    "image": "HildrynShieldPillage.png",
+    "id": "pillage",
+    "alias_ru": "Грабёж"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/IronFrame/Abilities/IronFrameAuraAbility",
+    "name": "Haven",
+    "ru": "Укрытие",
+    "source": "Hildryn",
+    "source_ru": "Хильдрин",
+    "image": "HildrynHaven.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/IronFrame/Abilities/IronFrameEruptionAbility",
+    "name": "Aegis Storm",
+    "ru": "Защитный Шторм",
+    "source": "Hildryn",
+    "source_ru": "Хильдрин",
+    "image": "HildrynWingedDeath.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Pirate/Abilities/CannonBarrageAbility",
+    "name": "Tempest Barrage",
+    "ru": "Грозовой Шквал",
+    "source": "Hydroid",
+    "source_ru": "Гидроид",
+    "image": "PirateCannonBarage.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Pirate/Abilities/TidalWaveAbility",
+    "name": "Tidal Surge",
+    "ru": "Приливная Волна",
+    "source": "Hydroid",
+    "source_ru": "Гидроид",
+    "image": "PirateTidalWave.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Pirate/Abilities/PirateArmourAbility",
+    "name": "Plunder",
+    "ru": "Хищение",
+    "source": "Hydroid",
+    "source_ru": "Гидроид",
+    "image": "PiratePlunderArmor.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Pirate/Abilities/KrakenAbility",
+    "name": "Tentacle Swarm",
+    "ru": "Рой Щупалец",
+    "source": "Hydroid",
+    "source_ru": "Гидроид",
+    "image": "PirateKraken.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Sandman/Abilities/SandmanBlastAbility",
+    "name": "Desiccation",
+    "ru": "Суховей",
+    "source": "Inaros",
+    "source_ru": "Инарос",
+    "image": "SandmanBlast.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Sandman/Abilities/SandmanStormAbility",
+    "name": "Sandstorm",
+    "ru": "Песчаная буря",
+    "source": "Inaros",
+    "source_ru": "Инарос",
+    "image": "SandmanStorm.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Sandman/Abilities/SandmanArmorAbility",
+    "name": "Scarab Shell",
+    "ru": "Панцирь скарабея",
+    "source": "Inaros",
+    "source_ru": "Инарос",
+    "image": "SandmanSwarm.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Sandman/Abilities/SandmanSwarmAbility",
+    "name": "Scarab Swarm",
+    "ru": "Рой Скарабеев",
+    "source": "Inaros",
+    "source_ru": "Инарос",
+    "image": "SandmanScarabArmor.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Ranger/Abilities/RangerQuiverAbility",
+    "name": "Quiver",
+    "ru": "Колчан",
+    "source": "Ivara",
+    "source_ru": "Ивара",
+    "image": "RangerVersatileQuiver.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Ranger/Abilities/RangerControlAbility",
+    "name": "Navigator",
+    "ru": "Навигатор",
+    "source": "Ivara",
+    "source_ru": "Ивара",
+    "image": "RangerAfterTouch.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Ranger/Abilities/RangerStealAbility",
+    "name": "Prowl",
+    "ru": "Обыск",
+    "source": "Ivara",
+    "source_ru": "Ивара",
+    "image": "RangerSteal.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Ranger/Abilities/RangerBowAbility",
+    "name": "Artemis Bow",
+    "ru": "Лук Артемиды",
+    "source": "Ivara",
+    "source_ru": "Ивара",
+    "image": "RangerExaltedBow.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Choir/Abilities/ChoirPoolAbility",
+    "name": "Light's Judgment",
+    "ru": "Правосудие света",
+    "source": "Jade",
+    "source_ru": "Джейд",
+    "image": "ChoirAbsolution.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Choir/Abilities/ChoirChorusAbility",
+    "name": "Symphony Of Mercy",
+    "ru": "Симфония милосердия",
+    "source": "Jade",
+    "source_ru": "Джейд",
+    "image": "ChoirChorus.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Choir/Abilities/ChoirEyesAbility",
+    "name": "Ophanim Eyes",
+    "ru": "Глаза Oфаним",
+    "source": "Jade",
+    "source_ru": "Джейд",
+    "image": "ChoirEyesOfLight.png",
+    "id": "ophanim_eyes",
+    "alias_ru": "Глаза офаним"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Choir/Abilities/ChoirEruptAbility",
+    "name": "Glory On High",
+    "ru": "Небесная слава",
+    "source": "Jade",
+    "source_ru": "Джейд",
+    "image": "ChoirEruption.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Khora/Abilities/KhoraCrackAbility",
+    "name": "Whipclaw",
+    "ru": "Когтехлыст",
+    "source": "Khora",
+    "source_ru": "Кора",
+    "image": "KhoraCrack.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Khora/Abilities/KhoraTwirlAbility",
+    "name": "Ensnare",
+    "ru": "Ловушка",
+    "source": "Khora",
+    "source_ru": "Кора",
+    "image": "KhoraAllTiedUp.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Khora/Abilities/KhoraKavatAbility",
+    "name": "Venari",
+    "ru": "Венари",
+    "source": "Khora",
+    "source_ru": "Кора",
+    "image": "KhoraSummon.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Khora/Abilities/KhoraCageAbility",
+    "name": "Strangledome",
+    "ru": "Удушающий Купол",
+    "source": "Khora",
+    "source_ru": "Кора",
+    "image": "KhoraStrangleDome.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Koumei/Abilities/KoumeiStringsAbility",
+    "name": "Kumihimo",
+    "ru": "Кумихимо",
+    "source": "Koumei",
+    "source_ru": "Комея",
+    "image": "KoumeiKumihimo.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Koumei/Abilities/KoumeiFortuneAbility",
+    "name": "Omikuji",
+    "ru": "Омикудзи",
+    "source": "Koumei",
+    "source_ru": "Комея",
+    "image": "KoumeiOmikuji.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Koumei/Abilities/KoumeiBlockAbility",
+    "name": "Omamori",
+    "ru": "Омамори",
+    "source": "Koumei",
+    "source_ru": "Комея",
+    "image": "KoumeiOmamori.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Koumei/Abilities/KoumeiPuppetAbility",
+    "name": "Bunraku",
+    "ru": "Бунраку",
+    "source": "Koumei",
+    "source_ru": "Комея",
+    "image": "KoumeiBunraku.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PaxDuviricus/Abilities/PaxTeleportAbility",
+    "name": "Wrathful Advance",
+    "ru": "Неистовый шаг",
+    "source": "Kullervo",
+    "source_ru": "Куллерво",
+    "image": "KullervoExecute.png",
+    "id": "wrathful_advance",
+    "alias_ru": "Гневное наступление"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PaxDuviricus/Abilities/PaxBladesAbility",
+    "name": "Recompense",
+    "ru": "Воздаяние",
+    "source": "Kullervo",
+    "source_ru": "Куллерво",
+    "image": "KullervoBackstab.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PaxDuviricus/Abilities/PaxLinkAbility",
+    "name": "Collective Curse",
+    "ru": "Проклятие рода",
+    "source": "Kullervo",
+    "source_ru": "Куллерво",
+    "image": "KullervoSharedFate.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/PaxDuviricus/Abilities/PaxFieldAbility",
+    "name": "Storm Of Ukko",
+    "ru": "Град Укко",
+    "source": "Kullervo",
+    "source_ru": "Куллерво",
+    "image": "KullervoRisingBlades.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Alchemist/Abilities/AlchemistSerpentAbility",
+    "name": "Ophidian Bite",
+    "ru": "Змеиный Укус",
+    "source": "Lavos",
+    "source_ru": "Лавос",
+    "image": "AlchemistSerpent.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Alchemist/Abilities/AlchemistVialAbility",
+    "name": "Vial Rush",
+    "ru": "Кристальный Рывок",
+    "source": "Lavos",
+    "source_ru": "Лавос",
+    "image": "AlchemistRush.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Alchemist/Abilities/AlchemistTransmuteAbility",
+    "name": "Transmutation Probe",
+    "ru": "Зонд Трансмутации",
+    "source": "Lavos",
+    "source_ru": "Лавос",
+    "image": "AlchemistTransmuter.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Alchemist/Abilities/AlchemistDistillAbility",
+    "name": "Catalyze",
+    "ru": "Катализ",
+    "source": "Lavos",
+    "source_ru": "Лавос",
+    "image": "AlchemistDistill.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Magician/Abilities/BanishAbility",
+    "name": "Banish",
+    "ru": "Изгнание",
+    "source": "Limbo",
+    "source_ru": "Лимбо",
+    "image": "LimboBanish.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Magician/Abilities/MagicianStasisAbility",
+    "name": "Stasis",
+    "ru": "Стазис",
+    "source": "Limbo",
+    "source_ru": "Лимбо",
+    "image": "LimboRiftWalk.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Magician/Abilities/VolatileAbility",
+    "name": "Rift Surge",
+    "ru": "Заряд Разлома",
+    "source": "Limbo",
+    "source_ru": "Лимбо",
+    "image": "LimboVolatile.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Magician/Abilities/TearInSpaceAbility",
+    "name": "Cataclysm",
+    "ru": "Катаклизм",
+    "source": "Limbo",
+    "source_ru": "Лимбо",
+    "image": "LimboTearInSpace.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Loki/Abilities/DecoyAbility",
+    "name": "Decoy",
+    "ru": "Приманка",
+    "source": "Loki",
+    "source_ru": "Локи",
+    "image": "LokiDecoy.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Loki/Abilities/InvisibilityAbility",
+    "name": "Invisibility",
+    "ru": "Невидимость",
+    "source": "Loki",
+    "source_ru": "Локи",
+    "image": "LokiInvisibility.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Loki/Abilities/SwitchTeleportAbility",
+    "name": "Switch Teleport",
+    "ru": "Транспозиция",
+    "source": "Loki",
+    "source_ru": "Локи",
+    "image": "LokiSwitchTeleport.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Loki/Abilities/RadialDisarmAbility",
+    "name": "Radial Disarm",
+    "ru": "Обезоруживающее Излучение",
+    "source": "Loki",
+    "source_ru": "Локи",
+    "image": "LokiRadialDisarm.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Mag/Abilities/PullAbility",
+    "name": "Pull",
+    "ru": "Притяжение",
+    "source": "Mag",
+    "source_ru": "Мэг",
+    "image": "MagPull.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Mag/Abilities/BulletAttractorAbility",
+    "name": "Magnetize",
+    "ru": "Намагничивание",
+    "source": "Mag",
+    "source_ru": "Мэг",
+    "image": "MagMagnetize.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Mag/Abilities/ShieldRegenAbility",
+    "name": "Polarize",
+    "ru": "Поляризация",
+    "source": "Mag",
+    "source_ru": "Мэг",
+    "image": "MagShieldRenew.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Mag/Abilities/CrushAbility",
+    "name": "Crush",
+    "ru": "Сокрушение",
+    "source": "Mag",
+    "source_ru": "Мэг",
+    "image": "MagCrush.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Cowgirl/Abilities/BallisticBatteryAbility",
+    "name": "Ballistic Battery",
+    "ru": "Баллистическая Батарея",
+    "source": "Mesa",
+    "source_ru": "Миса",
+    "image": "GunslingerBallisticBattery.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Cowgirl/Abilities/RussianRouletteAbility",
+    "name": "Shooting Gallery",
+    "ru": "Тир",
+    "source": "Mesa",
+    "source_ru": "Миса",
+    "image": "GunslingerRussianRoulette.png",
+    "id": "shooting_gallery",
+    "alias_ru": "Тир"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Cowgirl/Abilities/RicochetArmorAbility",
+    "name": "Shatter Shield",
+    "ru": "Осколочный Щит",
+    "source": "Mesa",
+    "source_ru": "Миса",
+    "image": "GunslingerRicochetArmour.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Cowgirl/Abilities/GunFuAbility",
+    "name": "Peacemaker",
+    "ru": "Миротворец",
+    "source": "Mesa",
+    "source_ru": "Миса",
+    "image": "GunslingerGunFu.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Harlequin/Abilities/IllusionAbility",
+    "name": "Hall Of Mirrors",
+    "ru": "Зеркальная Галерея",
+    "source": "Mirage",
+    "source_ru": "Мираж",
+    "image": "HarlequinReflection.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Harlequin/Abilities/HarlequinObjectChangeAbility",
+    "name": "Sleight Of Hand",
+    "ru": "Ловкость Рук",
+    "source": "Mirage",
+    "source_ru": "Мираж",
+    "image": "HarlequinDeadlyTrap.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Harlequin/Abilities/LightAbility",
+    "name": "Eclipse",
+    "ru": "Затмение",
+    "source": "Mirage",
+    "source_ru": "Мираж",
+    "image": "HarlequinLightDark.png",
+    "id": "eclipse",
+    "alias_ru": "Затмение"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Harlequin/Abilities/Prism",
+    "name": "Prism",
+    "ru": "Призма",
+    "source": "Mirage",
+    "source_ru": "Мираж",
+    "image": "HarlequinPrism.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Duelist/Abilities/DuelistThrustAbility",
+    "name": "Neote",
+    "ru": "Неоте",
+    "source": "Narin",
+    "source_ru": "Нарин",
+    "image": "NarinThrust.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Duelist/Abilities/DuelistRiposteAbility",
+    "name": "Naraemagi",
+    "ru": "Нараэмаги",
+    "source": "Narin",
+    "source_ru": "Нарин",
+    "image": "NarinRiposte.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Duelist/Abilities/DuelistLeapAbility",
+    "name": "Hakchum",
+    "ru": "Хакчум",
+    "source": "Narin",
+    "source_ru": "Нарин",
+    "image": "NarinLeap.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Duelist/Abilities/DuelistBladeDanceAbility",
+    "name": "Nurinarim",
+    "ru": "Нуринарим",
+    "source": "Narin",
+    "source_ru": "Нарин",
+    "image": "NarinBladeDance.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Necro/Abilities/SoulPunchAbility",
+    "name": "Soul Punch",
+    "ru": "Удар Души",
+    "source": "Nekros",
+    "source_ru": "Некрос",
+    "image": "NecroSoulPunch.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Necro/Abilities/TerrorTotemAbility",
+    "name": "Terrify",
+    "ru": "Устрашение",
+    "source": "Nekros",
+    "source_ru": "Некрос",
+    "image": "NecroTerrorTotem.png",
+    "id": "terrify",
+    "alias_ru": "Устрашение"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Necro/Abilities/SearchTheDeadAbility",
+    "name": "Desecrate",
+    "ru": "Осквернение",
+    "source": "Nekros",
+    "source_ru": "Некрос",
+    "image": "NecroSearchTheDead.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Necro/Abilities/CloneTheDeadAbility",
+    "name": "Shadows Of The Dead",
+    "ru": "Тени Мертвых",
+    "source": "Nekros",
+    "source_ru": "Некрос",
+    "image": "NecroCloneTheDead.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Nezha/Abilities/NezhaTrailAbility",
+    "name": "Fire Walker",
+    "ru": "Идущий В Огне",
+    "source": "Nezha",
+    "source_ru": "Нэчжа",
+    "image": "NezhaTrail.png",
+    "id": "fire_walker",
+    "alias_ru": "Огненный шаг"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Nezha/Abilities/NezhaRingAbility",
+    "name": "Blazing Chakram",
+    "ru": "Пылающий Чакрам",
+    "source": "Nezha",
+    "source_ru": "Нэчжа",
+    "image": "NezhaRing.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Nezha/Abilities/NezhaSashAbility",
+    "name": "Warding Halo",
+    "ru": "Оберегающее Гало",
+    "source": "Nezha",
+    "source_ru": "Нэчжа",
+    "image": "NezhaSash.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Nezha/Abilities/NezhaSpearAbility",
+    "name": "Divine Spears",
+    "ru": "Божественные Копья",
+    "source": "Nezha",
+    "source_ru": "Нэчжа",
+    "image": "NezhaSpear.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Infestation/Abilities/InfestRuptureAbility",
+    "name": "Virulence",
+    "ru": "Зараза",
+    "source": "Nidus",
+    "source_ru": "Нидус",
+    "image": "InfestedRupture.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Infestation/Abilities/InfestTendrilsAbility",
+    "name": "Larva",
+    "ru": "Личинка",
+    "source": "Nidus",
+    "source_ru": "Нидус",
+    "image": "InfestedTendrils.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Infestation/Abilities/InfestLinkAbility",
+    "name": "Parasitic Link",
+    "ru": "Паразитическая Связь",
+    "source": "Nidus",
+    "source_ru": "Нидус",
+    "image": "InfestedSymboticLink.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Infestation/Abilities/InfestPodsAbility",
+    "name": "Ravenous",
+    "ru": "Голод",
+    "source": "Nidus",
+    "source_ru": "Нидус",
+    "image": "InfestedInfest.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Nokko/Abilities/NokkoToxicShroomAbility",
+    "name": "Stinkbrain",
+    "ru": "Тлетворец",
+    "source": "Nokko",
+    "source_ru": "Нокко",
+    "image": "NokkoToxic.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Nokko/Abilities/NokkoPowerShroomAbility",
+    "name": "Brightbonnet",
+    "ru": "Живогриб",
+    "source": "Nokko",
+    "source_ru": "Нокко",
+    "image": "NokkoPower.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Nokko/Abilities/NokkoShrinkAbility",
+    "name": "Reroot",
+    "ru": "Закоренение",
+    "source": "Nokko",
+    "source_ru": "Нокко",
+    "image": "NokkoShrink.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Nokko/Abilities/NokkoLaunchAbility",
+    "name": "Sporespring",
+    "ru": "Споровзрыв",
+    "source": "Nokko",
+    "source_ru": "Нокко",
+    "image": "NokkoLaunch.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/AntiMatter/Abilities/NullStarAbility",
+    "name": "Null Star",
+    "ru": "Звезда Пустоты",
+    "source": "Nova",
+    "source_ru": "Нова",
+    "image": "NovaNullStar.png",
+    "id": "null_star",
+    "alias_ru": "Звезда пустоты"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/AntiMatter/Abilities/AntiMatterDrop",
+    "name": "Antimatter Drop",
+    "ru": "Сброс Антивещества",
+    "source": "Nova",
+    "source_ru": "Нова",
+    "image": "NovaAntimatterDrop.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/AntiMatter/Abilities/WormHoleAbility",
+    "name": "Wormhole",
+    "ru": "Червоточина",
+    "source": "Nova",
+    "source_ru": "Нова",
+    "image": "NovaWormHole.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/AntiMatter/Abilities/MolecularPrimeAbility",
+    "name": "Molecular Prime",
+    "ru": "Молекулярный Заряд",
+    "source": "Nova",
+    "source_ru": "Нова",
+    "image": "NovaMolecularPrime.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Jade/Abilities/MindControlAbility",
+    "name": "Mind Control",
+    "ru": "Власть над Разумом",
+    "source": "Nyx",
+    "source_ru": "Никс",
+    "image": "NyxMindControl.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Jade/Abilities/DaggerAbility",
+    "name": "Psychic Bolts",
+    "ru": "Псионические Заряды",
+    "source": "Nyx",
+    "source_ru": "Никс",
+    "image": "NyxPsychicBolts.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Jade/Abilities/ChaosAbility",
+    "name": "Chaos",
+    "ru": "Хаос",
+    "source": "Nyx",
+    "source_ru": "Никс",
+    "image": "NyxChaos.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Jade/Abilities/SelfBulletAttractorAbility",
+    "name": "Absorb",
+    "ru": "Поглощение",
+    "source": "Nyx",
+    "source_ru": "Никс",
+    "image": "NyxAbsorb.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Paladin/Abilities/SmiteAbility",
+    "name": "Smite",
+    "ru": "Кара",
+    "source": "Oberon",
+    "source_ru": "Оберон",
+    "image": "PaladinSmite.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Paladin/Abilities/StairwayToHeavenAbility",
+    "name": "Hallowed Ground",
+    "ru": "Святая Земля",
+    "source": "Oberon",
+    "source_ru": "Оберон",
+    "image": "PaladinHallowedGround.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Paladin/Abilities/RegenerationAbility",
+    "name": "Renewal",
+    "ru": "Восстановление",
+    "source": "Oberon",
+    "source_ru": "Оберон",
+    "image": "PaladinRenewal.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Paladin/Abilities/ReckoningAbility",
+    "name": "Reckoning",
+    "ru": "Искупление",
+    "source": "Oberon",
+    "source_ru": "Оберон",
+    "image": "PaladinReckoning.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Bard/Abilities/BardMusicAbility",
+    "name": "Mallet",
+    "ru": "Молот",
+    "source": "Octavia",
+    "source_ru": "Октавия",
+    "image": "BardMusicBox.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Bard/Abilities/BardCharmAbility",
+    "name": "Resonator",
+    "ru": "Резонатор",
+    "source": "Octavia",
+    "source_ru": "Октавия",
+    "image": "BardPiedPiper.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Bard/Abilities/BardJamAbility",
+    "name": "Metronome",
+    "ru": "Метроном",
+    "source": "Octavia",
+    "source_ru": "Октавия",
+    "image": "BardPumpJam.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Bard/Abilities/BardAmplifyAbility",
+    "name": "Amp",
+    "ru": "Усилитель",
+    "source": "Octavia",
+    "source_ru": "Октавия",
+    "image": "BardAmplifier.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Oraxia/Abilities/OraxiaLungeAbility",
+    "name": "Mercy's Kiss",
+    "ru": "Поцелуй Милосердия",
+    "source": "Oraxia",
+    "source_ru": "Ораксия",
+    "image": "OraxiaStrikeLeap.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Oraxia/Abilities/OraxiaEntangleAbility",
+    "name": "Webbed Embrace",
+    "ru": "Опутывающие Объятия",
+    "source": "Oraxia",
+    "source_ru": "Ораксия",
+    "image": "OraxiaWebTangle.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Oraxia/Abilities/OraxiaSpidersAbility",
+    "name": "Widow's Brood",
+    "ru": "Рой Вдовы",
+    "source": "Oraxia",
+    "source_ru": "Ораксия",
+    "image": "OraxiaSpiderlingBrood.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Oraxia/Abilities/OraxiaClimbAbility",
+    "name": "Silken Stride",
+    "ru": "Шёлковая поступь",
+    "source": "Oraxia",
+    "source_ru": "Ораксия",
+    "image": "OraxiaWallCling.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/SiriusOrion/Abilities/OrionScytheAbility",
+    "name": "Gravitic Slash",
+    "ru": "Гравитационное Рассечение",
+    "source": "Orion & Sirius",
+    "source_ru": "Орион и Сириус",
+    "image": "OrionGraviticSlash.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/SiriusOrion/Abilities/OrionBuffAbility",
+    "name": "Astral Shell",
+    "ru": "Астральная Оболочка",
+    "source": "Orion & Sirius",
+    "source_ru": "Орион и Сириус",
+    "image": "OrionDarkestNight.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/SiriusOrion/Abilities/OrionVortexAbility",
+    "name": "Event Horizon",
+    "ru": "Горизонт событий",
+    "source": "Orion & Sirius",
+    "source_ru": "Орион и Сириус",
+    "image": "OrionVortex.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/SiriusOrion/Abilities/SiriusOrionUltimateAbility",
+    "name": "Celestial Clash",
+    "ru": "Небесное столкновение",
+    "source": "Orion & Sirius",
+    "source_ru": "Орион и Сириус",
+    "image": "SiriusOrionUltimate.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Odalisk/Abilities/OdaliskFanAbility",
+    "name": "Grenade Fan",
+    "ru": "Веер Взрывов",
+    "source": "Protea",
+    "source_ru": "Протея",
+    "image": "ProteaGrenadeFan.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Odalisk/Abilities/OdaliskBFGAbility",
+    "name": "Blaze Artillery",
+    "ru": "Полыхающая Артиллерия",
+    "source": "Protea",
+    "source_ru": "Протея",
+    "image": "ProteaBFG.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Odalisk/Abilities/OdaliskDispensaryAbility",
+    "name": "Dispensary",
+    "ru": "Диспенсарий",
+    "source": "Protea",
+    "source_ru": "Протея",
+    "image": "ProteaDispensary.png",
+    "id": "dispensary",
+    "alias_ru": "Диспенсарий"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Odalisk/Abilities/OdaliskAnchorAbility",
+    "name": "Temporal Anchor",
+    "ru": "Временной Якорь",
+    "source": "Protea",
+    "source_ru": "Протея",
+    "image": "ProteaTemporalAnchor.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/ConcreteFrame/Abilities/ConcretePillarAbility",
+    "name": "Chyrinka Pillar",
+    "ru": "Чиринков столб",
+    "source": "Qorvex",
+    "source_ru": "Корвекс",
+    "image": "QorvexChyrinkaPillar.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/ConcreteFrame/Abilities/ConcreteWallAbility",
+    "name": "Containment Wall",
+    "ru": "Сдерживающая стена",
+    "source": "Qorvex",
+    "source_ru": "Корвекс",
+    "image": "QorvexContainmentWall.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/ConcreteFrame/Abilities/ConcreteAuraAbility",
+    "name": "Disometric Guard",
+    "ru": "Дизометрический защитник",
+    "source": "Qorvex",
+    "source_ru": "Корвекс",
+    "image": "QorvexDisometricGuard.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/ConcreteFrame/Abilities/ConcreteLaserAbility",
+    "name": "Crucible Blast",
+    "ru": "Разрыв горнила",
+    "source": "Qorvex",
+    "source_ru": "Корвекс",
+    "image": "QorvexCrucibleBlast.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Revenant/Abilities/RevenantMarkAbility",
+    "name": "Enthrall",
+    "ru": "Порабощение",
+    "source": "Revenant",
+    "source_ru": "Ревенант",
+    "image": "RevenantEnthrall.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Revenant/Abilities/RevenantSentientAbility",
+    "name": "Mesmer Skin",
+    "ru": "Чешуя Месмера",
+    "source": "Revenant",
+    "source_ru": "Ревенант",
+    "image": "RevenantMesmerSkin.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Revenant/Abilities/RevenantAfflictionAbility",
+    "name": "Reave",
+    "ru": "Опустошение",
+    "source": "Revenant",
+    "source_ru": "Ревенант",
+    "image": "RevenantReave.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Revenant/Abilities/RevenantRebornAbility",
+    "name": "Danse Macabre",
+    "ru": "Пляска Смерти",
+    "source": "Revenant",
+    "source_ru": "Ревенант",
+    "image": "RevenantDanseMacabre.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Rhino/Abilities/RhinoChargeAbility",
+    "name": "Rhino Charge",
+    "ru": "Рывок Рино",
+    "source": "Rhino",
+    "source_ru": "Рино",
+    "image": "RhinoDash.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Rhino/Abilities/IronSkinAbility",
+    "name": "Iron Skin",
+    "ru": "Железная Кожа",
+    "source": "Rhino",
+    "source_ru": "Рино",
+    "image": "RhinoIronSkin.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Rhino/Abilities/RhinoRoarAbility",
+    "name": "Roar",
+    "ru": "Рёв",
+    "source": "Rhino",
+    "source_ru": "Рино",
+    "image": "RhinoRadialBlast.png",
+    "id": "roar",
+    "alias_ru": "Рёв"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Rhino/Abilities/RhinoStompAbility",
+    "name": "Rhino Stomp",
+    "ru": "Топот Рино",
+    "source": "Rhino",
+    "source_ru": "Рино",
+    "image": "RhinoStomp.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Saryn/Abilities/PoisonAbility",
+    "name": "Spores",
+    "ru": "Споры",
+    "source": "Saryn",
+    "source_ru": "Сарина",
+    "image": "SarynVenom.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Saryn/Abilities/ShedAbility",
+    "name": "Molt",
+    "ru": "Линька",
+    "source": "Saryn",
+    "source_ru": "Сарина",
+    "image": "SarynMoult.png",
+    "id": "molt",
+    "alias_ru": "Линька"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Saryn/Abilities/WeaponPoisonAbility",
+    "name": "Toxic Lash",
+    "ru": "Токсичный Хлыст",
+    "source": "Saryn",
+    "source_ru": "Сарина",
+    "image": "SarynContagion.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Saryn/Abilities/ExplosiveDissolveAbility",
+    "name": "Miasma",
+    "ru": "Миазма",
+    "source": "Saryn",
+    "source_ru": "Сарина",
+    "image": "SarynMiasma.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Wraith/Abilities/WraithReapAbility",
+    "name": "Reap",
+    "ru": "Жатва",
+    "source": "Sevagoth",
+    "source_ru": "Севагот",
+    "image": "WraithReap.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Wraith/Abilities/WraithSowAbility",
+    "name": "Sow",
+    "ru": "Посев",
+    "source": "Sevagoth",
+    "source_ru": "Севагот",
+    "image": "WraithSow.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Wraith/Abilities/WraithGloomAbility",
+    "name": "Gloom",
+    "ru": "Мрак",
+    "source": "Sevagoth",
+    "source_ru": "Севагот",
+    "image": "WraithGloom.png",
+    "id": "gloom",
+    "alias_ru": "Мрак"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Wraith/Abilities/WraithReaperAbility",
+    "name": "Exalted Shadow",
+    "ru": "Величественная Тень",
+    "source": "Sevagoth",
+    "source_ru": "Севагот",
+    "image": "WraithDontFearTheReaper.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/SiriusOrion/Abilities/SiriusScytheAbility",
+    "name": "Coronal Ejection",
+    "ru": "Корональный выброс",
+    "source": "Sirius & Orion",
+    "source_ru": "Сириус и Орион",
+    "image": "SiriusCoronalEjection.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/SiriusOrion/Abilities/SiriusBuffAbility",
+    "name": "Jade Stars",
+    "ru": "Нефритовые звёзды",
+    "source": "Sirius & Orion",
+    "source_ru": "Сириус и Орион",
+    "image": "SiriusStarEater.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/SiriusOrion/Abilities/SiriusFieldAbility",
+    "name": "Light's Sanctuary",
+    "ru": "Святилище Света",
+    "source": "Sirius & Orion",
+    "source_ru": "Сириус и Орион",
+    "image": "SiriusAurora.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Hoplite/Abilities/HopliteImpaleAbility",
+    "name": "Axios Javelin",
+    "ru": "Достойное копьё",
+    "source": "Styanax",
+    "source_ru": "Стинакс",
+    "image": "StyanaxImpale.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Hoplite/Abilities/HopliteBashAbility",
+    "name": "Tharros Strike",
+    "ru": "Удар Тарроса",
+    "source": "Styanax",
+    "source_ru": "Стинакс",
+    "image": "StyanaxShieldBash.png",
+    "id": "tharros_strike",
+    "alias_ru": "Удар Тарроса"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Hoplite/Abilities/HopliteRallyAbility",
+    "name": "Rally Point",
+    "ru": "Место сбора",
+    "source": "Styanax",
+    "source_ru": "Стинакс",
+    "image": "StyanaxRallyTroops.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Hoplite/Abilities/HopliteArmyAbility",
+    "name": "Final Stand",
+    "ru": "Последний бой",
+    "source": "Styanax",
+    "source_ru": "Стинакс",
+    "image": "StyanaxOneManArmy.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Temple/Abilities/TempleShredAbility",
+    "name": "Pyrotechnics",
+    "ru": "Пиротехника",
+    "source": "Temple",
+    "source_ru": "Темпл",
+    "image": "TempleShred.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Temple/Abilities/TempleSpeakersAbility",
+    "name": "Overdrive",
+    "ru": "Овердрайв",
+    "source": "Temple",
+    "source_ru": "Темпл",
+    "image": "TempleSpeakers.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Temple/Abilities/TempleSoloAbility",
+    "name": "Ripper's Wail",
+    "ru": "Вопль Потрошителя",
+    "source": "Temple",
+    "source_ru": "Темпл",
+    "image": "TempleSolo.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Temple/Abilities/TempleGuitarAbility",
+    "name": "Exalted Solo",
+    "ru": "Величественное Соло",
+    "source": "Temple",
+    "source_ru": "Темпл",
+    "image": "TempleGuitar.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Fairy/Abilities/FairyDustAbility",
+    "name": "Spellbind",
+    "ru": "Очаровывание",
+    "source": "Titania",
+    "source_ru": "Титания",
+    "image": "FaerieDust.png",
+    "id": "spellbind",
+    "alias_ru": "Оковы чар"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Fairy/Abilities/FairySoulAbility",
+    "name": "Tribute",
+    "ru": "Подношение",
+    "source": "Titania",
+    "source_ru": "Титания",
+    "image": "FaerieSoul.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Fairy/Abilities/FairyLightAbility",
+    "name": "Lantern",
+    "ru": "Фонарь",
+    "source": "Titania",
+    "source_ru": "Титания",
+    "image": "FaerieLamp.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Fairy/Abilities/FairyFlightAbility",
+    "name": "Razorwing",
+    "ru": "Бритвокрыл",
+    "source": "Titania",
+    "source_ru": "Титания",
+    "image": "FaerieShrink.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Trinity/Abilities/WellOfLifeAbility",
+    "name": "Well Of Life",
+    "ru": "Источник Жизни",
+    "source": "Trinity",
+    "source_ru": "Тринити",
+    "image": "TrinityWellOfLife.png",
+    "id": "well_of_life",
+    "alias_ru": "Источник жизни"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Trinity/Abilities/EnergyVampireAbility",
+    "name": "Energy Vampire",
+    "ru": "Энергетический Вампир",
+    "source": "Trinity",
+    "source_ru": "Тринити",
+    "image": "TrinityEnergyVampire.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Trinity/Abilities/LinkAbility",
+    "name": "Link",
+    "ru": "Связь",
+    "source": "Trinity",
+    "source_ru": "Тринити",
+    "image": "TrinityLink.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Trinity/Abilities/BlessingAbility",
+    "name": "Blessing",
+    "ru": "Благословение",
+    "source": "Trinity",
+    "source_ru": "Тринити",
+    "image": "TrinityBlessing.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/DemonFrame/Abilities/DemonFrameFireBallAbility",
+    "name": "Infernalis",
+    "ru": "Инферналис",
+    "source": "Uriel",
+    "source_ru": "Уриэль",
+    "image": "UrielInfernalis.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/DemonFrame/Abilities/DemonFrameHealAbility",
+    "name": "Remedium",
+    "ru": "Ремедиум",
+    "source": "Uriel",
+    "source_ru": "Уриэль",
+    "image": "UrielRemedium.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/DemonFrame/Abilities/DemonFrameCloneAbility",
+    "name": "Demonium",
+    "ru": "Демониум",
+    "source": "Uriel",
+    "source_ru": "Уриэль",
+    "image": "UrielDemonium.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/DemonFrame/Abilities/DemonFrameBrimstoneAbility",
+    "name": "Brimstone",
+    "ru": "Адское пламя",
+    "source": "Uriel",
+    "source_ru": "Уриэль",
+    "image": "UrielBrimstone.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Berserker/Abilities/GrappleHookAbility",
+    "name": "Rip Line",
+    "ru": "Разрывающий Шнур",
+    "source": "Valkyr",
+    "source_ru": "Валькирия",
+    "image": "BerserkerGrapplingHook.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Berserker/Abilities/BerserkerScreamAbility",
+    "name": "Warcry",
+    "ru": "Боевой Клич",
+    "source": "Valkyr",
+    "source_ru": "Валькирия",
+    "image": "BerserkerScream.png",
+    "id": "warcry",
+    "alias_ru": "Боевой клич"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Berserker/Abilities/ShieldBashAbility",
+    "name": "Paralysis",
+    "ru": "Паралич",
+    "source": "Valkyr",
+    "source_ru": "Валькирия",
+    "image": "BerserkerShieldBash.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Berserker/Abilities/LastStandAbility",
+    "name": "Hysteria",
+    "ru": "Истерия",
+    "source": "Valkyr",
+    "source_ru": "Валькирия",
+    "image": "BerserkerLastStand.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Trapper/Abilities/ZapTrapAbility",
+    "name": "Tesla Nervos",
+    "ru": "Тесла Нервос",
+    "source": "Vauban",
+    "source_ru": "Вобан",
+    "image": "VaubanTeslaDrones.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Trapper/Abilities/TrapperMultinadeAbility",
+    "name": "Minelayer",
+    "ru": "Миноукладчик",
+    "source": "Vauban",
+    "source_ru": "Вобан",
+    "image": "VaubanMinelayer.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Trapper/Abilities/TrapperStrikeAbility",
+    "name": "Photon Strike",
+    "ru": "Фотонный Удар",
+    "source": "Vauban",
+    "source_ru": "Вобан",
+    "image": "VaubanOrbitalStrike.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Trapper/Abilities/LevTrapAbility",
+    "name": "Bastille",
+    "ru": "Бастилия",
+    "source": "Vauban",
+    "source_ru": "Вобан",
+    "image": "VaubanBastille.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Volt/Abilities/ShockAbility",
+    "name": "Shock",
+    "ru": "Шок",
+    "source": "Volt",
+    "source_ru": "Вольт",
+    "image": "VoltChainLightning.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Volt/Abilities/SpeedAbility",
+    "name": "Speed",
+    "ru": "Ускорение",
+    "source": "Volt",
+    "source_ru": "Вольт",
+    "image": "VoltSuperSpeed.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Volt/Abilities/ShieldAbility",
+    "name": "Electric Shield",
+    "ru": "Электрический Щит",
+    "source": "Volt",
+    "source_ru": "Вольт",
+    "image": "VoltShield.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Volt/Abilities/OverLoadAbility",
+    "name": "Discharge",
+    "ru": "Разрядка",
+    "source": "Volt",
+    "source_ru": "Вольт",
+    "image": "VoltOverLoad.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Werewolf/Abilities/WerewolfShroudAbility",
+    "name": "Shroud Of Dynar",
+    "ru": "Плащаница Динара",
+    "source": "Voruna",
+    "source_ru": "Воруна",
+    "image": "WerewolfShroud.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Werewolf/Abilities/WerewolfBiteAbility",
+    "name": "Fangs Of Raksh",
+    "ru": "Клыки Ракша",
+    "source": "Voruna",
+    "source_ru": "Воруна",
+    "image": "WerewolfBite.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Werewolf/Abilities/WerewolfLeapAbility",
+    "name": "Lycath's Hunt",
+    "ru": "Охота Ликата",
+    "source": "Voruna",
+    "source_ru": "Воруна",
+    "image": "WerewolfLeap.png",
+    "id": "lycaths_hunt",
+    "alias_ru": "Охота Ликата"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Werewolf/Abilities/WerewolfHowlAbility",
+    "name": "Ulfrun's Descent",
+    "ru": "Нисхождение Ульфруна",
+    "source": "Voruna",
+    "source_ru": "Воруна",
+    "image": "WerewolfHowl.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Wisp/Abilities/WispReservoirAbility",
+    "name": "Reservoirs",
+    "ru": "Источники",
+    "source": "Wisp",
+    "source_ru": "Висп",
+    "image": "WispReservoir.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Wisp/Abilities/WispLightAbility",
+    "name": "Wil-O-Wisp",
+    "ru": "Блуждающий Огонёк",
+    "source": "Wisp",
+    "source_ru": "Висп",
+    "image": "WispLight.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Wisp/Abilities/WispHarnessAbility",
+    "name": "Breach Surge",
+    "ru": "Всплеск Пробоя",
+    "source": "Wisp",
+    "source_ru": "Висп",
+    "image": "WispHarnessTheLight.png",
+    "id": "breach_surge",
+    "alias_ru": "Всплеск пробоя"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Wisp/Abilities/WispSunAbility",
+    "name": "Sol Gate",
+    "ru": "Врата Солнца",
+    "source": "Wisp",
+    "source_ru": "Висп",
+    "image": "WispSolGate.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/MonkeyKing/Abilities/MonkeyHairAbility",
+    "name": "Celestial Twin",
+    "ru": "Небесный Близнец",
+    "source": "Wukong",
+    "source_ru": "Вуконг",
+    "image": "WukongHairOfTheKing.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/MonkeyKing/Abilities/MonkeyCloudAbility",
+    "name": "Cloud Walker",
+    "ru": "Идущий Среди Облаков",
+    "source": "Wukong",
+    "source_ru": "Вуконг",
+    "image": "WukongCloudWalker.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/MonkeyKing/Abilities/MonkeyDeathNewAbility",
+    "name": "Defy",
+    "ru": "Отрицание",
+    "source": "Wukong",
+    "source_ru": "Вуконг",
+    "image": "WukongDefy.png",
+    "id": "defy",
+    "alias_ru": "Непокорность"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/MonkeyKing/Abilities/MonkeyStaffAbility",
+    "name": "Primal Fury",
+    "ru": "Первобытная Ярость",
+    "source": "Wukong",
+    "source_ru": "Вуконг",
+    "image": "WukongPrimalFury.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/BrokenFrame/Abilities/BrokenRotAbility",
+    "name": "Xata's Whisper",
+    "ru": "Шепот Ксеты",
+    "source": "Xaku",
+    "source_ru": "Заку",
+    "image": "BrokenFrameVoidRot.png",
+    "id": "xatas_whisper",
+    "alias_ru": "Шёпот Ксата"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/BrokenFrame/Abilities/BrokenGraspAbility",
+    "name": "Grasp Of Lohk",
+    "ru": "Хватка Лока",
+    "source": "Xaku",
+    "source_ru": "Заку",
+    "image": "BrokenFrameTendrilGrasp.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/BrokenFrame/Abilities/BrokenEmbraceAbility",
+    "name": "The Lost",
+    "ru": "Пропавший",
+    "source": "Xaku",
+    "source_ru": "Заку",
+    "image": "BrokenFrameEmbraceTheFallen.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/BrokenFrame/Abilities/BrokenDestructAbility",
+    "name": "The Vast Untime",
+    "ru": "Вневременная Бесконечность",
+    "source": "Xaku",
+    "source_ru": "Заку",
+    "image": "BrokenFrameSelfDestruct.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Yareli/Abilities/YareliBubbleAbility",
+    "name": "Sea Snares",
+    "ru": "Морские Ловушки",
+    "source": "Yareli",
+    "source_ru": "Ярели",
+    "image": "YareliWaterTomb.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Yareli/Abilities/YareliBoardAbility",
+    "name": "Merulina",
+    "ru": "Мерулина",
+    "source": "Yareli",
+    "source_ru": "Ярели",
+    "image": "YareliAquaBoard.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Yareli/Abilities/YareliDisksAbility",
+    "name": "Aquablades",
+    "ru": "Акваклинки",
+    "source": "Yareli",
+    "source_ru": "Ярели",
+    "image": "YareliAqueousDisks.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Yareli/Abilities/YareliSpoutAbility",
+    "name": "Riptide",
+    "ru": "Разрывное течение",
+    "source": "Yareli",
+    "source_ru": "Ярели",
+    "image": "YareliCrushingWaters.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Tengu/Abilities/TailWindAbility",
+    "name": "Tail Wind",
+    "ru": "Попутный Ветер",
+    "source": "Zephyr",
+    "source_ru": "Зефир",
+    "image": "TenguTailWind.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Tengu/Abilities/TenguBurstAbility",
+    "name": "Airburst",
+    "ru": "Воздушный Рывок",
+    "source": "Zephyr",
+    "source_ru": "Зефир",
+    "image": "TenguAirBurst.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Tengu/Abilities/TurbulenceAbility",
+    "name": "Turbulence",
+    "ru": "Турбулентность",
+    "source": "Zephyr",
+    "source_ru": "Зефир",
+    "image": "TenguTurbulance.png"
+  },
+  {
+    "game_id": "/Lotus/Powersuits/Tengu/Abilities/TornadoAbility",
+    "name": "Tornado",
+    "ru": "Торнадо",
+    "source": "Zephyr",
+    "source_ru": "Зефир",
+    "image": "TenguTornado.png"
+  }
+]

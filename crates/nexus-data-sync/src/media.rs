@@ -57,6 +57,12 @@ async fn cached_request(
     dir: &Path,
     request: &Request,
 ) -> Option<PathBuf> {
+    if let Some(name) = ability_image_name(&request.0) {
+        let path = dir.join("images").join(name);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
     if let Some(id) = &request.1 {
         if let Ok(item) = db.item(id).await
             && let Some(name) = item.data["imageName"].as_str()
@@ -87,6 +93,13 @@ fn catalog_name(name: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
         && !name.starts_with('.')
+}
+
+/// Ability art follows exactly the same validated catalog filename and
+/// fallback CDN route as ordinary item art, not a generic remote .img file.
+fn ability_image_name(key: &str) -> Option<&str> {
+    key.strip_prefix("ability:")
+        .filter(|name| catalog_name(name) && name.ends_with(".png"))
 }
 
 // A lock belongs to the actual cache file, rather than a UI key. Relic refinements,
@@ -228,7 +241,9 @@ pub(super) fn start_queue(
             while let Some((key, id, url)) = queue.next() {
                 let (db, http, dir) = (db.clone(), http.clone(), dir.clone());
                 tasks.spawn(async move {
-                    let path = if let Some(id) = id {
+                    let path = if let Some(name) = ability_image_name(&key) {
+                        cache_catalog(&http, &dir, name).await.ok()
+                    } else if let Some(id) = id {
                         cache_item(&db, &http, &dir, &id).await
                     } else {
                         None
@@ -270,6 +285,22 @@ pub(super) fn start_queue(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ability_art_uses_catalog_png_only() {
+        assert_eq!(
+            ability_image_name("ability:HelminthStrengthAbility.png"),
+            Some("HelminthStrengthAbility.png")
+        );
+        for invalid in [
+            "ability:../x.png",
+            "ability:https://evil/x.png",
+            "ability:.png",
+            "ability:thing.svg",
+            "item:valid.png",
+        ] {
+            assert_eq!(ability_image_name(invalid), None);
+        }
+    }
     #[test]
     fn queue_replaces_obsolete_requests_and_respects_priority_and_limit() {
         let req = |id: &str| (id.to_owned(), Some(id.to_owned()), None);

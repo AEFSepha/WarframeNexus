@@ -239,7 +239,14 @@ impl Nexus {
                             div()
                                 .flex_shrink_0()
                                 .text_color(rgb(t.foreground))
-                                .child(tr(value)),
+                                .when(key == "polarity", |row| {
+                                    row.child(crate::polarity_ui::labeled(
+                                        Some(&value),
+                                        t.foreground,
+                                        18.,
+                                    ))
+                                })
+                                .when(key != "polarity", |row| row.child(tr(value))),
                         ),
                 );
                 count += 1;

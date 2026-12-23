@@ -899,7 +899,7 @@ impl Nexus {
                 .and_then(Value::as_array)
                 .filter(|s| !s.is_empty())
         {
-            root = root.child(self.community_shards(shards));
+            root = root.child(self.community_shards(shards, cx));
         }
         if let Some(abilities) = variant["helminth"].as_object().filter(|m| !m.is_empty()) {
             root = root.child(self.community_helminth(abilities));

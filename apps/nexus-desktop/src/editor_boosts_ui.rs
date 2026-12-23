@@ -180,7 +180,16 @@ impl Nexus {
                     button(t, false)
                         .id("riven-polarity")
                         .text_xs()
-                        .child(tr(format!("Полярность мода: {} ↻", form.polarity)))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(tr("Полярность мода:"))
+                        .child(crate::polarity_ui::labeled(
+                            Some(&form.polarity),
+                            t.foreground,
+                            16.,
+                        ))
+                        .child("↻")
                         .on_click(cx.listener(|this, _, _, cx| {
                             if let Some(f) = &mut this.editor.riven_form {
                                 f.polarity = match f.polarity.as_str() {

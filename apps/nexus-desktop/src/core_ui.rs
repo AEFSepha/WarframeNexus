@@ -855,7 +855,14 @@ impl Nexus {
                                 .gap_2()
                                 .text_sm()
                                 .child(tr(label))
-                                .child(tr(value)),
+                                .when(key == "polarity", |row| {
+                                    row.child(crate::polarity_ui::labeled(
+                                        Some(&value),
+                                        theme.foreground,
+                                        18.,
+                                    ))
+                                })
+                                .when(key != "polarity", |row| row.child(tr(value))),
                         );
                     }
                 }

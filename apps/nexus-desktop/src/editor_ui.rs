@@ -1273,20 +1273,23 @@ impl Nexus {
             for slot in row {
                 let cost = cap.costs.get(slot).copied().unwrap_or(0);
                 let p = c["formaPolarities"][slot].as_str().unwrap_or("");
-                let tile = self.mod_tile(slot, &c["slots"][slot], special, r > 0, cx);
-                let cell =
+                let tile = self.mod_tile(slot, &c["slots"][slot], Some(p), special, r > 0, cx);
+                let cell = div().flex_1().min_w_0().child(tr(tile)).child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(tr(tile))
-                        .child(div().text_size(px(10.)).child(tr(format!(
-                            "{p} · {} {cost}",
+                        .text_size(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(crate::polarity_ui::icon(Some(p), t.muted, 12.))
+                        .child(tr(format!(
+                            "{} {cost}",
                             if cost < 0 {
                                 "бонус"
                             } else {
                                 "расход"
                             }
-                        ))));
+                        ))),
+                );
                 line = line.child(tr(if special {
                     div().w(px(170.)).child(tr(cell))
                 } else {
@@ -1356,13 +1359,16 @@ impl Nexus {
             button(t, false)
                 .id("editor-slot-polarity")
                 .text_xs()
-                .child(tr(format!(
-                    "Полярность: {} ↻",
-                    c["formaPolarities"][selected]
-                        .as_str()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or("нет")
-                )))
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(tr("Полярность:"))
+                .child(crate::polarity_ui::labeled(
+                    c["formaPolarities"][selected].as_str(),
+                    t.foreground,
+                    16.,
+                ))
+                .child("↻")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.editor_change(
                         |_, c| {
@@ -1433,13 +1439,30 @@ impl Nexus {
                     .gap_2()
                     .min_w_0()
                     .child(self.item_image(&m.id, 32.))
-                    .child(div().flex_1().min_w_0().line_clamp(2).child(tr(
-                        if crate::i18n::is_english() || m.name_ru.is_empty() {
-                            m.name.clone()
-                        } else {
-                            m.name_ru.clone()
-                        },
-                    )))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().line_clamp(2).child(tr(
+                                if crate::i18n::is_english() || m.name_ru.is_empty() {
+                                    m.name.clone()
+                                } else {
+                                    m.name_ru.clone()
+                                },
+                            )))
+                            .child(crate::polarity_ui::icon(
+                                m.data["polarity"].as_str(),
+                                t.muted,
+                                14.,
+                            )),
+                    )
+                    .tooltip({
+                        let name = crate::polarity_ui::name(m.data["polarity"].as_str());
+                        move |_, cx| cx.new(|_| crate::shell_ui::NavTooltip(name)).into()
+                    })
                     .on_drag(drag, |drag: &DragMod, pos, _, cx| {
                         cx.new(|_| {
                             let mut d = drag.clone();
@@ -1570,7 +1593,7 @@ impl Nexus {
                 .border_b_1()
                 .border_color(gpui::rgba(t.border))
                 .text_sm()
-                .child(tr(name.clone()))
+                .child(tr(crate::helminth_ui::effect_label(name)))
                 .child(
                     div()
                         .flex()

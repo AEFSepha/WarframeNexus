@@ -181,15 +181,10 @@ impl Nexus {
                         .flat_map(|m| m.values())
                         .take(8)
                     {
-                        if let Some(image) = ability["name"]
-                            .as_str()
-                            .and_then(crate::builds_mods_ui::ability_image)
-                        {
-                            requests.push((
-                                format!("ability:{image}"),
-                                None,
-                                Some(format!("https://cdn.warframestat.us/img/{image}")),
-                            ));
+                        if let Some(image) = crate::builds_mods_ui::ability_image(
+                            crate::helminth_ui::community_key(ability),
+                        ) {
+                            requests.push((format!("ability:{image}"), None, None));
                         }
                     }
                 }
@@ -294,22 +289,14 @@ impl Nexus {
                         }
                     } else if self.editor.boost_panel == 4 {
                         if let Some(selected)=draft.configs.get(self.editor.index).and_then(|c|c[nexus_domain::editor_upgrades::helminth_key(&draft.item)]["ability"].as_str()).and_then(crate::builds_mods_ui::ability_image) {
-                            requests.push((format!("ability:{selected}"),None,Some(format!("https://cdn.warframestat.us/img/{selected}"))));
+                            requests.push((format!("ability:{selected}"),None,None));
                         }
                         let query = nexus_domain::catalog::normalize(&self.editor.helminth_query);
                         for (id, label) in nexus_domain::editor_upgrades::ABILITIES {
-                            let text = nexus_domain::catalog::normalize(&format!(
-                                "{label} {}",
-                                nexus_domain::editor_helminth::source(id).unwrap_or("Helminth")
-                            ));
-                            if (query.is_empty() || text.contains(&query))
+                            if crate::helminth_ui::matches_query(id, label, &query)
                                 && let Some(image) = crate::builds_mods_ui::ability_image(id)
                             {
-                                requests.push((
-                                    format!("ability:{image}"),
-                                    None,
-                                    Some(format!("https://cdn.warframestat.us/img/{image}")),
-                                ));
+                                requests.push((format!("ability:{image}"), None, None));
                             }
                         }
                     }
