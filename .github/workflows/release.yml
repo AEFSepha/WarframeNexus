@@ -71,15 +71,24 @@ jobs:
         run: |
           python -m pip install Pillow
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          choco install innosetup --version=7.1.1 -y --no-progress
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Official immutable release asset; Chocolatey may not carry Inno Setup 7.
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-7.1.1-x64.exe'
+          $inno = Join-Path $env:RUNNER_TEMP 'nexus-inno-7.1.1'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $installer
+          $expected = '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0'
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash -ne $expected) { throw 'Inno Setup SHA-256 mismatch' }
+          $result = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER','/NOICONS',('/DIR="' + $inno + '"')) -Wait -PassThru -WindowStyle Hidden
+          if ($result.ExitCode -ne 0) { throw "Inno Setup installation failed: $($result.ExitCode)" }
+          $compiler = Join-Path $inno 'ISCC.exe'
+          if (-not (Test-Path -LiteralPath $compiler)) { throw 'Inno Setup 7 compiler missing' }
+          "NEXUS_INNO_COMPILER=$compiler" >> $env:GITHUB_ENV
       - name: Build clean public catalog
         if: steps.version.outputs.skip == 'false'
         run: cargo +stable run --release --locked -p nexus-data-sync --bin nexus-sync -- .local/release-catalog
       - name: Package Nexus
         if: steps.version.outputs.skip == 'false'
         run: |
-          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 7\ISCC.exe'
+          $compiler = $env:NEXUS_INNO_COMPILER
           if (-not (Test-Path -LiteralPath $compiler)) { throw 'Inno Setup 7 compiler missing' }
           & scripts/build-installer.ps1 -Compiler $compiler -Catalog .local/release-catalog/nexus.sqlite3
           exit $LASTEXITCODE
