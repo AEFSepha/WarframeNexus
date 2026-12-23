@@ -535,7 +535,7 @@ mod native {
         // Sample every 64 pixels; ignore undefined GDI alpha channel.
         let mut low = 255u8;
         let mut high = 0u8;
-        for pixel in bgra.chunks_exact(4).step_by(64) {
+        for pixel in bgra.as_chunks::<4>().0.iter().step_by(64) {
             for &channel in &pixel[..3] {
                 low = low.min(channel);
                 high = high.max(channel);

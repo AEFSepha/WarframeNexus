@@ -299,14 +299,14 @@ impl Nexus {
                                 "{label} {}",
                                 nexus_domain::editor_helminth::source(id).unwrap_or("Helminth")
                             ));
-                            if query.is_empty() || text.contains(&query) {
-                                if let Some(image) = crate::builds_mods_ui::ability_image(id) {
-                                    requests.push((
-                                        format!("ability:{image}"),
-                                        None,
-                                        Some(format!("https://cdn.warframestat.us/img/{image}")),
-                                    ));
-                                }
+                            if (query.is_empty() || text.contains(&query))
+                                && let Some(image) = crate::builds_mods_ui::ability_image(id)
+                            {
+                                requests.push((
+                                    format!("ability:{image}"),
+                                    None,
+                                    Some(format!("https://cdn.warframestat.us/img/{image}")),
+                                ));
                             }
                         }
                     }

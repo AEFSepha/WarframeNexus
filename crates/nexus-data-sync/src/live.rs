@@ -323,10 +323,10 @@ impl Service {
     async fn world_reward_ru(&self, id: &str, source: &str) -> Option<String> {
         // Market's gameRef identifies full component names; a catalog item alone may say
         // only "Stock" or "Blueprint", which would lose the weapon name.
-        if let Ok(Some(market)) = self.db.market_by_game_ref(id).await {
-            if let Some(name) = localized_market_name(&market) {
-                return Some(name);
-            }
+        if let Ok(Some(market)) = self.db.market_by_game_ref(id).await
+            && let Some(name) = localized_market_name(&market)
+        {
+            return Some(name);
         }
         if let Ok(item) = self.db.item(id).await {
             let localized = item.name_ru.trim();

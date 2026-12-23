@@ -399,10 +399,9 @@ fn world_nightwave_text(task: &Value, title: bool) -> String {
     if dictionary[en_key]
         .as_str()
         .is_some_and(|text| text.eq_ignore_ascii_case(source))
+        && let Some(text) = dictionary[ru_key].as_str()
     {
-        if let Some(text) = dictionary[ru_key].as_str() {
-            return text.to_owned();
-        }
+        return text.to_owned();
     }
     if title {
         // For permanent weekly variants, preserve the original Roman number.
