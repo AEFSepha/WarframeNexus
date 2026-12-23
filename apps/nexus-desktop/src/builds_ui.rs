@@ -627,7 +627,11 @@ impl Nexus {
                                 b.likes,
                                 b.views,
                                 if b.guide { " · есть гайд" } else { "" },
-                                if b.shards { " · осколки" } else { "" }
+                                if b.shards && b.category == "warframes" {
+                                    " · осколки"
+                                } else {
+                                    ""
+                                }
                             ))))
                             .child(
                                 button(t, false)
@@ -890,9 +894,10 @@ impl Nexus {
                     .and_then(|i| d.config["formShards"].get(i.to_string()))
             })
             .or_else(|| d.config.get("shards"));
-        if let Some(shards) = shard_source
-            .and_then(Value::as_array)
-            .filter(|s| !s.is_empty())
+        if b.category == "warframes"
+            && let Some(shards) = shard_source
+                .and_then(Value::as_array)
+                .filter(|s| !s.is_empty())
         {
             root = root.child(self.community_shards(shards));
         }

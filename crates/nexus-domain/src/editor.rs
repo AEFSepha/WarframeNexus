@@ -765,7 +765,7 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
             * (1. + bonuses.get("Energy Max").copied().unwrap_or(0.))
             + flats.get("Energy Max").copied().unwrap_or(0.)
     } else {
-        c["scenario"]["frameEnergy"].as_f64().unwrap_or(0.)
+        0.
     };
     let late = crate::editor_upgrades::shards(item, c, energy, true);
     for upgrade in [late] {

@@ -245,8 +245,12 @@ impl Nexus {
                         })),
                 ),
         );
+        let supports_shards = nexus_domain::editor_upgrades::supports_shards(&d.item);
         let mut tabs = div().flex().flex_wrap().gap_2();
         for (panel, label) in [(3, "Осколки Архонта"), (4, "Гельминт")] {
+            if panel == 3 && !supports_shards {
+                continue;
+            }
             tabs = tabs.child(
                 button(t, self.editor.boost_panel == panel)
                     .id(format!("boost-upgrade-{panel}"))
@@ -264,7 +268,11 @@ impl Nexus {
         }
         root = root.child(tr(tabs));
         if self.editor.boost_panel == 3 {
-            return root.child(self.editor_shards_view(c, cx));
+            return if supports_shards {
+                root.child(self.editor_shards_view(c, cx))
+            } else {
+                root
+            };
         }
         if self.editor.boost_panel == 4 {
             return root.child(self.editor_helminth_view(c, cx));

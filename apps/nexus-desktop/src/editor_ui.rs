@@ -515,7 +515,9 @@ impl Nexus {
             return;
         };
         let previous = c.clone();
-        match change(&d.item, c) {
+        match change(&d.item, c)
+            .and_then(|_| nexus_domain::editor_upgrades::validate_shard_edit(&d.item, &previous, c))
+        {
             Ok(()) => {
                 d.rules = editor::RULES.into();
                 self.editor.undo.push(previous);

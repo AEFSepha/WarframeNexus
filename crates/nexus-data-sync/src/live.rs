@@ -137,6 +137,59 @@ pub fn parse_world(bytes: &[u8]) -> Result<Value> {
     );
     Ok(v)
 }
+// Worldstate is small and time-sensitive. Do not queue it behind bulk catalog
+// downloads or let the generic 60-second retries consume the launch deadline.
+const WORLD_ATTEMPT: std::time::Duration = std::time::Duration::from_secs(12);
+async fn fetch_world_from(http: &Http, urls: &[&str]) -> Result<Value> {
+    let mut last = anyhow::anyhow!("No Worldstate source configured");
+    for (attempt, url) in urls.iter().enumerate() {
+        let result = tokio::time::timeout(WORLD_ATTEMPT, async {
+            let mut response = http
+                .client
+                .get(*url)
+                .header("Accept", "application/json")
+                .send()
+                .await?
+                .error_for_status()?;
+            const MAX: usize = 8 * 1024 * 1024;
+            ensure!(
+                response.content_length().unwrap_or(0) <= MAX as u64,
+                "Worldstate response too large"
+            );
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await? {
+                ensure!(
+                    bytes.len() + chunk.len() <= MAX,
+                    "Worldstate response too large"
+                );
+                bytes.extend_from_slice(&chunk);
+            }
+            parse_world(&bytes)
+        })
+        .await;
+        match result {
+            Ok(Ok(mut world)) => {
+                // The default endpoint may return English; preserve this provenance.
+                if attempt > 0 {
+                    world["_nexus_default_locale"] = Value::Bool(true);
+                }
+                return Ok(world);
+            }
+            Ok(Err(error)) => {
+                // Do not retry a rate-limited endpoint using a different query.
+                if http_error_status(&error) == Some(429) {
+                    return Err(error);
+                }
+                last = error.context(format!("Worldstate: {url}"));
+            }
+            Err(error) => {
+                last = anyhow::Error::new(error).context(format!("Worldstate deadline: {url}"))
+            }
+        }
+        eprintln!("{last:#}");
+    }
+    Err(last)
+}
 fn localized_market_name(item: &MarketItem) -> Option<String> {
     item.i18n["ru"]["name"]
         .as_str()
@@ -524,33 +577,93 @@ impl Service {
                     let Ok(_guard) = lock.try_lock() else {
                         return Ok(());
                     };
-                    let old = self.db.cached::<Value>(key).await?;
+                    // SQLite may be busy during a first-run catalog import. A cache
+                    // read/write or translation failure must not discard live API data.
+                    let old = tokio::time::timeout(
+                        std::time::Duration::from_secs(2),
+                        self.db.cached::<Value>(key),
+                    )
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .flatten()
+                    .filter(|s| {
+                        s.data["timestamp"].as_str().and_then(timestamp).is_some()
+                            && s.data["fissures"].is_array()
+                    });
+                    let old = match old {
+                        Some(old) => Some(old),
+                        None => tokio::time::timeout(
+                            std::time::Duration::from_secs(2),
+                            self.db.cached::<Value>("world:pc:default"),
+                        )
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                        .flatten()
+                        .filter(|s| {
+                            s.data["_nexus_default_locale"].as_bool() == Some(true)
+                                && s.data["timestamp"].as_str().and_then(timestamp).is_some()
+                                && s.data["fissures"].is_array()
+                        }),
+                    };
                     let refresh = force || old.as_ref().is_none_or(|s| s.stale(now(), 60));
                     if let Some(old) = &old {
                         emit(LiveEvent::World {
                             language,
-                            snapshot: self.localized_world(old.clone(), language).await,
+                            snapshot: old.clone(),
                             refreshing: refresh,
                         });
                     }
                     if refresh {
-                        let data = parse_world(
-                            &self
-                                .http
-                                .get_with_headers(
-                                    &format!("https://api.warframestat.us/pc?language={language}"),
-                                    &[("Accept", "application/json")],
-                                )
-                                .await?,
-                        )?;
+                        let url = format!("https://api.warframestat.us/pc?language={language}");
+                        let data =
+                            fetch_world_from(&self.http, &[&url, "https://api.warframestat.us/pc"])
+                                .await?;
                         let snapshot = Snapshot {
                             fetched_at: now(),
                             data,
                         };
-                        self.db.cache(key, &snapshot).await?;
+                        // Render and forward the real response before optional database work.
                         emit(LiveEvent::World {
                             language,
-                            snapshot: self.localized_world(snapshot, language).await,
+                            snapshot: snapshot.clone(),
+                            refreshing: true,
+                        });
+                        let cache_key =
+                            if snapshot.data["_nexus_default_locale"].as_bool() == Some(true) {
+                                "world:pc:default"
+                            } else {
+                                key
+                            };
+                        let (cache_result, localized) = tokio::join!(
+                            tokio::time::timeout(
+                                std::time::Duration::from_secs(5),
+                                self.db.cache(cache_key, &snapshot)
+                            ),
+                            tokio::time::timeout(
+                                std::time::Duration::from_secs(5),
+                                self.localized_world(snapshot.clone(), language)
+                            ),
+                        );
+                        if !matches!(cache_result, Ok(Ok(()))) {
+                            eprintln!("Worldstate cache could not be saved: {cache_result:?}");
+                        }
+                        emit(LiveEvent::World {
+                            language,
+                            snapshot: localized.unwrap_or(snapshot),
+                            refreshing: false,
+                        });
+                    } else if let Some(old) = old {
+                        let localized = tokio::time::timeout(
+                            std::time::Duration::from_secs(5),
+                            self.localized_world(old.clone(), language),
+                        )
+                        .await
+                        .unwrap_or(old);
+                        emit(LiveEvent::World {
+                            language,
+                            snapshot: localized,
                             refreshing: false,
                         });
                     }
@@ -624,6 +737,39 @@ mod tests {
             http_error_status(&anyhow::anyhow!("invalid world schema")),
             None
         );
+    }
+    #[tokio::test]
+    async fn malformed_world_falls_back_to_real_valid_response_and_failure_is_not_data() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for body in [
+                "<html>bad gateway</html>",
+                r#"{"timestamp":"2026-12-23T06:00:00Z","fissures":[{"id":"provided-by-server"}]}"#,
+            ] {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = [0; 4096];
+                assert!(socket.read(&mut request).unwrap() > 0);
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let http = Http::new().unwrap();
+        let url = format!("http://{address}/pc");
+        let localized = format!("{url}?language=ru");
+        let data = fetch_world_from(&http, &[&localized, &url]).await.unwrap();
+        server.join().unwrap();
+        assert_eq!(data["fissures"][0]["id"], "provided-by-server");
+        assert_eq!(data["_nexus_default_locale"], true);
+        assert!(fetch_world_from(&http, &[&url]).await.is_err());
     }
     #[test]
     fn world_languages_keep_separate_cache_keys() {

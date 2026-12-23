@@ -12,14 +12,14 @@ impl Nexus {
         let Some(d) = &self.editor.draft else {
             return div();
         };
-        if !upgrades::supported(&d.item) {
-            return div().text_xs().child(tr("Осколки доступны для варфреймов и внешних усилений основного, вторичного и ближнего оружия."));
+        if !upgrades::supports_shards(&d.item) {
+            return div();
         }
-        let key = upgrades::shard_key(&d.item);
+        let key = "shards";
         let slot = self.editor.shard_slot.min(4);
         let current = &c[key][slot];
         let color = upgrades::COLORS[self.editor.shard_color.min(5)].0;
-        let mut root=div().flex().flex_col().gap_2().text_xs().child(tr(if editor::category(&d.item)=="warframes" {"Пять осколков варфрейма. Плоские прибавки применяются после модов; Тау усиливает эффект в 1,5 раза."} else {"Внешние осколки варфрейма: на оружие действуют только подходящие бонусы. Это отдельный сценарий, не связанный автоматически с другим билдом."}));
+        let mut root=div().flex().flex_col().gap_2().text_xs().child(tr("Пять осколков варфрейма. Плоские прибавки применяются после модов; Тау усиливает эффект в 1,5 раза."));
         let mut slots = div().flex().flex_wrap().gap_2();
         for i in 0..5 {
             let v = &c[key][i];
@@ -79,7 +79,12 @@ impl Nexus {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_change(
                             |item, c| {
-                                let key = upgrades::shard_key(item);
+                                if !upgrades::supports_shards(item) {
+                                    return Err(
+                                        "Осколки Архонта устанавливаются только на варфреймы"
+                                            .into(),
+                                    );
+                                }
                                 let mut rows = c[key].as_array().cloned().unwrap_or_default();
                                 rows.resize(5, Value::Null);
                                 let tau = rows[slot]["tauforged"] == true;
@@ -146,19 +151,6 @@ impl Nexus {
                 0,
                 100,
                 10,
-                cx,
-            ));
-        }
-        if editor::category(&d.item) != "warframes" {
-            root = root.child(self.upgrade_counter(
-                c,
-                "scenario",
-                None,
-                "frameEnergy",
-                "Максимальная энергия варфрейма для фиолетовых осколков",
-                0,
-                10000,
-                100,
                 cx,
             ));
         }

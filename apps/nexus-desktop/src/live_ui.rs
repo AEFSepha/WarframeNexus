@@ -122,7 +122,7 @@ pub fn countdown(end: i64) -> String {
     format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 const WORLD_REFRESH_SECONDS: i64 = 10 * 60;
-const WORLD_REQUEST_TIMEOUT_SECONDS: i64 = 210;
+const WORLD_REQUEST_TIMEOUT_SECONDS: i64 = 50;
 const WORLD_CYCLE_RETRY_SECONDS: i64 = 60;
 const WORLD_CYCLES: [&str; 6] = [
     "earthCycle",
@@ -592,7 +592,9 @@ impl Nexus {
             }
             if self.live.world_request_language.is_none()
                 && !self.live.world_loading
-                && world_refresh_due(self.live.world.as_ref(), self.live.world_attempt, current)
+                && (world_refresh_due(self.live.world.as_ref(), self.live.world_attempt, current)
+                    || (self.live.world.is_none()
+                        && current.saturating_sub(self.live.world_attempt) >= 60))
             {
                 // A forced request also bypasses the worker's short cache TTL at cycle rollover.
                 self.refresh_world(true, cx);
@@ -879,7 +881,7 @@ impl Nexus {
                     .text_color(rgb(t.accent))
                     .child(tr(e.clone()))
                     .child(div().child(tr(if self.live.world.is_some() {
-                        "Показан последний сохранённый снимок."
+                        "Показан последний полученный снимок."
                     } else {
                         "Сохранённого снимка пока нет."
                     }))),
@@ -893,6 +895,12 @@ impl Nexus {
             }));
         };
         let data = &snapshot.data;
+        if data["_nexus_default_locale"].as_bool() == Some(true) {
+            root = root.child(div().text_sm().text_color(rgb(t.muted)).child(crate::i18n::choose(
+                "Источник вернул данные без выбора языка. Часть названий может быть на языке оригинала.",
+                "The source returned its default language. Some names may be in the original language.",
+            )));
+        }
         let server = data["timestamp"].as_str().and_then(timestamp);
         let stale = snapshot.stale(now, WORLD_REFRESH_SECONDS + 60)
             || server.is_none_or(|s| snapshot.fetched_at.saturating_sub(s) > 180);

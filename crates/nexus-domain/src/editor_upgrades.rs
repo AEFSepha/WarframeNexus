@@ -149,12 +149,23 @@ pub fn supported(item: &CatalogItem) -> bool {
         "warframes" | "primary" | "secondary" | "melee"
     )
 }
-pub fn shard_key(item: &CatalogItem) -> &'static str {
-    if editor::category(item) == "warframes" {
-        "shards"
-    } else {
-        "externalShards"
+/// Archon shards are installed on Warframes, never on a standalone weapon or other equipment.
+pub fn supports_shards(item: &CatalogItem) -> bool {
+    editor::category(item) == "warframes"
+}
+/// Retain old/imported payloads for lossless save/open, but do not permit edits to
+/// these inert legacy fields. New shard selections are permitted on Warframes only.
+pub fn validate_shard_edit(
+    item: &CatalogItem,
+    previous: &Value,
+    next: &Value,
+) -> Result<(), String> {
+    if previous["externalShards"] != next["externalShards"]
+        || (!supports_shards(item) && previous["shards"] != next["shards"])
+    {
+        return Err("Осколки Архонта устанавливаются только на варфреймы".into());
     }
+    Ok(())
 }
 pub fn helminth_key(item: &CatalogItem) -> &'static str {
     if editor::category(item) == "warframes" {
@@ -233,24 +244,21 @@ fn valid_helminth(item: &CatalogItem, v: &Value) -> bool {
             })
 }
 pub fn validate(item: &CatalogItem, c: &Value) -> Result<(), String> {
-    if !c["scenario"]["frameEnergy"].is_null()
-        && !c["scenario"]["frameEnergy"]
-            .as_f64()
-            .is_some_and(|n| (0. ..=10000.).contains(&n))
-    {
-        return Err("Максимальная энергия источника должна быть от 0 до 10000".into());
-    }
-    for key in ["shards", "externalShards"] {
-        if let Some(rows) = c[key].as_array() {
+    // Legacy standalone equipment and external-shard payloads are intentionally
+    // retained verbatim; validation must not make old builds impossible to edit/save.
+    // They never contribute to calculations and cannot be changed in the editor.
+    if supports_shards(item) {
+        let v = &c["shards"];
+        if let Some(rows) = v.as_array() {
             if rows.len() > 5 && rows.iter().any(canonical) {
                 return Err("Можно установить только пять осколков Архонта".into());
             }
-            for v in rows.iter().filter(|v| canonical(v)) {
-                if !supported(item) || key != shard_key(item) || !valid_shard(v) {
+            for shard in rows.iter().filter(|v| canonical(v)) {
+                if !valid_shard(shard) {
                     return Err("Некорректный осколок Архонта или область его действия".into());
                 }
             }
-        } else if c[key].is_object() && c[key]["nexusShard"] == true {
+        } else if v.is_object() && v["nexusShard"] == true {
             return Err("Осколки должны быть массивом слотов".into());
         }
     }
@@ -289,21 +297,14 @@ impl Upgrades {
 }
 pub fn shards(item: &CatalogItem, c: &Value, energy: f64, late: bool) -> Upgrades {
     let mut r = Upgrades::default();
+    if !supports_shards(item) {
+        return r;
+    }
     if let Err(e) = validate(item, c) {
         r.effects.warnings.push(e);
         return r;
     }
-    if !late
-        && editor::category(item) != "warframes"
-        && c["shards"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|v| !v.is_null()))
-    {
-        r.effects.warnings.push("Импортированные осколки варфрейма сохранены; для расчёта оружия выбери внешние осколки вручную".into());
-    }
-    let cat = editor::category(item);
-    let frame = cat == "warframes";
-    let rows = c[shard_key(item)].as_array().cloned().unwrap_or_default();
+    let rows = c["shards"].as_array().cloned().unwrap_or_default();
     let eligible = rows
         .iter()
         .filter(|v| {
@@ -329,58 +330,33 @@ pub fn shards(item: &CatalogItem, c: &Value, energy: f64, late: bool) -> Upgrade
         let t = if v["tauforged"] == true { 1.5 } else { 1. };
         let progress = v["progress"].as_f64().unwrap_or(0.) / 100.;
         let target = |key: &str| c["scenario"][key] == true;
-        let mut weapon = |stat: &str, n: f64, scope: &str, label: &str| {
-            if cat == scope {
-                r.add(stat, n, false);
-            } else if frame {
-                r.value(label, n * 100., "%");
-            }
+        // These are bonuses supplied by this Warframe to its equipped weapons.
+        // Display them on the Warframe; an independent weapon build is not linked
+        // to an equipped Warframe and must not apply them directly.
+        let mut weapon = |n: f64, label: &str| {
+            r.value(label, n * 100., "%");
         };
         match id {
-            "strength" if frame => r.add("Ability Strength", 0.1 * t, false),
-            "duration" if frame => r.add("Ability Duration", 0.1 * t, false),
-            "health" if frame => r.add("Health", 150. * t, true),
-            "shield" if frame => r.add("Shield Capacity", 150. * t, true),
-            "armor" if frame => r.add("Armor", 150. * t, true),
-            "energy" if frame => r.add("Energy Max", 50. * t, true),
-            "regen" if frame => r.add("Health Regen", 5. * t, true),
-            "melee_crit" => weapon(
-                "Critical Damage",
-                0.25 * t,
-                "melee",
-                "Осколки · крит. урон ближнего боя",
-            ),
-            "primary_status" => weapon(
-                "Status Chance",
-                0.25 * t,
-                "primary",
-                "Осколки · статус основного оружия",
-            ),
-            "secondary_crit" => weapon(
-                "Critical Chance",
-                0.25 * t,
-                "secondary",
-                "Осколки · крит. шанс вторичного оружия",
-            ),
+            "strength" => r.add("Ability Strength", 0.1 * t, false),
+            "duration" => r.add("Ability Duration", 0.1 * t, false),
+            "health" => r.add("Health", 150. * t, true),
+            "shield" => r.add("Shield Capacity", 150. * t, true),
+            "armor" => r.add("Armor", 150. * t, true),
+            "energy" => r.add("Energy Max", 50. * t, true),
+            "regen" => r.add("Health Regen", 5. * t, true),
+            "melee_crit" => weapon(0.25 * t, "Осколки · крит. урон ближнего боя"),
+            "primary_status" => weapon(0.25 * t, "Осколки · статус основного оружия"),
+            "secondary_crit" => weapon(0.25 * t, "Осколки · крит. шанс вторичного оружия"),
             "electric_weapon" => weapon(
-                "Electricity",
                 (0.3 + 0.1 * eligible) * t,
-                "primary",
                 "Осколки · Электричество основного оружия",
             ),
             "energy_crit" => weapon(
-                "Critical Damage",
                 0.25 * t * if energy > 500. { 2. } else { 1. },
-                "melee",
                 "Осколки · крит. урон ближнего боя",
             ),
-            "heat_crit" => weapon(
-                "Critical Chance",
-                0.5 * t * progress,
-                "secondary",
-                "Осколки · крит. шанс вторичного оружия",
-            ),
-            "blast_health" if frame => r.add("Health", 300. * t * progress, true),
+            "heat_crit" => weapon(0.5 * t * progress, "Осколки · крит. шанс вторичного оружия"),
+            "blast_health" => r.add("Health", 300. * t * progress, true),
             "casting" => r.value("Осколки · скорость каста", 25. * t, "%"),
             "parkour" => r.add("Parkour Velocity", 0.15 * t, false),
             "spawn" => r.value("Осколки · энергия при появлении", 30. * t, "% макс."),
@@ -611,7 +587,8 @@ mod tests {
         c["slots"][slot] = json!({"mod":m,"rank":rank});
     }
     fn set(i: &CatalogItem, c: &mut Value, rows: Vec<Value>) {
-        c[shard_key(i)] = rows.into();
+        assert!(supports_shards(i));
+        c["shards"] = rows.into();
     }
     fn tau(mut v: Value) -> Value {
         v["tauforged"] = true.into();
@@ -655,8 +632,8 @@ mod tests {
         close(stat(&i, &c, "Гельминт · длительность усиления"), 52.5);
     }
     #[test]
-    fn violet_counts_itself_and_other_eligible_colors_then_combines_elements() {
-        let i = item("Braton");
+    fn violet_equipped_weapon_bonus_is_reported_on_its_warframe_only() {
+        let i = item("Excalibur");
         let mut c = editor::new_config(&i);
         set(
             &i,
@@ -669,24 +646,21 @@ mod tests {
                 shard("emerald", "toxin_heal"),
             ],
         );
-        let s = editor::stats(&i, &c);
-        close(s.damage["electricity"], 24. * 0.9);
-        close(stat(&i, &c, "Урон / снаряд"), 45.6);
-        c["slots"]["normal-0"] =
-            json!({"rank":0,"mod":{"name":"Cold fixture","levelStats":[{"stats":["+90% Cold"]}]}});
-        let s = editor::stats(&i, &c);
-        close(s.damage["magnetic"], 43.2);
-        assert!(!s.damage.contains_key("electricity"));
+        close(
+            stat(&i, &c, "Осколки · Электричество основного оружия"),
+            90.,
+        );
+        let gun = item("Braton");
+        let mut weapon = editor::new_config(&gun);
+        let baseline = editor::stats(&gun, &weapon);
+        weapon["externalShards"] = c["shards"].clone();
+        let stats = editor::stats(&gun, &weapon);
+        assert_eq!(stats.damage, baseline.damage);
+        assert_eq!(stats.values, baseline.values);
+        assert_eq!(stats.applied, baseline.applied);
     }
     #[test]
     fn violet_strict_energy_threshold_and_fractional_tau_crit() {
-        let i = item("Skana");
-        let mut c = editor::new_config(&i);
-        set(&i, &mut c, vec![tau(shard("violet", "energy_crit"))]);
-        c["scenario"]["frameEnergy"] = 500.into();
-        close(stat(&i, &c, "Крит. множитель"), 2.0625);
-        c["scenario"]["frameEnergy"] = 501.into();
-        close(stat(&i, &c, "Крит. множитель"), 2.625);
         let i = item("Excalibur");
         let mut c = editor::new_config(&i);
         set(
@@ -694,6 +668,7 @@ mod tests {
             &mut c,
             vec![tau(shard("violet", "energy_crit")), shard("azure", "armor")],
         );
+        close(stat(&i, &c, "Осколки · крит. урон ближнего боя"), 37.5);
         crate::editor_effects::equip_arcane(&i, &mut c, 0, item("Arcane Battery").data, false)
             .unwrap();
         crate::editor_effects::equip_arcane(&i, &mut c, 1, item("Arcane Tanker").data, false)
@@ -727,16 +702,15 @@ mod tests {
         close(stat(&i, &c, "Щиты"), 270.);
         close(stat(&i, &c, "Энергия"), 100.);
         close(stat(&i, &c, "Лечение за тик Токсина"), 3.);
-        let i = item("Lato");
         let mut c = editor::new_config(&i);
         let mut crit = tau(shard("topaz", "heat_crit"));
         crit["progress"] = 100.into();
         set(&i, &mut c, vec![crit]);
-        close(stat(&i, &c, "Критический шанс"), 17.5);
+        close(stat(&i, &c, "Осколки · крит. шанс вторичного оружия"), 75.);
     }
     #[test]
-    fn target_gates_and_corrosive_cap_are_readouts_not_fake_weapon_dps() {
-        let i = item("Braton");
+    fn target_gates_and_corrosive_cap_are_warframe_readouts() {
+        let i = item("Excalibur");
         let mut c = editor::new_config(&i);
         set(
             &i,
@@ -758,7 +732,41 @@ mod tests {
         c["scenario"]["targetRadiation"] = true.into();
         close(stat(&i, &c, "Осколки · урон способностей по цели"), 25.);
         close(stat(&i, &c, "Предел стаков Коррозии"), 13.);
-        close(stat(&i, &c, "Урон / снаряд"), 24.);
+    }
+    #[test]
+    fn legacy_equipment_shards_are_inert_preserved_and_cannot_be_added_or_edited() {
+        for name in ["Braton", "Lato", "Skana"] {
+            let item = item(name);
+            let mut legacy = editor::new_config(&item);
+            let original = legacy.clone();
+            assert!(!supports_shards(&item));
+            legacy["externalShards"] = json!([
+                tau(shard("crimson", "secondary_crit")),
+                shard("violet", "electric_weapon")
+            ]);
+            legacy["shards"] =
+                json!([{"color":"legacy","stat":"unknown"}, shard("azure", "health")]);
+            assert!(validate_shard_edit(&item, &original, &legacy).is_err());
+            assert!(validate(&item, &legacy).is_ok());
+            let mut updated = legacy.clone();
+            updated["label"] = "Updated config".into();
+            assert!(validate_shard_edit(&item, &legacy, &updated).is_ok());
+            assert!(validate(&item, &updated).is_ok());
+            let baseline = editor::stats(&item, &original);
+            let actual = editor::stats(&item, &updated);
+            assert_eq!(actual.values, baseline.values);
+            assert_eq!(actual.damage, baseline.damage);
+            assert_eq!(actual.applied, baseline.applied);
+            assert!(shards(&item, &legacy, 1000., true).values.is_empty());
+            updated["externalShards"][0]["tauforged"] = false.into();
+            assert!(validate_shard_edit(&item, &legacy, &updated).is_err());
+        }
+        let frame = item("Excalibur");
+        let current = editor::new_config(&frame);
+        let mut next = current.clone();
+        next["shards"] = json!([shard("azure", "health")]);
+        assert!(validate_shard_edit(&frame, &current, &next).is_ok());
+        assert!(validate(&frame, &next).is_ok());
     }
     #[test]
     fn roar_and_eclipse_multiply_modded_direct_damage_and_dps() {

@@ -162,6 +162,7 @@ impl Nexus {
                         })
                         .or_else(|| config.get("shards"));
                     for shard in shard_source
+                        .filter(|_| detail.data.summary.category == "warframes")
                         .and_then(serde_json::Value::as_array)
                         .into_iter()
                         .flatten()
@@ -280,7 +281,9 @@ impl Nexus {
             8 => {
                 if let Some(draft) = &self.editor.draft {
                     requests.push((draft.item.id.clone(), Some(draft.item.id.clone()), None));
-                    if self.editor.boost_panel == 3 {
+                    if self.editor.boost_panel == 3
+                        && nexus_domain::editor_upgrades::supports_shards(&draft.item)
+                    {
                         for (color, _) in nexus_domain::editor_upgrades::COLORS {
                             for tau in [false, true] {
                                 if let Some(key) = crate::builds_mods_ui::shard_icon_id(color, tau)

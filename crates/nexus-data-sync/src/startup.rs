@@ -79,11 +79,27 @@ async fn refresh_live(
     events: &mpsc::Sender<Event>,
 ) -> Result<()> {
     let (sender, receiver) = mpsc::channel();
-    service.handle(command, sender).await;
+    forward_live_job(service.handle(command, sender), receiver, events).await
+}
+async fn forward_live_job(
+    job: impl Future<Output = ()>,
+    receiver: mpsc::Receiver<Event>,
+    events: &mpsc::Sender<Event>,
+) -> Result<()> {
+    tokio::pin!(job);
     let mut failed = false;
-    for event in receiver.try_iter() {
-        failed |= matches!(event, Event::Live(live::LiveEvent::Error { .. }));
-        let _ = events.send(event);
+    loop {
+        let done = tokio::select! {
+            _ = &mut job => true,
+            _ = tokio::time::sleep(Duration::from_millis(25)) => false,
+        };
+        for event in receiver.try_iter() {
+            failed |= matches!(event, Event::Live(live::LiveEvent::Error { .. }));
+            let _ = events.send(event);
+        }
+        if done {
+            break;
+        }
     }
     if failed {
         bail!("Источник не обновился");
@@ -167,7 +183,7 @@ pub(crate) async fn run(
         ),
         bounded(
             "Состояние мира",
-            Duration::from_secs(20),
+            Duration::from_secs(40),
             refresh_live(
                 &live,
                 live::LiveCommand::World {
@@ -211,6 +227,41 @@ pub(crate) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn live_snapshot_forwarded_before_slow_optional_work_finishes() {
+        let (sender, receiver) = mpsc::channel();
+        let (events, output) = mpsc::channel();
+        let (finish, wait) = tokio::sync::oneshot::channel();
+        let forwarding = tokio::spawn(async move {
+            forward_live_job(async move {
+                sender.send(Event::Live(live::LiveEvent::World {
+                    language: "ru", snapshot: Snapshot { fetched_at: 1, data: serde_json::json!({"timestamp":"2026-12-23T06:00:00Z","fissures":[]}) }, refreshing: true,
+                })).unwrap();
+                // Simulate optional cache/localization waiting on a busy database.
+                let _ = wait.await;
+            }, receiver, &events).await.unwrap();
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(event) = output.try_recv() {
+                    assert!(matches!(
+                        event,
+                        Event::Live(live::LiveEvent::World {
+                            refreshing: true,
+                            ..
+                        })
+                    ));
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!forwarding.is_finished());
+        finish.send(()).unwrap();
+        forwarding.await.unwrap();
+    }
     #[tokio::test]
     async fn probe_failure_is_bounded_and_does_not_claim_connectivity() {
         let http = Http::new().unwrap();

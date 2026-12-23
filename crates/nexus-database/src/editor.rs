@@ -204,6 +204,13 @@ mod tests {
         assert_eq!(saved.configs, vec![c, active]);
         let baseline = editor::stats(&saved.item, &saved.configs[0]);
         let active = editor::stats(&saved.item, &saved.configs[1]);
+        let mut no_shards = saved.configs[1].clone();
+        no_shards["externalShards"] = serde_json::Value::Null;
+        no_shards["shards"] = serde_json::Value::Null;
+        let without_shards = editor::stats(&saved.item, &no_shards);
+        assert_eq!(active.values, without_shards.values);
+        assert_eq!(active.damage, without_shards.damage);
+        assert_eq!(active.applied, without_shards.applied);
         assert!(
             active
                 .values
@@ -218,9 +225,13 @@ mod tests {
                     .unwrap()
                     .1
         );
-        let mut bad = saved.clone();
+        let mut renamed = saved.clone();
+        renamed.title = "Renamed legacy build".into();
+        let renamed = db.save_build(&renamed, 2).await.unwrap();
+        assert_eq!(renamed.configs, saved.configs);
+        let mut bad = renamed.clone();
         bad.configs[1]["slots"]["normal-0"]["mod"]["nexusRiven"]["weaponId"] = "wrong".into();
         assert!(db.save_build(&bad, 2).await.is_err());
-        assert_eq!(db.local_builds().await.unwrap()[0].revision, 1);
+        assert_eq!(db.local_builds().await.unwrap()[0].revision, 2);
     }
 }
