@@ -14,6 +14,12 @@ use std::{
 use tokio::sync::Mutex;
 
 pub enum LiveCommand {
+    PlannerPrices {
+        generation: u64,
+        requests: Vec<(String, u64)>,
+        platform: String,
+        crossplay: bool,
+    },
     RewardPrices {
         generation: u64,
         rewards: Vec<nexus_domain::relic::Reward>,
@@ -56,6 +62,13 @@ pub enum LiveCommand {
     },
 }
 pub enum LiveEvent {
+    PlannerPrice {
+        generation: u64,
+        quote: nexus_domain::planner_market::PlannerQuote,
+    },
+    PlannerPricesDone {
+        generation: u64,
+    },
     RewardPrice {
         generation: u64,
         quote: nexus_domain::relic::RewardQuote,
@@ -266,7 +279,7 @@ fn http_error_status(error: &anyhow::Error) -> Option<u16> {
 pub struct Service {
     pub(crate) db: Database,
     pub(crate) http: Http,
-    manifest: Arc<Mutex<()>>,
+    pub(crate) manifest: Arc<Mutex<()>>,
     world: Arc<Mutex<()>>,
     world_en: Arc<Mutex<()>>,
     cycle_attempt: Arc<Mutex<i64>>,
@@ -534,6 +547,17 @@ impl Service {
     }
 
     pub async fn handle(&self, command: LiveCommand, events: mpsc::Sender<Event>) {
+        if let LiveCommand::PlannerPrices {
+            generation,
+            requests,
+            platform,
+            crossplay,
+        } = command
+        {
+            self.planner_prices(generation, requests, platform, crossplay, events)
+                .await;
+            return;
+        }
         if let LiveCommand::RewardPrices {
             generation,
             rewards,
@@ -550,7 +574,7 @@ impl Service {
             return;
         }
         let (op, generation) = match &command {
-            LiveCommand::RewardPrices { .. } => unreachable!(),
+            LiveCommand::RewardPrices { .. } | LiveCommand::PlannerPrices { .. } => unreachable!(),
             LiveCommand::Manifest { .. } => ("manifest", None),
             LiveCommand::World { language, .. } => ("world", Some(u64::from(*language == "en"))),
             LiveCommand::MarketSearch { generation, .. } => ("market-search", Some(*generation)),
@@ -564,7 +588,9 @@ impl Service {
         };
         let result = async {
             match command {
-                LiveCommand::RewardPrices { .. } => unreachable!(),
+                LiveCommand::RewardPrices { .. } | LiveCommand::PlannerPrices { .. } => {
+                    unreachable!()
+                }
                 LiveCommand::Manifest { force } => {
                     let Ok(_guard) = self.manifest.try_lock() else {
                         return Ok(());

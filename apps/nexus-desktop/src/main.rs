@@ -23,6 +23,7 @@ mod market_ui;
 mod mastery_ui;
 mod media_ui;
 mod navigation;
+mod planner_ui;
 mod polarity_ui;
 mod preview_fonts;
 mod profile_ui;

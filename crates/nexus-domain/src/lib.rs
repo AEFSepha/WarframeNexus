@@ -9,6 +9,7 @@ mod editor_effects_ext;
 pub mod foundry;
 pub mod live;
 pub mod mastery;
+pub mod planner_market;
 pub mod profile;
 pub mod profile_csv;
 pub mod relic;

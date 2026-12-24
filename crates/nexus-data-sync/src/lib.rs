@@ -4,6 +4,7 @@ mod acquisition;
 pub mod builds;
 pub mod editor;
 pub mod live;
+mod planner_prices;
 pub mod profile;
 pub mod profile_transfer;
 mod reward_prices;
