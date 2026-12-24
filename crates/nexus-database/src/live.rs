@@ -103,6 +103,125 @@ impl Database {
             .map(|s| Ok(serde_json::from_str(&s)?))
             .transpose()
     }
+    async fn active_reward_item(&self, id: &str) -> Result<Option<CatalogItem>> {
+        sqlx::query("SELECT * FROM items WHERE active=1 AND id=?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .map(decode)
+            .transpose()
+    }
+
+    async fn relic_reward_display(
+        &self,
+        id: &str,
+        raw: &str,
+    ) -> Result<(Option<String>, Option<String>)> {
+        let (quantity, name) = raw
+            .split_once("X ")
+            .filter(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            .map_or((None, raw), |(n, name)| (Some(n), name));
+        let mut item = self.active_reward_item(id).await?;
+        let mut art = None;
+        if item.is_none()
+            && let Some(prefix) = id.strip_suffix("Blueprint")
+        {
+            let alternative = format!("{prefix}Component");
+            if let Some(candidate) = self.active_reward_item(&alternative).await?
+                && candidate.category == "Components"
+                && candidate.data["drops"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|d| d["type"].as_str() == Some(name))
+            {
+                art = Some(candidate.id.clone());
+                item = Some(candidate);
+            }
+        }
+        let Some(item) = item else {
+            return Ok((None, None));
+        };
+        let local = if item.name == name && !item.name_ru.is_empty() {
+            Some(item.name_ru.clone())
+        } else {
+            let mut candidates = std::collections::BTreeSet::new();
+            for parent_id in item.data["parentUniqueNames"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+            {
+                if let Some(parent) = self.active_reward_item(parent_id).await?
+                    && !parent.name_ru.is_empty()
+                    && let Some(suffix) = name
+                        .strip_prefix(&parent.name)
+                        .and_then(|s| s.strip_prefix(' '))
+                {
+                    let part = if suffix == "Blueprint" && item.name == "Blueprint" {
+                        Some("Чертёж".to_owned())
+                    } else if suffix == item.name && !item.name_ru.is_empty() {
+                        Some(item.name_ru.clone())
+                    } else if suffix == format!("{} Blueprint", item.name)
+                        && !item.name_ru.is_empty()
+                    {
+                        Some(format!("{} (чертёж)", item.name_ru))
+                    } else {
+                        None
+                    };
+                    if let Some(part) = part {
+                        candidates.insert(format!("{} · {part}", parent.name_ru));
+                    }
+                }
+            }
+            if candidates.len() == 1 {
+                candidates.into_iter().next()
+            } else {
+                None
+            }
+        };
+        Ok((
+            local.map(|label| {
+                if let Some(count) = quantity {
+                    format!("{count}× {label}")
+                } else {
+                    label
+                }
+            }),
+            art,
+        ))
+    }
+
+    async fn enrich_relic_reward_display(&self, variants: &mut [CatalogItem]) -> Result<()> {
+        let mut labels = std::collections::BTreeMap::new();
+        for variant in variants {
+            if let Some(rows) = variant.data["rewards"].as_array_mut() {
+                for row in rows {
+                    let data = &mut row["item"];
+                    let (Some(id), Some(name)) =
+                        (data["uniqueName"].as_str(), data["name"].as_str())
+                    else {
+                        continue;
+                    };
+                    let key = (id.to_owned(), name.to_owned());
+                    if !labels.contains_key(&key) {
+                        let value = self.relic_reward_display(id, name).await?;
+                        labels.insert(key.clone(), value);
+                    }
+                    if let Some((ru, art)) = labels.get(&key) {
+                        if let Some(ru) = ru {
+                            data["_nameRu"] = ru.clone().into();
+                        }
+                        if let Some(art) = art {
+                            data["_artId"] = art.clone().into();
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub async fn relic_family(&self, id: &str) -> Result<Vec<CatalogItem>> {
         let item = self.item(id).await?;
         ensure!(item.category == "Relics", "Это не реликвия");
@@ -121,7 +240,9 @@ impl Database {
                     item.data["_acquisitionAt"] = snapshot.fetched_at.into();
                 }
             }
-            return Ok(vec![item]);
+            let mut variants = vec![item];
+            self.enrich_relic_reward_display(&mut variants).await?;
+            return Ok(variants);
         }
         let base = family_name(&item.name).context("Неизвестный тип улучшения реликвии")?;
         let suffixes = ["Bronze", "Silver", "Gold", "Platinum"];
@@ -170,6 +291,7 @@ impl Database {
             }
         }
         ensure!(!variants.is_empty(), "В базе нет вариантов реликвии");
+        self.enrich_relic_reward_display(&mut variants).await?;
         Ok(variants)
     }
 }
@@ -187,6 +309,79 @@ pub(super) async fn rebuild_links(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn relic_reward_presentation_keeps_quantities_and_blueprint_identity() -> Result<()> {
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let item =
+            |id: &str, name: &str, ru: &str, category: &str, data: serde_json::Value| CatalogItem {
+                id: id.into(),
+                name: name.into(),
+                name_ru: ru.into(),
+                category: category.into(),
+                description: String::new(),
+                description_ru: String::new(),
+                data,
+            };
+        let parent = item(
+            "PrimeFrame",
+            "Test Prime",
+            "Тест Прайм",
+            "Warframes",
+            serde_json::json!({}),
+        );
+        let component = item(
+            "PrimeFrameChassisComponent",
+            "Chassis",
+            "Каркас",
+            "Components",
+            serde_json::json!({"parentUniqueNames":["PrimeFrame"],"drops":[{"type":"Test Prime Chassis Blueprint"}]}),
+        );
+        let forma = item("Forma", "Forma", "Форма", "Misc", serde_json::json!({}));
+        db.replace_catalog(&[parent, component, forma], 10).await?;
+        assert_eq!(
+            db.relic_reward_display("PrimeFrameChassisBlueprint", "Test Prime Chassis Blueprint")
+                .await?,
+            (
+                Some("Тест Прайм · Каркас (чертёж)".into()),
+                Some("PrimeFrameChassisComponent".into())
+            )
+        );
+        assert_eq!(
+            db.relic_reward_display(
+                "PrimeFrameChassisBlueprint",
+                "Other Prime Chassis Blueprint"
+            )
+            .await?,
+            (None, None)
+        );
+        assert_eq!(
+            db.relic_reward_display("Forma", "2X Forma").await?,
+            (Some("2× Форма".into()), None)
+        );
+        let relic = item(
+            "Relic",
+            "Lith A1 Intact",
+            "Лит A1",
+            "Relics",
+            serde_json::json!({"rewards":[
+                {"item":{"uniqueName":"PrimeFrameChassisBlueprint","name":"Test Prime Chassis Blueprint"},"chance":100}
+            ]}),
+        );
+        let mut family = vec![relic];
+        db.enrich_relic_reward_display(&mut family).await?;
+        let reward = &nexus_domain::relic::rewards(&family[0]).unwrap()[0];
+        assert_eq!(reward.id, "PrimeFrameChassisBlueprint");
+        assert_eq!(reward.image_id(), "PrimeFrameChassisComponent");
+        assert_eq!(reward.display_name(false), "Тест Прайм · Каркас (чертёж)");
+        assert_eq!(reward.display_name(true), "Test Prime Chassis Blueprint");
+        Ok(())
+    }
     #[tokio::test]
     async fn relic_family_preserves_exact_id_and_scoped_drop_rows() -> Result<()> {
         let db = Database::init(

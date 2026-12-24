@@ -88,10 +88,16 @@ impl Nexus {
                 {
                     requests.push((item.id.clone(), Some(item.id.clone()), None));
                 }
-                for slot in self.live.relic_slots.iter().take(self.players) {
+                let players = if self.relic_analysis_tab == 0 {
+                    1
+                } else {
+                    self.players
+                };
+                for slot in self.live.relic_slots.iter().take(players) {
                     if let Some(item) = slot.item() {
                         for reward in nexus_domain::relic::rewards(item).unwrap_or_default() {
-                            requests.push((reward.id.clone(), Some(reward.id), None));
+                            let art = reward.image_id().to_owned();
+                            requests.push((art.clone(), Some(art), None));
                         }
                     }
                 }

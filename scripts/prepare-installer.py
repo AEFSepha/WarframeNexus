@@ -23,7 +23,7 @@ def prepare(source, runtime, output):
         "Redistributed from the Visual Studio Build Tools VC143 x64 Redistributable.\n"
         "https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files\n", encoding="utf-8")
     (output / "README.txt").write_text(
-        "WARFRAME NEXUS — Windows x64 preview\n\n"
+        "WARFRAME NEXUS — Windows x64\n\n"
         "Start Nexus using its Start menu or desktop shortcut.\n"
         "The encyclopedia catalog is included. Images, live prices and world state require Internet on first use.\n"
         "Your database and images are in the data folder beside the application.\n"
