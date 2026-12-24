@@ -369,6 +369,9 @@ impl Nexus {
     }
 
     fn planner_source_preview(&self, view: &ProfileView, id: &str) -> Div {
+        use crate::acquisition_ui::{
+            guidance_text, resource_chance, source_detail, source_location, source_scope,
+        };
         let t = THEMES[self.theme];
         let mut d = div()
             .flex()
@@ -376,35 +379,88 @@ impl Nexus {
             .gap_1()
             .text_xs()
             .text_color(rgb(t.muted));
-        if let Some(sources) = view.planner_sources.get(id) {
-            d = d.child(choose(
-                "Источники каталога WFCD · наличие проверь в игре",
-                "WFCD catalogue sources · check in-game availability",
-            ));
-            if let Some(at) = self.core.stats.last_sync {
-                d = d.child(format!(
-                    "{}: {}",
-                    choose("Последняя синхронизация каталога", "Last catalogue sync"),
-                    nexus_domain::foundry::utc(at)
+        let guidance = view.planner_resource_guidance.get(id);
+        if let Some(guidance) = guidance {
+            d = d
+                .child(
+                    div()
+                        .text_color(rgb(t.foreground))
+                        .child(if guidance.blueprint_vendor {
+                            choose("Чертёж · место покупки", "Blueprint vendor")
+                        } else {
+                            if guidance.official_reference.is_some() {
+                                choose("Где добыть · справка DE", "Acquisition · DE reference")
+                            } else {
+                                choose(
+                                    "Где добыть · описание игры",
+                                    "Acquisition · in-game description",
+                                )
+                            }
+                        }),
+                )
+                .child(div().child(guidance_text(guidance)))
+                .child(choose(
+                    "Точный шанс для этого способа не указан",
+                    "No exact chance stated for this method",
                 ));
+        }
+        if let Some(sources) = view.planner_sources.get(id) {
+            if let Some((at, legacy)) = view.planner_source_times.get(id) {
+                d = d.child(div().pt_1().child(format!(
+                    "{}: {}",
+                    if *legacy {
+                        choose(
+                            "Прежний сохранённый индекс DE/WFCD",
+                            "Previous cached DE/WFCD index",
+                        )
+                    } else {
+                        choose("Снимок таблиц DE/WFCD", "DE/WFCD table snapshot")
+                    },
+                    nexus_domain::foundry::utc(*at)
+                )));
+            } else {
+                d = d.child(div().pt_1().child(choose(
+                    "Сохранённые данные каталога WFCD",
+                    "Cached WFCD catalogue data",
+                )));
+                if let Some(at) = self.core.stats.last_sync {
+                    d = d.child(format!(
+                        "{}: {}",
+                        choose("Последняя синхронизация каталога", "Last catalogue sync"),
+                        nexus_domain::foundry::utc(at)
+                    ));
+                }
             }
+            // Keep at most two rows in the shopping page; the detail card has all.
+            // Include the stage / scope so percentages from different reward rolls
+            // do not look like a single global resource chance.
             for source in sources.iter().take(2) {
+                let chance = if guidance.is_some() || view.planner_source_times.contains_key(id) {
+                    resource_chance(source)
+                } else {
+                    acquisition::percent(source.chance)
+                };
                 d = d
-                    .child(div().child(format!(
-                        "{} · {}",
-                        source.location,
-                        acquisition::percent(source.chance)
-                    )))
+                    .child(
+                        div()
+                            .pt_1()
+                            .child(format!("{} · {}", source_location(source), chance)),
+                    )
                     .child(div().child(format!(
                         "{}: {}",
                         choose("Награда", "Reward"),
                         source.reward
-                    )));
+                    )))
+                    .child(div().child(source_scope(source)));
+                let detail = source_detail(source);
+                if !detail.is_empty() {
+                    d = d.child(div().child(detail));
+                }
             }
-        } else {
+        } else if guidance.is_none() {
             d = d.child(choose(
-                "Нет точных данных о добыче в каталоге.",
-                "No exact acquisition data in catalogue.",
+                "Нет точных данных о добыче в каталоге",
+                "No exact acquisition data in catalogue",
             ));
         }
         d

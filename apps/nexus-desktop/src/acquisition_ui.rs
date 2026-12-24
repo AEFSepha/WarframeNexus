@@ -4,6 +4,107 @@ use crate::i18n::child as tr;
 use gpui::{Context, Div, div, prelude::*, px, rgb, rgba};
 use nexus_domain::{acquisition, catalog::CatalogItem};
 use nexus_glass::THEMES;
+/// UI localization for factual acquisition rows. Original node and enemy names
+/// are not guessed; only known planet/mission labels and roll context are localized.
+pub(crate) fn source_location(row: &acquisition::Source) -> String {
+    use crate::i18n::is_english;
+    if is_english() {
+        return row
+            .location
+            .replace(" · ротация ", " · rotation ")
+            .replace(" · событие", " · event");
+    }
+    let mut location = row.location.clone();
+    if let Some((planet, rest)) = row.location.split_once('/')
+        && let Some(local) = crate::live_ui::world_ru_planet(planet)
+    {
+        location = format!("{local}/{rest}");
+    }
+    if let Some(start) = location.find(" (")
+        && let Some(end) = location[start + 2..].find(')')
+    {
+        let from = start + 2;
+        let to = from + end;
+        if let Some(local) = crate::live_ui::world_ru_word(&location[from..to]) {
+            location.replace_range(from..to, local);
+        }
+    }
+    location
+        .replace("Level ", "Уровень ")
+        .replace("Orb Vallis Bounty", "заказ Долины Сфер")
+        .replace("Cetus Bounty", "заказ Цетуса")
+        .replace("Cambion Drift Bounty", "заказ Камбионского Дрейфа")
+        .replace("Rotation ", "ротация ")
+}
+
+pub(crate) fn source_detail(row: &acquisition::Source) -> String {
+    if !crate::i18n::is_english()
+        && (row.detail.starts_with("Stage ") || row.detail.starts_with("Final Stage"))
+    {
+        return row
+            .detail
+            .replace("Final Stage", "Финальный этап")
+            .replace("Stage ", "Этап ")
+            .replace(" of ", " из ")
+            .replace(" and ", " и ");
+    }
+    crate::i18n::text(&row.detail)
+}
+
+pub(crate) fn source_scope(row: &acquisition::Source) -> &'static str {
+    use crate::i18n::choose;
+    use acquisition::SourceScope::*;
+    match row.scope {
+        RewardRoll => choose(
+            "Шанс награды в указанной ротации/этапе",
+            "Reward chance for the stated rotation/stage",
+        ),
+        SourceRoll => choose(
+            "Шанс из указанного источника (не шанс его появления)",
+            "Chance from this source, not its spawn chance",
+        ),
+        MultipleSourceRolls => choose(
+            "Несколько выпадений; шанс хотя бы одного не опубликован",
+            "Multiple rolls; probability of at least one drop not published",
+        ),
+        CatalogueReward => choose(
+            "Сохранённая таблица: ротация/этап",
+            "Cached catalogue: rotation/stage",
+        ),
+        Vendor => choose(
+            "Покупка, не случайное выпадение",
+            "Purchase, not a random drop",
+        ),
+        Catalogue => choose(
+            "Справка каталога; точный шанс не подтверждён",
+            "Catalogue reference; exact chance not confirmed",
+        ),
+    }
+}
+
+pub(crate) fn resource_chance(row: &acquisition::Source) -> String {
+    use crate::i18n::choose;
+    if let Some(chance) = row.chance {
+        if row.scope == acquisition::SourceScope::SourceRoll && chance > 0. && chance < 100. {
+            // WFCD's source-table percentages are rounded; do not imply
+            // extra significant digits beyond the downloaded source.
+            return format!("≈ {}", acquisition::percent(Some(chance)));
+        }
+        acquisition::percent(Some(chance))
+    } else {
+        choose("Не указан", "Not stated").into()
+    }
+}
+
+pub(crate) fn guidance_text(guidance: &acquisition::ResourceGuidance) -> String {
+    if crate::i18n::is_english() {
+        guidance.english.clone()
+    } else if let Some(ru) = &guidance.russian {
+        ru.clone()
+    } else {
+        format!("{} · EN (ориг.)", guidance.english)
+    }
+}
 impl Nexus {
     pub(crate) fn acquisition_panel(
         &self,
@@ -13,6 +114,8 @@ impl Nexus {
     ) -> Div {
         let t = THEMES[self.theme];
         let rows = acquisition::sources(&item.data);
+        let is_resource = acquisition::is_resource(item);
+        let guidance = acquisition::resource_guidance(item);
         let mut panel = div()
             .flex()
             .flex_col()
@@ -26,8 +129,36 @@ impl Nexus {
                     .text_lg()
                     .line_height(gpui::px(24.))
                     .text_color(rgb(t.accent))
-                    .child(tr(format!("Где добыть · источников: {}", rows.len()))),
+                    .child(if is_resource {
+                        crate::i18n::choose("Где добыть", "Where to get").to_owned()
+                    } else {
+                        crate::i18n::text(&format!("Где добыть · источников: {}", rows.len()))
+                    }),
             );
+        if let Some(guidance) = &guidance {
+            use crate::i18n::choose;
+            let source = if let Some(url) = guidance.official_reference {
+                url
+            } else if item.category == "Resources" {
+                "https://github.com/WFCD/warframe-items/blob/master/data/json/Resources.json"
+            } else {
+                "https://github.com/WFCD/warframe-items/blob/master/data/json/Misc.json"
+            };
+            panel = panel.child(div().flex().flex_col().gap_1().pb_2().border_b_1().border_color(rgba((t.muted << 8)|0x30))
+                .child(div().text_sm().text_color(rgb(t.accent)).child(if guidance.blueprint_vendor {
+                    choose("Где купить чертёж", "Blueprint vendor")
+                } else {
+                    choose("Локации и способы добычи", "Locations and acquisition methods")
+                }))
+                .child(div().text_sm().child(guidance_text(guidance)))
+                .child(div().text_xs().text_color(rgb(t.muted)).child(choose(
+                    "Для этого способа точный шанс не указан; не путай с опубликованными таблицами ниже.",
+                    "No exact drop chance stated for this method; see published tables separately below.",
+                )))
+                .child(button(t,false).id("resource-guidance-origin").text_xs()
+                    .child(if guidance.official_reference.is_some() { choose("Источник Digital Extremes ↗", "Digital Extremes source ↗") } else { choose("Игровой каталог WFCD ↗","WFCD game catalogue ↗") })
+                    .on_click(move |_,_,cx| cx.open_url(source))));
+        }
         if let Some(warning) = item.data["_acquisitionWarning"].as_str() {
             panel = panel.child(
                 div()
@@ -35,6 +166,14 @@ impl Nexus {
                     .text_color(rgb(t.accent))
                     .child(tr(warning.to_owned())),
             );
+        }
+        if item.data["_acquisitionLegacy"] == true {
+            panel = panel.child(div().text_xs().text_color(rgb(t.muted)).child(
+                crate::i18n::choose(
+                    "Прежняя сохранённая таблица · часть шансов не подтверждена",
+                    "Previous saved table · some chances unconfirmed",
+                ),
+            ));
         }
         if let Some(at) = item.data["_acquisitionAt"].as_i64() {
             panel = panel.child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
@@ -47,7 +186,11 @@ impl Nexus {
             )));
         }
         if rows.is_empty() {
-            panel = panel.child(div().text_sm().child(tr("В доступных таблицах нет точного источника. Это не означает, что предмет нельзя получить: он может продаваться, выдаваться за квест или создаваться из компонентов.")));
+            panel = panel.child(div().text_sm().child(if guidance.is_some() {
+                crate::i18n::choose("Нет отдельной опубликованной таблицы для этого ресурса. Места и способы выше остаются справкой.", "No separate published drop row for this resource. The methods above remain catalogue guidance.").to_owned()
+            } else {
+                crate::i18n::text("В доступных таблицах нет точного источника. Это не означает, что предмет нельзя получить: он может продаваться, выдаваться за квест или создаваться из компонентов.")
+            }));
         } else {
             let mut list = div()
                 .id("acquisition-sources")
@@ -56,6 +199,13 @@ impl Nexus {
                 .gap_2()
                 .max_h(px(if full { 300. } else { 200. }))
                 .overflow_y_scroll();
+            if is_resource {
+                panel = panel.child(div().text_sm().text_color(rgb(t.foreground)).child(format!(
+                    "{} · {}",
+                    crate::i18n::choose("Таблицы выпадения", "Drop tables"),
+                    rows.len()
+                )));
+            }
             for row in rows.iter().take(if full { usize::MAX } else { 5 }) {
                 let mut entry = div()
                     .flex()
@@ -69,19 +219,25 @@ impl Nexus {
                             .flex()
                             .gap_3()
                             .justify_between()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_sm()
-                                    .child(tr(row.location.clone())),
-                            )
+                            .child(div().flex_1().min_w_0().text_sm().child(if is_resource {
+                                source_location(row)
+                            } else {
+                                crate::i18n::text(&row.location)
+                            }))
                             .child(
                                 div()
                                     .flex_shrink_0()
                                     .text_sm()
-                                    .text_color(rgb(t.accent))
-                                    .child(tr(acquisition::percent(row.chance))),
+                                    .text_color(rgb(if row.chance.is_some() {
+                                        t.accent
+                                    } else {
+                                        t.muted
+                                    }))
+                                    .child(if is_resource {
+                                        resource_chance(row)
+                                    } else {
+                                        acquisition::percent(row.chance)
+                                    }),
                             ),
                     )
                     .child(
@@ -90,13 +246,22 @@ impl Nexus {
                             .text_color(rgb(t.muted))
                             .child(tr(format!("Награда: {}", row.reward))),
                     );
-                if !row.detail.is_empty() {
+                if is_resource {
                     entry = entry.child(
                         div()
                             .text_xs()
                             .text_color(rgb(t.muted))
-                            .child(tr(row.detail.clone())),
+                            .child(source_scope(row)),
                     );
+                }
+                if !row.detail.is_empty() {
+                    entry = entry.child(div().text_xs().text_color(rgb(t.muted)).child(
+                        if is_resource {
+                            source_detail(row)
+                        } else {
+                            crate::i18n::text(&row.detail)
+                        },
+                    ));
                 }
                 list = list.child(tr(entry));
             }

@@ -208,7 +208,7 @@ fn world_original(value: &str) -> String {
 /// establish newer mission and named Archon labels.
 /// https://github.com/WFCD/warframe-worldstate-data/tree/master/data/ru
 /// https://www.warframe.com/ru/patch-notes/pc/40-0-0
-fn world_ru_word(value: &str) -> Option<&'static str> {
+pub(crate) fn world_ru_word(value: &str) -> Option<&'static str> {
     match value.to_ascii_lowercase().replace('_', " ").as_str() {
         "corpus" => Some("Корпус"),
         "grineer" => Some("Гринир"),
@@ -480,7 +480,7 @@ pub(crate) fn world_nightwave_text(task: &Value, title: bool) -> String {
 // Planet names verified against the catalogue's systemName/_ru.systemName pairs
 // and WFCD ru/solNodes.json. Many localized Warframe nodes intentionally retain
 // their Latin name (e.g. Cinxia), which is kept when verified by the catalog.
-fn world_ru_planet(value: &str) -> Option<&'static str> {
+pub(crate) fn world_ru_planet(value: &str) -> Option<&'static str> {
     match value {
         "Ceres" => Some("Церера"),
         "Deimos" => Some("Деймос"),
