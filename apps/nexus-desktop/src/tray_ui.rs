@@ -232,6 +232,7 @@ impl Nexus {
             .as_ref()
             .is_some_and(|s| s.notify(message))
         {
+            crate::diagnostics::note("Tray: Windows accepted shell notification");
             self.tray.notified.extend(keys);
         } else if self.tray.error.is_none() {
             self.tray.error = Some(
@@ -269,7 +270,8 @@ impl Nexus {
             return;
         };
         let display = service.display_id();
-        let permitted = native::allows_popup();
+        // A clicked preview is deliberate, not an unsolicited notification.
+        let permitted = example || native::allows_popup();
         let display = display
             .and_then(|id| cx.displays().into_iter().find(|display| display.id() == id))
             .or_else(|| cx.primary_display());
@@ -360,7 +362,7 @@ impl Nexus {
                 handle
                     .update(cx, |view, _, _| view.no_activate)
                     .unwrap_or(false)
-            }) && native::allows_popup();
+            }) && (example || native::allows_popup());
             let accepted = owner
                 .update(cx, |this, cx| {
                     if this.tray.popup_generation != generation || this.tray.service.is_none() {
@@ -368,6 +370,10 @@ impl Nexus {
                     }
                     if ready {
                         this.tray.popup = handle;
+                        crate::diagnostics::note(&format!(
+                            "Tray: themed popup displayed; theme={}; preview={example}",
+                            theme.name
+                        ));
                         this.tray.notified.extend(keys.clone());
                         this.tray.error = None;
                     } else {
@@ -407,7 +413,7 @@ impl Nexus {
                             })
                             .unwrap_or(false);
                         if !still_open
-                            || !native::allows_popup()
+                            || (!example && !native::allows_popup())
                             || handle.update(cx, |_, _, _| ()).is_err()
                         {
                             break;
