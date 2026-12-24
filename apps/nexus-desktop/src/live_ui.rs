@@ -663,6 +663,16 @@ impl Nexus {
     }
     pub fn live_event(&mut self, event: LiveEvent, cx: &mut Context<Self>) {
         match event {
+            LiveEvent::PlannerPrice { generation, quote }
+                if generation == self.profile.planner_quote_generation =>
+            {
+                self.profile.planner_quotes.insert(quote.id.clone(), quote);
+            }
+            LiveEvent::PlannerPricesDone { generation }
+                if generation == self.profile.planner_quote_generation =>
+            {
+                self.profile.planner_quote_pending = false;
+            }
             LiveEvent::Manifest {
                 i64_time,
                 cached,

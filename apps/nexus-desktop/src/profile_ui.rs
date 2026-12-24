@@ -26,6 +26,12 @@ pub struct ProfileState {
     pub tools_open: bool,
     pub collection_tab: usize,
     pub planner_goal: Option<i64>,
+    pub planner_offset: usize,
+    pub planner_quote_generation: u64,
+    pub planner_quotes:
+        std::collections::BTreeMap<String, nexus_domain::planner_market::PlannerQuote>,
+    pub planner_quote_context: Option<(usize, bool)>,
+    pub planner_quote_pending: bool,
     pub import_preview: Option<Box<nexus_data_sync::profile_transfer::ImportPreview>>,
     pub import_offset: usize,
     pub exported_path: Option<std::path::PathBuf>,
@@ -42,10 +48,15 @@ impl Default for ProfileState {
             editing: None,
             query: String::new(),
             offset: 0,
-            only_missing: true,
+            only_missing: false,
             tools_open: false,
             collection_tab: 0,
             planner_goal: None,
+            planner_offset: 0,
+            planner_quote_generation: 0,
+            planner_quotes: Default::default(),
+            planner_quote_context: None,
+            planner_quote_pending: false,
             import_preview: None,
             import_offset: 0,
             exported_path: None,
@@ -907,94 +918,23 @@ impl Nexus {
                     button(t, self.profile.only_missing)
                         .id("goal-missing-only")
                         .text_xs()
-                        .child(tr(if self.profile.only_missing {
-                            "Только недостающие"
-                        } else {
-                            "Все зависимости"
-                        }))
+                        .child(crate::i18n::choose("Только недостающие", "Missing only"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.profile.only_missing = !this.profile.only_missing;
                             cx.notify();
                         })),
                 ),
         );
-        root=root.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Цели распределяют запас сверху вниз по приоритету. Резерв — план, а не списание. Заблокированные и изготавливаемые предметы не расходуются; ранговое снаряжение учитывается как готовая цель, но не как ингредиент. Рецепты WFCD могут быть неполными.")));
+        root = root.child(div().text_xs().text_color(rgb(t.muted)).child(crate::i18n::choose(
+            "Запасы распределяются по приоритету. Резерв — расчёт, не списание. Заблокированные и изготавливаемые предметы не расходуются. Рецепты WFCD могут быть неполными.",
+            "Inventory is allocated by priority. A reservation is a plan, not consumption. Locked and crafting items are excluded. WFCD recipes may be incomplete.",
+        )));
         if view.plan.goals.iter().any(|g| !g.issues.is_empty()) {
             root = root.child(div().text_sm().text_color(rgb(t.accent)).child(tr(
                 "Есть неполные или циклические зависимости — проверь предупреждения целей.",
             )));
         }
-        let mut summary = div().flex().flex_col().gap_2().child(
-            div()
-                .text_lg()
-                .line_height(gpui::px(24.))
-                .child(tr("Нужно получить")),
-        );
-        if view.plan.missing.is_empty() {
-            summary = summary.child(tr(
-                "Нет недостающих конечных требований для рассчитанных целей.",
-            ));
-        }
-        for (index, (id, qty)) in view.plan.missing.iter().enumerate() {
-            let label = view.recipes.get(id).map(|r| r.name.as_str()).unwrap_or(id);
-            let id = id.clone();
-            let detail = id.clone();
-            summary = summary.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(gpui::rgba(t.border))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(self.item_image(&id, 40.))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .line_clamp(2)
-                                    .child(tr(label.to_owned())),
-                            )
-                            .child(div().text_color(rgb(t.accent)).child(format!("×{qty}"))),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                button(t, false)
-                                    .id(("need-own", index))
-                                    .text_xs()
-                                    .child(tr("Учесть запас"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.open_owned(id.clone(), cx)
-                                    })),
-                            )
-                            .when(
-                                detail != CREDITS
-                                    && view.recipes.get(&detail).is_some_and(|r| r.known),
-                                |r| {
-                                    r.child(
-                                        button(t, false)
-                                            .id(("need-info", index))
-                                            .text_xs()
-                                            .child(tr("Источники →"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.open_full_item(detail.clone(), cx);
-                                                this.core.detail_tab = 1;
-                                            })),
-                                    )
-                                },
-                            ),
-                    ),
-            );
-        }
-        let shopping_summary = panel(t).p_4().gap_3().child(tr(summary));
+        let shopping_summary = self.planner_shopping_view(view, cx);
         let mut goals_list = div().flex().flex_col().gap_3();
         if view.profile.goals.is_empty() {
             root = root.child(tr(
@@ -1129,7 +1069,27 @@ impl Nexus {
             if let Some(plan) = view.plan.goals.iter().find(|p| p.goal.id == goal.id) {
                 let leaves = plan.needs.iter().filter(|n| n.leaf).collect::<Vec<_>>();
                 let ready = leaves.iter().filter(|n| n.missing == 0).count();
-                card=card.child(div().text_sm().child(tr(format!("Обеспечено конечных требований: {ready}/{} · известное время изготовления по рецептам: {:.1} ч (без параллелизма)",leaves.len(),plan.craft_seconds as f64/3600.))));
+                card = card.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(div().text_sm().child(format!(
+                            "{} {ready}/{}",
+                            crate::i18n::choose("Готово требований", "Requirements ready"),
+                            leaves.len()
+                        )))
+                        .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                            "{} {:.1} {}",
+                            crate::i18n::choose(
+                                "Известное время по рецептам:",
+                                "Known serial craft time:"
+                            ),
+                            plan.craft_seconds as f64 / 3600.,
+                            crate::i18n::choose("ч", "h")
+                        ))),
+                );
                 let progress = if leaves.is_empty() {
                     0.
                 } else {
@@ -1143,7 +1103,11 @@ impl Nexus {
                         .bg(gpui::rgba(t.border))
                         .child(div().w(gpui::relative(progress)).h_full().bg(rgb(t.accent))),
                 );
-                if let Some(next) = leaves.iter().find(|n| n.missing > 0) {
+                if let Some(next) = leaves.iter().find(|n| {
+                    n.missing > 0
+                        && n.id != CREDITS
+                        && view.recipes.get(&n.id).is_some_and(|r| r.known)
+                }) {
                     let id = next.id.clone();
                     let label = view
                         .recipes
@@ -1173,23 +1137,23 @@ impl Nexus {
                                 .child(tr(issue.clone())),
                         );
                     }
-                    for need in plan
+                    card = card.child(div().text_sm().text_color(rgb(t.muted)).child(
+                        crate::i18n::choose("Цепочка компонентов", "Component chain"),
+                    ));
+                    for (index, need) in plan
                         .needs
                         .iter()
-                        .filter(|n| !self.profile.only_missing || n.missing > 0)
+                        .enumerate()
+                        .filter(|(_, n)| !self.profile.only_missing || n.missing > 0)
                         .take(500)
                     {
-                        let name = view
-                            .recipes
-                            .get(&need.id)
-                            .map(|r| r.name.as_str())
-                            .unwrap_or(&need.id);
-                        card=card.child(div().pl(px((need.depth.min(12)*12) as f32)).text_xs().child(tr(format!("{} {name}: нужно {}, из запаса {}, из плановых партий {}, не хватает {}{}",if need.leaf {"•"} else {"↳"},need.requested,need.reserved,need.projected,need.missing,if need.reused {" · чертёж используется повторно"} else {""}))));
+                        card = card.child(self.planner_need_row(view, goal.id, index, need, cx));
                     }
                     if plan.needs.len() > 500 {
-                        card = card.child(div().text_xs().child(tr(
-                        "Показаны первые 500 зависимостей; общий список рассчитан по всему дереву.",
-                    )));
+                        card = card.child(div().text_xs().child(crate::i18n::choose(
+                            "Показано не более 500 зависимостей; сводка рассчитана по всему дереву.",
+                            "At most 500 dependencies shown; the summary covers the whole tree.",
+                        )));
                     }
                 }
             }

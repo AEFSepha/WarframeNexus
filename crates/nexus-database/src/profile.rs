@@ -402,6 +402,7 @@ impl Database {
     pub async fn profile_view(&self) -> Result<ProfileView> {
         let profile = self.profile().await?;
         let mut recipes = BTreeMap::new();
+        let mut planner_sources = BTreeMap::new();
         let mut queue: Vec<_> = profile
             .goals
             .iter()
@@ -422,6 +423,11 @@ impl Database {
             };
             if let Ok(item) = self.item(&id).await {
                 r.known = true;
+                let mut sources = nexus_domain::acquisition::sources(&item.data);
+                sources.truncate(3);
+                if !sources.is_empty() {
+                    planner_sources.insert(id.clone(), sources);
+                }
                 r.resource = item.category == "Resources"
                     || item.data["type"].as_str() == Some("Resource")
                     || (id.starts_with("/Lotus/Types/Items/MiscItems/")
@@ -464,6 +470,7 @@ impl Database {
         let foundry_needs =
             nexus_domain::foundry::requirements(profile.foundry.as_deref().unwrap_or_default());
         Ok(ProfileView {
+            planner_sources,
             foundry_needs,
             profile,
             plan,
@@ -487,7 +494,7 @@ mod tests {
         let resource = "/Lotus/Types/Items/MiscItems/TestResource";
         let items = [
             ("gear", "Warframes", serde_json::json!({"components":[{"uniqueName":resource,"itemCount":2}]})),
-            (resource, "Misc", serde_json::json!({"type":"Resource","components":[{"uniqueName":"ore","itemCount":3}]})),
+            (resource, "Misc", serde_json::json!({"name":"TestResource","type":"Resource","components":[{"uniqueName":"ore","itemCount":3}],"drops":[{"type":"TestResource","location":"Test Node","chance":12.5},{"type":"OtherResource","location":"Wrong Node","chance":99.9}]})),
             ("ore", "Resources", serde_json::json!({})),
         ].into_iter().map(|(id,category,data)| CatalogItem { id:id.into(), name:id.into(), name_ru:String::new(), category:category.into(), description:String::new(), description_ru:String::new(), data }).collect::<Vec<_>>();
         db.replace_catalog(&items, 1).await?;
@@ -501,6 +508,9 @@ mod tests {
         let view = db.profile_view().await?;
         assert!(view.recipes[resource].resource);
         assert_eq!(view.plan.missing[resource], 2);
+        assert_eq!(view.planner_sources[resource].len(), 1);
+        assert_eq!(view.planner_sources[resource][0].location, "Test Node");
+        assert_eq!(view.planner_sources[resource][0].chance, Some(12.5));
         assert!(!view.plan.missing.contains_key("ore"));
         db.change_profile(1, ProfileChange::ExpandResources(true))
             .await?;
