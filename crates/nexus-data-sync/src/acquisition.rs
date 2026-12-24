@@ -9,14 +9,16 @@ use nexus_domain::{
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::Mutex;
-const KEY: &str = "acquisition-index-v2";
+const KEY: &str = acquisition::CACHE_KEY;
 const URL: &str =
     "https://raw.githubusercontent.com/WFCD/warframe-drop-data/gh-pages/data/all.json";
+type CachedIndex = (Snapshot<Index>, bool);
+
 #[derive(Clone)]
 pub(crate) struct Service {
     db: Database,
     http: Http,
-    index: Arc<Mutex<Option<Snapshot<Index>>>>,
+    index: Arc<Mutex<Option<CachedIndex>>>,
     retry_after: Arc<Mutex<i64>>,
 }
 impl Service {
@@ -43,17 +45,28 @@ impl Service {
             fetched_at: now(),
         };
         self.db.cache(KEY, &snapshot).await?;
-        *self.index.lock().await = Some(snapshot);
+        *self.index.lock().await = Some((snapshot, false));
         Ok(())
     }
     pub(crate) async fn enrich(&self, item: &mut CatalogItem) -> Result<()> {
         let mut guard = self.index.lock().await;
         if guard.is_none() {
-            *guard = self.db.cached(KEY).await?;
+            *guard = if let Some(snapshot) = self.db.cached(KEY).await? {
+                Some((snapshot, false))
+            } else {
+                self.db
+                    .cached(acquisition::LEGACY_CACHE_KEY)
+                    .await?
+                    .map(|snapshot| (snapshot, true))
+            };
         }
         let mut retry = self.retry_after.lock().await;
         let mut warning = None;
-        if guard.as_ref().is_none_or(|s| s.stale(now(), 86400)) && now() >= *retry {
+        if guard
+            .as_ref()
+            .is_none_or(|(s, legacy)| *legacy || s.stale(now(), 86400))
+            && now() >= *retry
+        {
             let fetch = async {
                 let bytes = self.http.get(URL).await?;
                 let value: Value = serde_json::from_slice(&bytes)?;
@@ -68,14 +81,14 @@ impl Service {
             }
             .await;
             match fetch {
-                Ok(s) => *guard = Some(s),
+                Ok(s) => *guard = Some((s, false)),
                 Err(e) => {
                     *retry = now() + 300;
                     warning = Some(format!("Таблицы не обновились: {e:#}"));
                 }
             }
         }
-        let Some(snapshot) = guard.as_ref() else {
+        let Some((snapshot, legacy)) = guard.as_ref() else {
             anyhow::bail!(
                 "{}",
                 warning
@@ -83,7 +96,10 @@ impl Service {
             );
         };
         let mut names = vec![item.name.clone()];
-        if item.data["uniqueName"]
+        if acquisition::is_resource(item) {
+            // Resource names are exact; a crafted parent or generic Region Resource is not a drop source.
+            names = acquisition::resource_lookup_key(item).into_iter().collect();
+        } else if item.data["uniqueName"]
             .as_str()
             .is_some_and(|s| s.contains("Beginner"))
         {
@@ -143,6 +159,12 @@ impl Service {
                 rows.extend(s.iter().cloned());
             }
         }
+        if *legacy && acquisition::is_resource(item) {
+            rows = rows
+                .into_iter()
+                .map(acquisition::legacy_resource_row)
+                .collect();
+        }
         rows.sort_by(|a, b| {
             b.chance
                 .partial_cmp(&a.chance)
@@ -156,13 +178,22 @@ impl Service {
                 && a.reward == b.reward
                 && a.chance == b.chance
                 && a.detail == b.detail
+                && a.scope == b.scope
         });
-        item.data["_acquisition"] = serde_json::to_value(rows)?;
-        item.data["_acquisitionAt"] = snapshot.fetched_at.into();
-        if snapshot.stale(now(), 86400) {
+        // A missing exact match does not erase the existing embedded catalogue.
+        if !rows.is_empty() {
+            item.data["_acquisition"] = serde_json::to_value(rows)?;
+            item.data["_acquisitionAt"] = snapshot.fetched_at.into();
+            item.data["_acquisitionLegacy"] = (*legacy).into();
+        }
+        if snapshot.stale(now(), 86400) || *legacy {
             item.data["_acquisitionWarning"] = warning
                 .unwrap_or_else(|| {
-                    "Сохранённые таблицы старше суток; обновление временно недоступно".into()
+                    if *legacy {
+                        "Прежний сохранённый индекс; новый пока недоступен".into()
+                    } else {
+                        "Сохранённые таблицы старше суток; обновление временно недоступно".into()
+                    }
                 })
                 .into();
         }
@@ -173,6 +204,52 @@ impl Service {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[tokio::test]
+    async fn resource_card_keeps_legacy_cache_offline_without_unscoped_chance() -> Result<()> {
+        let folder = std::env::temp_dir().join(format!(
+            "nexus-acquisition-legacy-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&folder)?;
+        let db = Database::open(&folder.join("test.sqlite3")).await?;
+        let mut item = CatalogItem {
+            id: "/Lotus/Types/Items/MiscItems/TestCell".into(),
+            name: "Test Cell".into(),
+            name_ru: String::new(),
+            category: "Misc".into(),
+            description: "Location: Saturn".into(),
+            description_ru: String::new(),
+            data: json!({"category":"Misc","type":"Resource","name":"Test Cell"}),
+        };
+        let legacy: Index = serde_json::from_value(
+            json!({"test cell":[{"location":"Known Enemy","reward":"Test Cell","chance":25.0,"detail":""}]}),
+        )?;
+        db.cache(
+            acquisition::LEGACY_CACHE_KEY,
+            &Snapshot {
+                fetched_at: 42,
+                data: legacy,
+            },
+        )
+        .await?;
+        let service = Service::new(db.clone(), Http::new()?);
+        service.defer_refresh().await;
+        service.enrich(&mut item).await?;
+        assert_eq!(item.data["_acquisitionAt"], 42);
+        assert_eq!(item.data["_acquisitionLegacy"], true);
+        assert_eq!(acquisition::sources(&item.data)[0].chance, None);
+        assert_eq!(acquisition::sources(&item.data)[0].location, "Known Enemy");
+        assert!(acquisition::resource_guidance(&item).is_some());
+        drop(service);
+        drop(db);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn cached_tables_resolve_generic_components_and_survive_reopening() -> Result<()> {
         let folder = std::env::temp_dir().join(format!(

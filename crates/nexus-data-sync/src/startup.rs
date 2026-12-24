@@ -348,7 +348,7 @@ mod tests {
         .await?;
         let data=nexus_domain::acquisition::parse(&json!({"missionRewards":{"Earth":{"Test":{"gameMode":"Test","rewards":[{"itemName":"Excalibur","chance":10.0}]}}}})).unwrap();
         db.cache(
-            "acquisition-index-v2",
+            nexus_domain::acquisition::CACHE_KEY,
             &Snapshot {
                 data,
                 fetched_at: 1,

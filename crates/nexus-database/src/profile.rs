@@ -470,6 +470,9 @@ impl Database {
         let profile = self.profile().await?;
         let mut recipes = BTreeMap::new();
         let mut planner_sources = BTreeMap::new();
+        let mut planner_resource_guidance = BTreeMap::new();
+        let mut planner_resource_keys = BTreeMap::new();
+        let mut planner_source_times = BTreeMap::new();
         let mut queue: Vec<_> = profile
             .goals
             .iter()
@@ -490,6 +493,12 @@ impl Database {
             };
             if let Ok(item) = self.item(&id).await {
                 r.known = true;
+                if let Some(guidance) = nexus_domain::acquisition::resource_guidance(&item) {
+                    planner_resource_guidance.insert(id.clone(), guidance);
+                }
+                if let Some(key) = nexus_domain::acquisition::resource_lookup_key(&item) {
+                    planner_resource_keys.insert(id.clone(), key);
+                }
                 let mut sources = nexus_domain::acquisition::sources(&item.data);
                 sources.truncate(3);
                 if !sources.is_empty() {
@@ -533,10 +542,52 @@ impl Database {
             recipes.insert(id, r);
         }
         let plan = plan(&profile, &recipes).map_err(anyhow::Error::msg)?;
+        // Read only relevant named resource rows from the existing parsed drop-table
+        // cache in one bounded query; no HTTP or full-index deserialization during
+        // profile edits. Unavailable cache must never prevent collection loading.
+        planner_resource_keys.retain(|id, _| plan.missing.contains_key(id));
+        if !planner_resource_keys.is_empty() {
+            let keys: BTreeSet<_> = planner_resource_keys.values().collect();
+            let keys_json = serde_json::to_string(&keys)?;
+            if let Ok(rows) = sqlx::query("SELECT j.key AS resource_name, j.value AS sources, c.fetched_at, c.key AS cache_key FROM http_cache c,json_each(c.data) j WHERE c.key=COALESCE((SELECT key FROM http_cache WHERE key=?),?) AND j.key IN (SELECT value FROM json_each(?))")
+                .bind(nexus_domain::acquisition::CACHE_KEY)
+                .bind(nexus_domain::acquisition::LEGACY_CACHE_KEY)
+                .bind(keys_json)
+                .fetch_all(&self.pool)
+                .await
+            {
+                let mut by_name = BTreeMap::new();
+                for row in rows {
+                    let name: String = row.get("resource_name");
+                    let raw: String = row.get("sources");
+                    let at: i64 = row.get("fetched_at");
+                    let cache_key: String = row.get("cache_key");
+                    let legacy = cache_key == nexus_domain::acquisition::LEGACY_CACHE_KEY;
+                    if let Ok(mut sources) = serde_json::from_str::<Vec<nexus_domain::acquisition::Source>>(&raw) {
+                        if legacy {
+                            sources = sources.into_iter().map(nexus_domain::acquisition::legacy_resource_row).collect();
+                            sources.sort_by(|a,b| b.chance.partial_cmp(&a.chance).unwrap_or(std::cmp::Ordering::Equal).then(a.location.cmp(&b.location)));
+                        }
+                        sources.truncate(3);
+                        if !sources.is_empty() {
+                            by_name.insert(name, (sources, (at, legacy)));
+                        }
+                    }
+                }
+                for (id, name) in planner_resource_keys {
+                    if let Some((sources, at)) = by_name.get(&name) {
+                        planner_sources.insert(id.clone(), sources.clone());
+                        planner_source_times.insert(id, *at);
+                    }
+                }
+            }
+        }
         let mastery = self.mastery_report(&profile).await?;
         let foundry_needs =
             nexus_domain::foundry::requirements(profile.foundry.as_deref().unwrap_or_default());
         Ok(ProfileView {
+            planner_resource_guidance,
+            planner_source_times,
             planner_sources,
             foundry_needs,
             profile,
@@ -549,6 +600,98 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn planner_resource_guidance_and_cached_sources_keep_exact_scope_and_age() -> Result<()> {
+        use nexus_domain::{
+            acquisition::{self, SourceScope},
+            live::Snapshot,
+        };
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let resource = CatalogItem {
+            id: "/Lotus/Types/Items/MiscItems/TestCell".into(),
+            name: "Test Cell".into(),
+            name_ru: "Тестовый элемент".into(),
+            category: "Misc".into(),
+            description: "Description\n\nLocation: Saturn".into(),
+            description_ru: "Описание\n\nМестонахождение: Сатурн".into(),
+            data: serde_json::json!({"category":"Misc","type":"Resource","name":"Test Cell"}),
+        };
+        let goal = CatalogItem {
+            id: "goal".into(),
+            name: "Goal".into(),
+            name_ru: String::new(),
+            category: "Warframes".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: serde_json::json!({"components":[{"uniqueName":resource.id,"itemCount":2}]}),
+        };
+        db.replace_catalog(&[resource.clone(), goal], 1).await?;
+        db.change_profile(
+            0,
+            ProfileChange::AddGoal {
+                identity: db.profile_identity("goal").await?,
+            },
+        )
+        .await?;
+        let old_index: acquisition::Index = serde_json::from_value(
+            serde_json::json!({"test cell":[{"location":"Known Enemy","reward":"Test Cell","chance":25.0,"detail":""},{"location":"Saturn/Test (Defense) · ротация A","reward":"Test Cell","chance":17.0,"detail":""}]}),
+        )?;
+        db.cache(
+            acquisition::LEGACY_CACHE_KEY,
+            &Snapshot {
+                fetched_at: 42,
+                data: old_index,
+            },
+        )
+        .await?;
+        let view = db.profile_view().await?;
+        assert_eq!(
+            view.planner_resource_guidance[&resource.id]
+                .russian
+                .as_deref(),
+            Some("Сатурн")
+        );
+        assert_eq!(view.planner_source_times[&resource.id], (42, true));
+        assert!(
+            view.planner_sources[&resource.id]
+                .iter()
+                .any(|r| r.location == "Known Enemy" && r.chance.is_none())
+        );
+        assert!(
+            view.planner_sources[&resource.id]
+                .iter()
+                .any(|r| r.scope == SourceScope::CatalogueReward && r.chance == Some(17.0))
+        );
+        let index=acquisition::parse(&serde_json::json!({"missionRewards":{"Saturn":{}},"resourceByAvatar":[{"source":"Known Enemy","items":[{"item":"Test Cell","chance":5.5},{"item":"Region Resource","chance":44.5}]}]})).unwrap();
+        db.cache(
+            acquisition::CACHE_KEY,
+            &Snapshot {
+                fetched_at: 84,
+                data: index,
+            },
+        )
+        .await?;
+        let view = db.profile_view().await?;
+        assert_eq!(view.planner_source_times[&resource.id], (84, false));
+        assert_eq!(view.planner_sources[&resource.id][0].chance, Some(5.5));
+        assert_eq!(
+            view.planner_sources[&resource.id][0].scope,
+            SourceScope::SourceRoll
+        );
+        assert!(
+            db.cached::<acquisition::Index>(acquisition::LEGACY_CACHE_KEY)
+                .await?
+                .is_some()
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn misc_resource_recipes_stop_at_resource_boundary() -> Result<()> {
         let db = Database::init(

@@ -9,8 +9,280 @@ pub struct Source {
     /// Percent per stated roll, or per enemy after multiplying both tables.
     pub chance: Option<f64>,
     pub detail: String,
+    #[serde(default)]
+    pub scope: SourceScope,
 }
 pub type Index = BTreeMap<String, Vec<Source>>;
+/// Separate the published chance scope from acquisition hints and from cached
+/// catalogue rows whose original roll semantics are unavailable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceScope {
+    #[default]
+    Catalogue,
+    CatalogueReward,
+    RewardRoll,
+    SourceRoll,
+    MultipleSourceRolls,
+    Vendor,
+}
+
+pub const CACHE_KEY: &str = "acquisition-index-v3";
+pub const LEGACY_CACHE_KEY: &str = "acquisition-index-v2";
+
+/// A location/method explicitly described by the game catalogue; not a drop roll.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourceGuidance {
+    pub english: String,
+    pub russian: Option<String>,
+    /// Vendor information concerns the blueprint, not a finished resource.
+    pub blueprint_vendor: bool,
+    pub official_reference: Option<&'static str>,
+}
+
+pub fn is_resource(item: &crate::catalog::CatalogItem) -> bool {
+    item.category == "Resources"
+        || (item.category == "Misc"
+            && (item.data["type"].as_str() == Some("Resource")
+                || item.data["parentUniqueNames"].is_array()
+                || item.id.starts_with("/Lotus/Types/Items/MiscItems/")))
+}
+
+/// Keep exact identity/name for real crafting resources, never reverse-resolve
+/// generic Region Resource entries, tutorial copies or StoreItems alias variants.
+pub fn resource_lookup_key(item: &crate::catalog::CatalogItem) -> Option<String> {
+    (is_resource(item)
+        && !item.id.contains("Tutorial")
+        && !item.id.contains("/Beginner/")
+        && !item.id.starts_with("/Lotus/StoreItems/")
+        && !item.name.trim().is_empty()
+        && key(&item.name) != "region resource")
+        .then(|| key(&item.name))
+}
+
+fn guidance_line(description: &str, russian: bool) -> Option<(bool, String)> {
+    description.lines().find_map(|line| {
+        let line = line.trim();
+        if line.is_empty() || line.len() > 4096 {
+            return None;
+        }
+        let explicit = if russian {
+            [
+                "Местонахождение:",
+                "Источник:",
+                "Место получения:",
+                "Местоположение:",
+            ]
+            .iter()
+            .find_map(|prefix| line.strip_prefix(*prefix))
+        } else {
+            ["Location:", "Source:"]
+                .iter()
+                .find_map(|prefix| line.strip_prefix(*prefix))
+        };
+        if let Some(text) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+            return Some((false, text.to_owned()));
+        }
+        let vendor = if russian {
+            [
+                "Чертёж можно купить ",
+                "Чертеж можно купить ",
+                "Чертёж продаёт ",
+                "Чертеж продает ",
+                "Чертёж продаётся ",
+                "Чертеж продается ",
+                "Чертёж приобретается ",
+            ]
+            .iter()
+            .any(|prefix| line.starts_with(*prefix))
+        } else {
+            [
+                "Blueprint sold by ",
+                "Blueprint can be purchased ",
+                "Blueprint available from ",
+            ]
+            .iter()
+            .any(|prefix| line.starts_with(*prefix))
+        };
+        if vendor {
+            return Some((true, line.to_owned()));
+        }
+        // Some resource descriptions use an explicit acquisition sentence rather
+        // than a Location: line. Only these factual prefixes are accepted.
+        let explicit_method = if russian {
+            [
+                "Добывается ",
+                "Получается ",
+                "Можно получить ",
+                "Можно добыть ",
+                "Выпадает ",
+                "Находится ",
+            ]
+            .iter()
+            .any(|prefix| line.starts_with(*prefix))
+        } else {
+            [
+                "Acquired from ",
+                "Obtained from ",
+                "Found from ",
+                "Found in ",
+                "Drops from ",
+            ]
+            .iter()
+            .any(|prefix| line.starts_with(*prefix))
+                || (line.starts_with("Earn ") && line.contains(" by "))
+        };
+        explicit_method.then(|| (false, line.to_owned()))
+    })
+}
+
+/// Use the in-game acquisition language via the existing WFCD localized
+/// catalogue; keep an explicit original-language fallback instead of inventing
+/// a planet, node, source or probability.
+pub fn resource_guidance(item: &crate::catalog::CatalogItem) -> Option<ResourceGuidance> {
+    if !is_resource(item) {
+        return None;
+    }
+    // A small exact-ID supplement for acquisition methods described by the
+    // game catalogue or by DE directly. Historical events are never presented
+    // as active and no numerical chance is inferred from these methods.
+    let direct = match item.id.as_str() {
+        "/Lotus/Types/Gameplay/Eidolon/Resources/SentientShards/SentientShardCommonItem" => Some((
+            "Plains of Eidolon (Earth), Sentients at night.",
+            "Равнины Эйдолона (Земля): Владеющие Разумом ночью.",
+        )),
+        "/Lotus/Types/Items/MiscItems/PrimeBucks" => Some((
+            "Exchange Prime relic rewards at Ducat kiosks in Relays (not a random drop).",
+            "Обмен прайм-наград реликвий в киосках дукатов на реле (не случайное выпадение).",
+        )),
+        "/Lotus/Types/Items/Deimos/AnimalTagInfestedKdriveCommon" => Some((
+            "Deimos: conservation, save a Purple Velocipod specimen.",
+            "Деймос: охрана природы, спасение лилового велоципода.",
+        )),
+        "/Lotus/Types/Items/Deimos/AnimalTagInfestedPredatorCommon" => Some((
+            "Deimos: conservation, save a Vizier Predasite specimen.",
+            "Деймос: охрана природы, спасение придазита-визиря.",
+        )),
+        "/Lotus/Types/Items/RelayRebuild/PhaseThreeEarthEssence" => Some((
+            "Historical Pyrus Project: enemies on Earth, Mercury, Ceres and Saturn during the relay reconstruction event. Current availability not confirmed.",
+            "Исторический проект «Пайрас»: противники на Земле, Меркурии, Церере и Сатурне во время восстановления реле. Текущая доступность не подтверждена.",
+        )),
+        _ => None,
+    };
+    if let Some((en, ru)) = direct {
+        return Some(ResourceGuidance {
+            english: en.into(),
+            russian: Some(ru.into()),
+            blueprint_vendor: false,
+            official_reference: match item.id.as_str() {
+                "/Lotus/Types/Items/MiscItems/PrimeBucks" => {
+                    Some("https://www.warframe.com/en/news/baro-kiteer")
+                }
+                "/Lotus/Types/Items/RelayRebuild/PhaseThreeEarthEssence" => {
+                    Some("https://www.warframe.com/en/news/the-pyrus-project-1")
+                }
+                _ => None,
+            },
+        });
+    }
+    let (blueprint_vendor, english) = guidance_line(&item.description, false)?;
+    let russian = guidance_line(&item.description_ru, true)
+        .filter(|(vendor, _)| *vendor == blueprint_vendor)
+        .map(|(_, text)| text);
+    Some(ResourceGuidance {
+        english,
+        russian,
+        blueprint_vendor,
+        official_reference: None,
+    })
+}
+
+/// Current DE tables explicitly give these sources multiple resource rolls.
+/// Embedded catalogue drops flatten the gate; never display those flattened
+/// values as a one-or-more probability while the parsed index is unavailable.
+fn known_multiple_resource_rolls(location: &str) -> bool {
+    matches!(
+        location,
+        "Tusk Thumper"
+            | "Tusk Thumper Bull"
+            | "Tusk Thumper Doma"
+            | "Narmer Thumper"
+            | "Narmer Thumper Bull"
+            | "Narmer Thumper Doma"
+            | "Uncommon Corpus Storage Container"
+            | "Uncommon Grineer Storage Container"
+            | "Rare Corpus Storage Container"
+            | "Rare Grineer Storage Container"
+            | "Reinforced Grineer Storage Container"
+    )
+}
+
+/// WFCD's resourceByAvatar schema already multiplies the DE gate by the
+/// conditional item chance, rounded to the source precision. A table total
+/// over 100% (beyond accumulated rounding error) represents multiple rolls;
+/// an expected count cannot be displayed as probability of >=1 drop.
+fn resource_rewards(index: &mut Index, row: &Value) {
+    let source = row["source"].as_str().unwrap_or("");
+    let Some(entries) = row["items"].as_array() else {
+        return;
+    };
+    let chances: Vec<_> = entries
+        .iter()
+        .filter_map(|entry| {
+            entry["chance"]
+                .as_f64()
+                .filter(|n| n.is_finite() && *n >= 0.)
+        })
+        .collect();
+    let sum: f64 = chances.iter().sum();
+    let multiple = known_multiple_resource_rolls(source)
+        || sum > 100. + (entries.len() as f64 * 0.005) + 1e-6
+        || chances.iter().any(|chance| *chance > 100.);
+    let complete = chances.len() == entries.len();
+    for entry in entries {
+        let Some(reward) = entry["item"]
+            .as_str()
+            .or_else(|| entry["itemName"].as_str())
+        else {
+            continue;
+        };
+        // A regional resource roll is not an explicit named resource drop.
+        if key(reward) == "region resource" {
+            continue;
+        }
+        let (scope, chance) = if multiple {
+            (SourceScope::MultipleSourceRolls, None)
+        } else {
+            (
+                SourceScope::SourceRoll,
+                complete.then(|| number(&entry["chance"])).flatten(),
+            )
+        };
+        add(index, source, reward, chance, String::new(), scope);
+    }
+}
+
+/// Old v2 cache did not store scope. Preserve its locations and known reward
+/// rotations/stages offline, but remove source-specific numeric values whose
+/// single-roll semantics cannot be recovered from that old cache.
+pub fn legacy_resource_row(mut row: Source) -> Source {
+    if known_multiple_resource_rolls(&row.location) {
+        row.scope = SourceScope::MultipleSourceRolls;
+        row.chance = None;
+    } else if row.location.contains(" · ротация ")
+        || row.location.contains("Rotation ")
+        || (row.location.contains('/') && row.location.contains('('))
+        || row.detail.starts_with("Stage ")
+        || row.detail.starts_with("Final Stage")
+    {
+        row.scope = SourceScope::CatalogueReward;
+    } else {
+        row.chance = None;
+        row.scope = SourceScope::Catalogue;
+    }
+    row
+}
+
 /// Exact catalogue identity: a regular shard and its Tauforged variant have
 /// different drop-table rewards and must never be treated as interchangeable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +357,14 @@ pub fn key(s: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-fn add(index: &mut Index, location: &str, reward: &str, chance: Option<f64>, detail: String) {
+fn add(
+    index: &mut Index,
+    location: &str,
+    reward: &str,
+    chance: Option<f64>,
+    detail: String,
+    scope: SourceScope,
+) {
     if location.is_empty() || reward.is_empty() {
         return;
     }
@@ -94,9 +373,10 @@ fn add(index: &mut Index, location: &str, reward: &str, chance: Option<f64>, det
         reward: reward.to_owned(),
         chance,
         detail,
+        scope,
     });
 }
-fn rewards(index: &mut Index, location: &str, v: &Value) {
+fn rewards(index: &mut Index, location: &str, v: &Value, scope: SourceScope) {
     if let Some(a) = v.as_array() {
         for r in a {
             if let Some(name) = r["itemName"].as_str().or_else(|| r["item"].as_str()) {
@@ -110,12 +390,18 @@ fn rewards(index: &mut Index, location: &str, v: &Value) {
                     name,
                     number(&r["chance"]),
                     stage.into(),
+                    scope,
                 );
             }
         }
     } else if let Some(o) = v.as_object() {
         for (rotation, entries) in o {
-            rewards(index, &format!("{location} · ротация {rotation}"), entries);
+            rewards(
+                index,
+                &format!("{location} · ротация {rotation}"),
+                entries,
+                scope,
+            );
         }
     }
 }
@@ -141,6 +427,7 @@ pub fn parse(v: &Value) -> Option<Index> {
                     }
                 ),
                 &m["rewards"],
+                SourceScope::RewardRoll,
             );
         }
     }
@@ -168,6 +455,7 @@ pub fn parse(v: &Value) -> Option<Index> {
                     reward,
                     chance,
                     detail,
+                    SourceScope::SourceRoll,
                 );
             }
         }
@@ -179,7 +467,7 @@ pub fn parse(v: &Value) -> Option<Index> {
             r["relicName"].as_str().unwrap_or(""),
             r["state"].as_str().unwrap_or("")
         );
-        rewards(&mut index, &name, &r["rewards"]);
+        rewards(&mut index, &name, &r["rewards"], SourceScope::RewardRoll);
     }
     for field in [
         "transientRewards",
@@ -196,13 +484,14 @@ pub fn parse(v: &Value) -> Option<Index> {
                 .iter()
                 .find_map(|k| r[*k].as_str())
                 .unwrap_or(field);
-            rewards(&mut index, name, &r["rewards"]);
+            rewards(&mut index, name, &r["rewards"], SourceScope::RewardRoll);
         }
     }
     rewards(
         &mut index,
         "Вылазка · итоговая награда",
         &v["sortieRewards"],
+        SourceScope::RewardRoll,
     );
     for entries in v["syndicates"]
         .as_object()
@@ -220,17 +509,22 @@ pub fn parse(v: &Value) -> Option<Index> {
                         "Покупка · репутация: {}. Условия ранга указаны в источнике.",
                         r["standing"]
                     ),
+                    SourceScope::Vendor,
                 );
             }
         }
     }
-    for field in [
-        "resourceByAvatar",
-        "sigilByAvatar",
-        "additionalItemByAvatar",
-    ] {
+    for row in v["resourceByAvatar"].as_array().into_iter().flatten() {
+        resource_rewards(&mut index, row);
+    }
+    for field in ["sigilByAvatar", "additionalItemByAvatar"] {
         for r in v[field].as_array().into_iter().flatten() {
-            rewards(&mut index, r["source"].as_str().unwrap_or(""), &r["items"]);
+            rewards(
+                &mut index,
+                r["source"].as_str().unwrap_or(""),
+                &r["items"],
+                SourceScope::SourceRoll,
+            );
         }
     }
     for sources in index.values_mut() {
@@ -240,6 +534,7 @@ pub fn parse(v: &Value) -> Option<Index> {
                 && a.reward == b.reward
                 && a.chance == b.chance
                 && a.detail == b.detail
+                && a.scope == b.scope
         });
     }
     Some(index)
@@ -280,7 +575,14 @@ pub fn sources(data: &Value) -> Vec<Source> {
         return Vec::new();
     }
     let name = data["name"].as_str().unwrap_or("");
-    let component = data["parentUniqueNames"].is_array();
+    let resource = data["category"] == "Resources"
+        || (data["category"] == "Misc"
+            && (data["type"] == "Resource"
+                || data["parentUniqueNames"].is_array()
+                || data["uniqueName"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("/Lotus/Types/Items/MiscItems/"))));
+    let component = !resource && data["parentUniqueNames"].is_array();
     let mut rows: Vec<_> = data["drops"]
         .as_array()
         .into_iter()
@@ -293,10 +595,23 @@ pub fn sources(data: &Value) -> Vec<Source> {
             {
                 return None;
             }
+            let location = r["location"].as_str()?;
+            let scope = if resource && known_multiple_resource_rolls(location) {
+                SourceScope::MultipleSourceRolls
+            } else if resource && (location.contains("Rotation ") || location.contains("Stage ")) {
+                SourceScope::CatalogueReward
+            } else {
+                SourceScope::Catalogue
+            };
             Some(Source {
-                location: r["location"].as_str()?.into(),
+                location: location.into(),
+                scope,
                 reward: reward.into(),
-                chance: number(&r["chance"]),
+                chance: if resource && scope != SourceScope::CatalogueReward {
+                    None
+                } else {
+                    number(&r["chance"])
+                },
                 detail: "Справка каталога WFCD".into(),
             })
         })
@@ -308,6 +623,92 @@ pub fn sources(data: &Value) -> Vec<Source> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn resource_sources_keep_scope_and_reject_multiroll_probabilities() {
+        let index = parse(&json!({
+            "missionRewards":{"Earth":{"Test":{"gameMode":"Defense","rewards":{"A":[{"itemName":"200X Hexenon","chance":25.0}]}}}},
+            "resourceByAvatar":[
+                {"source":"Amalgam Moa","items":[{"item":"Hexenon","chance":7.19},{"item":"Region Resource","chance":2.43},{"item":"Orokin Cell","chance":0.38}]},
+                {"source":"Vem Tabook","items":[{"item":"Neurodes","chance":50.0}]},
+                {"source":"Tusk Thumper Doma","items":[{"item":"Pyrol","chance":33.36},{"item":"Iradite","chance":33.36}]},
+                {"source":"Future multiple rolls","items":[{"item":"Hexenon","chance":65.0},{"item":"Other","chance":60.0}]}
+            ]
+        })).unwrap();
+        assert!(!index.contains_key("region resource"));
+        let hex = &index["hexenon"];
+        assert!(hex.iter().any(|r| r.scope == SourceScope::RewardRoll
+            && r.chance == Some(25.0)
+            && r.location.contains("A")));
+        assert!(
+            hex.iter()
+                .any(|r| r.scope == SourceScope::SourceRoll && r.chance == Some(7.19))
+        );
+        assert!(
+            hex.iter()
+                .any(|r| r.scope == SourceScope::MultipleSourceRolls && r.chance.is_none())
+        );
+        assert_eq!(index["orokin cell"][0].chance, Some(0.38));
+        assert_eq!(index["neurodes"][0].chance, Some(50.0));
+        assert_eq!(index["pyrol"][0].chance, None);
+    }
+
+    #[test]
+    fn resource_guidance_uses_exact_localized_catalogue_without_probability() {
+        let mut item = crate::catalog::CatalogItem {
+            id: "/Lotus/Types/Items/MiscItems/OrokinCell".into(),
+            name: "Orokin Cell".into(),
+            name_ru: "Элемент Орокин".into(),
+            category: "Misc".into(),
+            description: "Ancient energy cell.\n\nLocation: Ceres, Saturn, and Deimos".into(),
+            description_ru: "Древний элемент.\n\nМестонахождение: Церера, Сатурн и Деймос".into(),
+            data: json!({"type":"Resource"}),
+        };
+        let guidance = resource_guidance(&item).unwrap();
+        assert_eq!(guidance.english, "Ceres, Saturn, and Deimos");
+        assert_eq!(guidance.russian.as_deref(), Some("Церера, Сатурн и Деймос"));
+        assert!(!guidance.blueprint_vendor);
+        item.description =
+            "Refined ore.\n\nBlueprint sold by Otak in the Necralisk on Deimos.".into();
+        item.description_ru = "Чертёж можно купить у Отака в Некралиске на Деймосе.".into();
+        assert!(resource_guidance(&item).unwrap().blueprint_vendor);
+        item.description = "Only a flavour description".into();
+        assert!(resource_guidance(&item).is_none());
+        item.id.push_str("Tutorial");
+        assert!(resource_lookup_key(&item).is_none());
+        item.id = "/Lotus/Types/Items/MiscItems/PrimeBucks".into();
+        let ducats = resource_guidance(&item).unwrap();
+        assert!(ducats.english.contains("Ducat kiosks"));
+        item.id = "/Lotus/Types/Items/RelayRebuild/PhaseThreeEarthEssence".into();
+        let historical = resource_guidance(&item).unwrap();
+        assert!(
+            historical
+                .english
+                .contains("Current availability not confirmed")
+        );
+    }
+
+    #[test]
+    fn offline_resource_catalogue_never_uses_flattened_multidraw_rate() {
+        let data = json!({"name":"Pyrol","category":"Resources","drops":[
+            {"type":"Pyrol","location":"Tusk Thumper Doma","chance":33.36},
+            {"type":"Pyrol","location":"Earth/Test (Defense), Rotation A","chance":20.0},
+            {"type":"Pyrol","location":"unscoped enemy","chance":33.0}
+        ]});
+        let rows = sources(&data);
+        assert!(
+            rows.iter()
+                .any(|r| r.scope == SourceScope::CatalogueReward && r.chance == Some(20.0))
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.scope == SourceScope::MultipleSourceRolls && r.chance.is_none())
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.scope == SourceScope::Catalogue && r.chance.is_none())
+        );
+    }
+
     #[test]
     fn exact_shard_identity_separates_hunt_quality_and_fusion() {
         let prefix = "/Lotus/Types/Gameplay/NarmerSorties/ArchonCrystal";
