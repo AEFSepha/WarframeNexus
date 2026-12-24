@@ -34,6 +34,8 @@ pub struct Snapshot {
     pub capacity: editor::Capacity,
     scenario: Value,
     conditions: Value,
+    active_helminth: Value,
+    shard_progress: Vec<Value>,
 }
 
 impl Snapshot {
@@ -58,6 +60,26 @@ impl Snapshot {
         }
         let mut bare = editor::new_config(&draft.item);
         bare["attack"] = attack.into();
+        let h = &c[crate::editor_upgrades::helminth_key(&draft.item)];
+        let active_helminth = if h["active"] == true {
+            h.clone()
+        } else {
+            Value::Null
+        };
+        let shard_progress = if crate::editor_upgrades::supports_shards(&draft.item) {
+            c["shards"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|s| {
+                    matches!(s["effect"].as_str(), Some("heat_crit" | "blast_health"))
+                        && s["progress"].as_f64().is_some_and(|p| p > 0.)
+                })
+                .map(|s| serde_json::json!({"effect": s["effect"], "progress": s["progress"]}))
+                .collect()
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             key: Key::from_draft(draft, index),
             title: draft.title.clone(),
@@ -74,13 +96,18 @@ impl Snapshot {
             capacity: editor::capacity(&draft.item, c),
             scenario: c["scenario"].clone(),
             conditions: c["conditions"].clone(),
+            active_helminth,
+            shard_progress,
         })
     }
 
     /// Comparable conditional settings, not necessarily comparable performance in game.
     /// Differences in active effects and stacks are expected, but must be visible to the user.
     pub fn same_conditions(&self, other: &Self) -> bool {
-        self.scenario == other.scenario && self.conditions == other.conditions
+        self.scenario == other.scenario
+            && self.conditions == other.conditions
+            && self.active_helminth == other.active_helminth
+            && self.shard_progress == other.shard_progress
     }
 }
 
@@ -316,6 +343,26 @@ mod tests {
         );
         changed.revision = 0;
         assert_eq!(selection.toggle(&changed, 0), Err(AddError::NotSaved));
+    }
+
+    #[test]
+    fn manually_activated_upgrades_are_distinct_contexts() {
+        let mut d = draft("a", "frame", "Warframes", json!({"health":370}));
+        d.configs[0]["helminth"] = crate::editor_upgrades::helminth("roar");
+        d.configs[1]["helminth"] = d.configs[0]["helminth"].clone();
+        d.configs[1]["helminth"]["active"] = true.into();
+        let mut s = Selection::default();
+        s.toggle(&d, 0).unwrap();
+        s.toggle(&d, 1).unwrap();
+        assert!(!s.items()[0].same_conditions(&s.items()[1]));
+        s.clear();
+        d.configs[0]["helminth"] = d.configs[1]["helminth"].clone();
+        d.configs[0]["shards"] = json!([crate::editor_upgrades::shard("topaz", "blast_health")]);
+        d.configs[1]["shards"] = d.configs[0]["shards"].clone();
+        d.configs[1]["shards"][0]["progress"] = 50.into();
+        s.toggle(&d, 0).unwrap();
+        s.toggle(&d, 1).unwrap();
+        assert!(!s.items()[0].same_conditions(&s.items()[1]));
     }
 
     #[test]
