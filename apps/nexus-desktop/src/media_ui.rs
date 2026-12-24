@@ -24,7 +24,13 @@ impl Nexus {
             .flex_shrink_0()
             .rounded_lg()
             .bg(rgba(t.surface));
-        if let Some(path) = self.core.thumbnails.get(key) {
+        let path = if size <= 128. {
+            self.core.small_thumbnails.get(key)
+        } else {
+            None
+        }
+        .or_else(|| self.core.thumbnails.get(key));
+        if let Some(path) = path {
             visual = visual.child(
                 img(path.clone())
                     .w_full()

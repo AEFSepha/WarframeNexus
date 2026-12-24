@@ -38,6 +38,7 @@ pub struct CoreState {
     pub favorite_busy: bool,
     pub pending_visit: Option<(u64, String)>,
     pub thumbnails: std::collections::BTreeMap<String, PathBuf>,
+    pub small_thumbnails: std::collections::BTreeMap<String, PathBuf>,
     pub image_batch: Vec<(String, Option<String>, Option<String>)>,
     pub image_batch_time: std::time::Instant,
     pub result_scroll: ScrollHandle,
@@ -87,6 +88,7 @@ impl CoreState {
             favorite_busy: false,
             pending_visit: None,
             thumbnails: Default::default(),
+            small_thumbnails: Default::default(),
             image_batch: Vec::new(),
             image_batch_time: std::time::Instant::now(),
             result_scroll: ScrollHandle::new(),
@@ -302,7 +304,14 @@ impl Nexus {
                     self.core.selected = Some(*item);
                     self.link_selected();
                 }
-                Event::Image { id, path } => {
+                Event::Image {
+                    id,
+                    path,
+                    thumbnail,
+                } => {
+                    if let Some(thumbnail) = thumbnail {
+                        self.core.small_thumbnails.insert(id.clone(), thumbnail);
+                    }
                     if self
                         .core
                         .selected

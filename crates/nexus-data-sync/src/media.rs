@@ -122,12 +122,13 @@ fn remote_path(dir: &Path, url: &str) -> PathBuf {
 }
 async fn cached_request(
     db: &nexus_database::Database,
+    http: &Http,
     dir: &Path,
     request: &Request,
 ) -> Option<PathBuf> {
     if let Some(name) = ability_image_name(&request.0) {
         let path = dir.join("images").join(name);
-        if valid_cached(&path) {
+        if http.images.validated(&path).await {
             return Some(path);
         }
     }
@@ -136,13 +137,13 @@ async fn cached_request(
             && let Some(name) = catalog_item_name(id, &item.data)
         {
             let path = dir.join("images").join(name);
-            if valid_cached(&path) {
+            if http.images.validated(&path).await {
                 return Some(path);
             }
         }
         if let Some(url) = extra_remote(id) {
             let path = remote_path(dir, url);
-            if valid_cached(&path) {
+            if http.images.validated(&path).await {
                 return Some(path);
             }
         }
@@ -152,13 +153,13 @@ async fn cached_request(
         };
         if let Some(url) = market.and_then(|m| m.image_url()) {
             let path = remote_path(dir, &url);
-            if valid_cached(&path) {
+            if http.images.validated(&path).await {
                 return Some(path);
             }
         }
     }
     let path = remote_path(dir, request.2.as_deref()?);
-    valid_cached(&path).then_some(path)
+    http.images.validated(&path).await.then_some(path)
 }
 fn catalog_name(name: &str) -> bool {
     !name.is_empty()
@@ -216,8 +217,128 @@ fn valid_cached(path: &Path) -> bool {
 }
 async fn download_image(http: &Http, url: &str) -> Result<Vec<u8>> {
     let bytes = http.get_image(url).await?;
-    ensure!(valid_image(&bytes), "Invalid image payload");
-    Ok(bytes)
+    tokio::task::spawn_blocking(move || {
+        ensure!(valid_image(&bytes), "Invalid image payload");
+        Ok(bytes)
+    })
+    .await?
+}
+
+// A small, bounded metadata memo avoids decoding the same validated file for
+// every catalogue/Market/Relic ID that points to it; changed files are rechecked.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ImageStamp {
+    size: u64,
+    modified: std::time::SystemTime,
+}
+impl ImageStamp {
+    fn read(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        (meta.is_file() && meta.len() <= MAX_IMAGE_BYTES).then_some(Self {
+            size: meta.len(),
+            modified: meta.modified().ok()?,
+        })
+    }
+}
+#[derive(Default)]
+struct ValidationMemo {
+    files: std::collections::BTreeMap<PathBuf, (ImageStamp, std::time::Instant)>,
+}
+impl ValidationMemo {
+    fn contains(&self, path: &Path, stamp: ImageStamp) -> bool {
+        self.files.get(path).is_some_and(|(saved, checked)| {
+            *saved == stamp && checked.elapsed() < std::time::Duration::from_secs(600)
+        })
+    }
+    fn record(&mut self, path: PathBuf, stamp: ImageStamp) {
+        if self.files.len() >= 2048 {
+            self.files.clear();
+        }
+        self.files.insert(path, (stamp, std::time::Instant::now()));
+    }
+}
+
+// Derived list art never replaces an original. At 384 physical pixels it
+// covers 128-logical-pixel catalogue cards even at up to 250% DPI.
+const THUMB_EDGE: u32 = 384;
+fn list_thumbnail(path: &Path) -> Option<PathBuf> {
+    let stamp = ImageStamp::read(path)?;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hash);
+    stamp.hash(&mut hash);
+    let output = path
+        .parent()?
+        .join("thumb-v1")
+        .join(format!("{:016x}.png", hash.finish()));
+    // Existing derived art must still be readable; unlike originals it can
+    // always be regenerated locally without another network request.
+    if let Ok((w, h)) = image::image_dimensions(&output)
+        && w > 0
+        && h > 0
+        && w <= THUMB_EDGE
+        && h <= THUMB_EDGE
+        && valid_cached(&output)
+    {
+        return Some(output);
+    }
+    let (w, h) = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()?;
+    if w <= THUMB_EDGE && h <= THUMB_EDGE {
+        return None;
+    }
+    let mut reader = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(80 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
+    let small = image.thumbnail(THUMB_EDGE, THUMB_EDGE);
+    // Refuse to associate a preview with a source that changed mid-read.
+    if ImageStamp::read(path) != Some(stamp) {
+        return None;
+    }
+    std::fs::create_dir_all(output.parent()?).ok()?;
+    static NEXT_THUMB: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let temporary = output.with_extension(format!(
+        "{}.{}.tmp",
+        std::process::id(),
+        NEXT_THUMB.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    if small
+        .save_with_format(&temporary, image::ImageFormat::Png)
+        .is_err()
+    {
+        let _ = std::fs::remove_file(&temporary);
+        return None;
+    }
+    if output.is_file() && !valid_cached(&output) {
+        let _ = std::fs::remove_file(&output);
+    }
+    if std::fs::rename(&temporary, &output).is_err() {
+        let _ = std::fs::remove_file(&temporary);
+        return valid_cached(&output).then_some(output);
+    }
+    Some(output)
+}
+async fn emit_image(events: &std::sync::mpsc::Sender<crate::Event>, id: String, path: PathBuf) {
+    let source = path.clone();
+    let thumbnail = tokio::task::spawn_blocking(move || list_thumbnail(&source))
+        .await
+        .ok()
+        .flatten();
+    let _ = events.send(crate::Event::Image {
+        id,
+        path,
+        thumbnail,
+    });
 }
 
 // A lock belongs to the actual cache file, rather than a UI key. Relic refinements,
@@ -226,8 +347,30 @@ type ImageLock = std::sync::Arc<tokio::sync::Mutex<Option<std::time::Instant>>>;
 #[derive(Default)]
 pub(super) struct ImageLocks {
     entries: tokio::sync::Mutex<std::collections::BTreeMap<PathBuf, ImageLock>>,
+    memo: std::sync::Arc<std::sync::Mutex<ValidationMemo>>,
 }
 impl ImageLocks {
+    async fn validated(&self, path: &Path) -> bool {
+        let path = path.to_owned();
+        let memo = self.memo.clone();
+        tokio::task::spawn_blocking(move || {
+            let Some(stamp) = ImageStamp::read(&path) else {
+                return false;
+            };
+            if memo.lock().is_ok_and(|cache| cache.contains(&path, stamp)) {
+                return true;
+            }
+            if !valid_cached(&path) || ImageStamp::read(&path) != Some(stamp) {
+                return false;
+            }
+            if let Ok(mut cache) = memo.lock() {
+                cache.record(path, stamp);
+            }
+            true
+        })
+        .await
+        .unwrap_or(false)
+    }
     async fn acquire(
         &self,
         path: &Path,
@@ -250,11 +393,11 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<Vec<u8>>>,
 {
-    if valid_cached(&path) {
+    if http.images.validated(&path).await {
         return Ok(path);
     }
     let mut failure = http.images.acquire(&path).await;
-    if valid_cached(&path) {
+    if http.images.validated(&path).await {
         return Ok(path);
     }
     ensure!(
@@ -263,30 +406,34 @@ where
     );
     let result = async {
         let bytes = download().await?;
-        ensure!(valid_image(&bytes), "Неверный размер изображения");
-        std::fs::create_dir_all(path.parent().expect("image cache directory"))?;
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let temporary = path.with_extension(format!(
-            "{}.{}.tmp",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::write(&temporary, bytes)?;
-        // An existing invalid cache file may prevent rename on Windows.
-        if path.is_file()
-            && !valid_cached(&path)
-            && let Err(error) = std::fs::remove_file(&path)
-        {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error.into());
-        }
-        if let Err(error) = std::fs::rename(&temporary, &path) {
-            let _ = std::fs::remove_file(&temporary);
-            if !valid_cached(&path) {
+        let path = path.clone();
+        tokio::task::spawn_blocking(move || {
+            ensure!(valid_image(&bytes), "Неверный размер изображения");
+            std::fs::create_dir_all(path.parent().expect("image cache directory"))?;
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let temporary = path.with_extension(format!(
+                "{}.{}.tmp",
+                std::process::id(),
+                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            ));
+            std::fs::write(&temporary, bytes)?;
+            // An existing invalid cache file may prevent rename on Windows.
+            if path.is_file()
+                && !valid_cached(&path)
+                && let Err(error) = std::fs::remove_file(&path)
+            {
+                let _ = std::fs::remove_file(&temporary);
                 return Err(error.into());
             }
-        }
-        Ok(path.clone())
+            if let Err(error) = std::fs::rename(&temporary, &path) {
+                let _ = std::fs::remove_file(&temporary);
+                if !valid_cached(&path) {
+                    return Err(error.into());
+                }
+            }
+            Ok(path)
+        })
+        .await?
     }
     .await;
     *failure = result.is_err().then(std::time::Instant::now);
@@ -391,9 +538,9 @@ pub(super) fn start_queue(
                     let requests = receiver.borrow_and_update().clone();
                     // Disk hits bypass occupied network slots, including offline timeouts.
                     for request in requests.iter().take(96) {
-                        if let Some(path) = cached_request(&db, &dir, request).await {
+                        if let Some(path) = cached_request(&db, &http, &dir, request).await {
                             queue.finished.insert(request.0.clone(), None);
-                            let _ = events.send(crate::Event::Image { id: request.0.clone(), path });
+                            emit_image(&events, request.0.clone(), path).await;
                         }
                     }
                     queue.replace(requests);
@@ -401,7 +548,7 @@ pub(super) fn start_queue(
                 Some(result) = tasks.join_next(), if !tasks.is_empty() => {
                     if let Ok((id, path)) = result {
                         queue.finish(id.clone(), path.is_some());
-                        if let Some(path) = path { let _ = events.send(crate::Event::Image { id, path }); }
+                        if let Some(path) = path { emit_image(&events, id, path).await; }
                     }
                 }
             }
@@ -570,7 +717,7 @@ mod tests {
             ensure!(valid_cached(&path), "Unreadable art for {id}");
             let request = (id.to_owned(), Some(id.to_owned()), None);
             ensure!(
-                cached_request(&db, &folder, &request).await == Some(path.clone()),
+                cached_request(&db, &http, &folder, &request).await == Some(path.clone()),
                 "Cache key mismatch"
             );
             println!(
@@ -581,6 +728,30 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn list_preview_keeps_original_and_is_reused() -> Result<()> {
+        let folder = std::env::temp_dir().join(format!(
+            "nexus-media-preview-{}-{}",
+            std::process::id(),
+            crate::live::now()
+        ));
+        std::fs::create_dir_all(&folder)?;
+        let big = folder.join("original.png");
+        image::DynamicImage::new_rgba8(768, 384).save(&big)?;
+        let before = std::fs::read(&big)?;
+        let thumb = list_thumbnail(&big).expect("derived art");
+        assert_eq!(image::image_dimensions(&thumb)?, (384, 192));
+        assert_eq!(list_thumbnail(&big), Some(thumb.clone()));
+        assert_eq!(std::fs::read(&big)?, before);
+        std::fs::write(&thumb, b"broken preview")?;
+        assert_eq!(list_thumbnail(&big), Some(thumb.clone()));
+        assert!(valid_cached(&thumb));
+        let small = folder.join("small.png");
+        std::fs::write(&small, test_png())?;
+        assert!(list_thumbnail(&small).is_none());
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
     #[test]
     fn accepts_provider_images_only() {
         assert!(image_url("https://cdn.warframestat.us/img/fieldron.png"));
