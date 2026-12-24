@@ -100,7 +100,9 @@ impl Service {
             );
         };
         let mut names = vec![item.name.clone()];
-        if acquisition::is_resource(item) {
+        if item.category == "Relics" {
+            names.clear();
+        } else if acquisition::is_resource(item) {
             // Resource names are exact; a crafted parent or generic Region Resource is not a drop source.
             names = acquisition::resource_lookup_key(item).into_iter().collect();
         } else if item.data["uniqueName"]
@@ -157,7 +159,11 @@ impl Service {
                 }
             }
         }
-        let mut rows = Vec::new();
+        let mut rows = if item.category == "Relics" {
+            acquisition::relic_index_sources(&item.name, &snapshot.data)
+        } else {
+            Vec::new()
+        };
         for name in names {
             if let Some(s) = snapshot.data.get(&acquisition::key(&name)) {
                 rows.extend(s.iter().cloned());

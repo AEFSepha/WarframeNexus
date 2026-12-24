@@ -95,13 +95,22 @@ impl Nexus {
                     .child(div().flex_1().min_w_0().child(name));
                 if let Some(id) = &row.catalog_id {
                     let id = id.clone();
+                    let is_relic = row.is_relic;
                     reward = reward.child(
                         button(t, false)
                             .id(SharedString::from(format!("chart-drop-item-{i}")))
                             .text_xs()
-                            .child(choose("Предмет →", "Item →"))
+                            .child(if is_relic {
+                                choose("Реликвия →", "Relic →")
+                            } else {
+                                choose("Предмет →", "Item →")
+                            })
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_full_item(id.clone(), cx)
+                                if is_relic {
+                                    this.open_relic_from_map(id.clone(), cx);
+                                } else {
+                                    this.open_full_item(id.clone(), cx);
+                                }
                             })),
                     );
                 }

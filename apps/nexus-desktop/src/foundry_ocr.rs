@@ -59,7 +59,33 @@ pub(crate) struct FoundryOcrState {
     importing: Option<u64>,
     saved: bool,
 }
+#[cfg(windows)]
+pub(crate) fn foreground_game_handle() -> Option<usize> {
+    native::foreground_game().ok().map(|hwnd| hwnd.0 as usize)
+}
+#[cfg(not(windows))]
+pub(crate) fn foreground_game_handle() -> Option<usize> {
+    None
+}
 impl FoundryOcrState {
+    pub(crate) fn overlay_shortcut(&self) -> String {
+        if self.service.is_some() && !matches!(self.status, Status::Off | Status::Starting) {
+            format!(
+                "{} · {}",
+                self.hotkey.label(),
+                choose(
+                    "один снимок кузницы; подтверди импорт в Nexus",
+                    "single Foundry snapshot; confirm import in Nexus"
+                )
+            )
+        } else {
+            choose(
+                "Распознавание выключено. Включается отдельно в Кузнице.",
+                "Recognition is off. Enable separately in Foundry.",
+            )
+            .into()
+        }
+    }
     fn reset_review(&mut self) {
         self.lookup_generation = self.lookup_generation.wrapping_add(1);
         self.matches.clear();
@@ -627,7 +653,7 @@ mod native {
         choose(ru, en).to_string()
     }
 
-    fn foreground_game() -> Result<HWND, String> {
+    pub(super) fn foreground_game() -> Result<HWND, String> {
         unsafe {
             let hwnd = GetForegroundWindow();
             if hwnd.is_invalid() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {

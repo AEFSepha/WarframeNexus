@@ -26,6 +26,7 @@ mod market_ui;
 mod mastery_ui;
 mod media_ui;
 mod navigation;
+mod overlay_ui;
 mod planner_ui;
 mod polarity_ui;
 mod preview_fonts;
@@ -134,6 +135,7 @@ struct Nexus {
     star_chart_query: Entity<search_input::TextInput>,
     foundry: foundry_ui::FoundryState,
     tray: tray_ui::TrayState,
+    overlay: overlay_ui::OverlayState,
     foundry_duration: Entity<search_input::TextInput>,
     mastery: mastery_ui::MasteryState,
     mastery_fields: Vec<Entity<search_input::TextInput>>,
@@ -462,6 +464,7 @@ impl Nexus {
             star_chart_query,
             foundry: foundry_ui::FoundryState::default(),
             tray: tray_ui::TrayState::default(),
+            overlay: overlay_ui::OverlayState::new(preferences.overlay.clone()),
             foundry_duration,
             mastery: mastery_ui::MasteryState::default(),
             mastery_fields,
@@ -484,6 +487,7 @@ impl Nexus {
         };
         this.farm.load_access();
         this.start_core(cx);
+        this.overlay_apply(cx);
         this
     }
 
@@ -694,6 +698,7 @@ fn open_window(cx: &mut App, secondary: bool) {
         },
         |window, cx| {
             let view = cx.new(Nexus::new);
+            view.update(cx, |nexus, _| nexus.overlay_attach_main_window(window));
             if view.read(cx).performance {
                 window.set_background_appearance(WindowBackgroundAppearance::Opaque);
             }

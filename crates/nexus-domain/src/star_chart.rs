@@ -154,6 +154,7 @@ pub struct ChartMissionReward {
     pub row: crate::farm::RewardRow,
     pub catalog_id: Option<String>,
     pub localized_name: Option<String>,
+    pub is_relic: bool,
 }
 
 /// Resolve only exact region/node combinations and optional exact unique reward names.
@@ -188,6 +189,7 @@ pub fn chart_mission_rewards(
                     row: row.clone(),
                     catalog_id: label.map(|(id, _)| id.clone()),
                     localized_name: label.map(|(_, ru)| ru.clone()).filter(|ru| !ru.is_empty()),
+                    is_relic: false,
                 });
         }
     }

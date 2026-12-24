@@ -172,13 +172,13 @@ fn world_events(data: &Value, current: i64) -> Vec<WorldEvent> {
     events
 }
 
-fn nearest_cycle(
+fn available_cycles(
     primary: Option<&Snapshot<Value>>,
     fallback: Option<&Snapshot<world_cycles::CycleSnapshot>>,
     current: i64,
-) -> Option<WorldEvent> {
+) -> Vec<WorldEvent> {
     let fallback = fallback.filter(|snapshot| snapshot.data.fresh(current));
-    let mut nearest = None;
+    let mut cycles = Vec::new();
     for (key, label) in [
         ("earthCycle", choose("Земля", "Earth")),
         ("cetusCycle", choose("Цетус", "Cetus")),
@@ -214,9 +214,6 @@ fn nearest_cycle(
         let Some((state, at, source)) = current_phase else {
             continue;
         };
-        if nearest.as_ref().is_some_and(|e: &WorldEvent| e.at <= at) {
-            continue;
-        }
         let detail = match state {
             "day" => choose("День", "Day"),
             "night" => choose("Ночь", "Night"),
@@ -233,7 +230,7 @@ fn nearest_cycle(
             "fear" => choose("Страх", "Fear"),
             _ => state,
         };
-        nearest = Some(WorldEvent {
+        cycles.push(WorldEvent {
             label,
             detail: detail.to_owned(),
             at,
@@ -242,7 +239,17 @@ fn nearest_cycle(
             source,
         });
     }
-    nearest
+    cycles
+}
+
+fn nearest_cycle(
+    primary: Option<&Snapshot<Value>>,
+    fallback: Option<&Snapshot<world_cycles::CycleSnapshot>>,
+    current: i64,
+) -> Option<WorldEvent> {
+    available_cycles(primary, fallback, current)
+        .into_iter()
+        .min_by_key(|event| event.at)
 }
 
 fn ready_first(jobs: &[Job], current: i64) -> Vec<&Job> {
@@ -553,6 +560,47 @@ impl Nexus {
         ))
     }
 
+    pub(crate) fn overlay_world_lines(&self, current: i64) -> (String, Vec<(String, String)>) {
+        let primary = self.live.world.as_ref();
+        let stale = primary.is_some_and(|s| stale_world(s, current))
+            || self.live.world_error.is_some()
+            || self.live.world_cached;
+        let mut events = primary
+            .map(|s| world_events(&s.data, current))
+            .unwrap_or_default();
+        events.sort_by_key(|e| e.at);
+        let mut cycles = available_cycles(
+            primary.filter(|_| !self.live.world_cached),
+            self.live.world_cycles.as_ref(),
+            current,
+        );
+        cycles.sort_by_key(|e| e.at);
+        cycles.extend(events.into_iter().take(6));
+        let summary = primary
+            .map(|s| {
+                format!(
+                    "WarframeStat.us · {} · {}",
+                    crate::i18n::text(&age(s.fetched_at)),
+                    if stale {
+                        choose("Сохранённые данные", "Saved data")
+                    } else {
+                        choose("Последний снимок", "Latest snapshot")
+                    }
+                )
+            })
+            .unwrap_or_else(|| choose("Снимок событий отсутствует", "No event snapshot").into());
+        let lines = cycles
+            .into_iter()
+            .take(12)
+            .map(|event| {
+                (
+                    format!("{} · {}", event.label, event.detail),
+                    format!("{} · {}", countdown(event.at), event.source),
+                )
+            })
+            .collect();
+        (summary, lines)
+    }
     fn home_world(&self, current: i64, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let mut result = panel(t).p_4().gap_2().min_w_0().child(
