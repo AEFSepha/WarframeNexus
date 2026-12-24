@@ -40,6 +40,7 @@ pub struct EditorState {
     pub arcane_target: (bool, usize),
     pub riven_form: Option<crate::editor_boosts_ui::RivenForm>,
     pub saved: Vec<Draft>,
+    pub saved_loaded: bool,
     pub saved_tags: std::collections::BTreeMap<String, std::collections::BTreeSet<&'static str>>,
     pub index: usize,
     pub generation: u64,
@@ -164,6 +165,10 @@ impl Nexus {
         }
         self.editor.active = false;
         self.editor.library = true;
+        self.load_saved_builds(cx);
+    }
+    /// Request the recency-ordered local collection without navigating or changing an open draft.
+    pub(crate) fn load_saved_builds(&mut self, cx: &mut Context<Self>) {
         self.editor_send(
             EditorCommand::List {
                 generation: self.editor.generation,
@@ -348,6 +353,7 @@ impl Nexus {
                 }
             }
             EditorEvent::List { builds, .. } => {
+                self.editor.saved_loaded = true;
                 self.editor.saved_tags = builds
                     .iter()
                     .map(|d| (d.id.clone(), config_tags(d)))

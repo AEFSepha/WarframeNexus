@@ -263,7 +263,7 @@ fn world_ru_dictionary() -> &'static Value {
     })
 }
 
-fn world_word(value: &str) -> String {
+pub(crate) fn world_word(value: &str) -> String {
     if crate::i18n::is_english() {
         value.to_owned()
     } else {
@@ -399,7 +399,7 @@ fn world_transcribe_node(name: &str) -> (String, bool) {
     (translated, changed)
 }
 
-fn world_nightwave_text(task: &Value, title: bool) -> String {
+pub(crate) fn world_nightwave_text(task: &Value, title: bool) -> String {
     let field = if title { "title" } else { "desc" };
     let source = string(task, field);
     if crate::i18n::is_english() || world_has_russian(source) {
@@ -500,7 +500,7 @@ fn world_ru_planet(value: &str) -> Option<&'static str> {
     }
 }
 
-fn world_node(data: &Value, source: &str) -> String {
+pub(crate) fn world_node(data: &Value, source: &str) -> String {
     if crate::i18n::is_english() {
         return source.to_owned();
     }
@@ -551,7 +551,7 @@ fn world_game_node_ru(data: &Value, source: &str) -> String {
     localized.to_owned()
 }
 
-fn world_game_node(data: &Value, source: &str) -> String {
+pub(crate) fn world_game_node(data: &Value, source: &str) -> String {
     if crate::i18n::is_english() {
         source.to_owned()
     } else {
