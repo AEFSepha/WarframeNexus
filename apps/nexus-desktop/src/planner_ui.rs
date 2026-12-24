@@ -19,6 +19,75 @@ use nexus_domain::{
 };
 use nexus_glass::THEMES;
 
+fn generic_component(name: &str, english: bool) -> Option<&'static str> {
+    Some(match name.trim().to_lowercase().as_str() {
+        "blueprint" | "чертёж" | "чертеж" => {
+            if english {
+                "Blueprint"
+            } else {
+                "Чертёж"
+            }
+        }
+        "chassis" | "каркас" => {
+            if english {
+                "Chassis"
+            } else {
+                "Каркас"
+            }
+        }
+        "neuroptics" | "нейрооптика" => {
+            if english {
+                "Neuroptics"
+            } else {
+                "Нейрооптика"
+            }
+        }
+        "systems" | "system" | "система" | "системы" => {
+            if english {
+                "Systems"
+            } else {
+                "Система"
+            }
+        }
+        _ => return None,
+    })
+}
+
+pub(crate) fn planner_item_label(view: &ProfileView, id: &str) -> String {
+    let name = view.recipes.get(id).map(|r| r.name.as_str()).unwrap_or(id);
+    let Some(component) = generic_component(name, crate::i18n::is_english()) else {
+        return name.to_owned();
+    };
+    // Only attach a parent if the current plan really uses this exact component ID.
+    let mut parents = std::collections::BTreeSet::new();
+    for plan in &view.plan.goals {
+        for need in &plan.needs {
+            if let Some(recipe) = view.recipes.get(&need.id)
+                && recipe
+                    .ingredients
+                    .iter()
+                    .any(|ingredient| ingredient.id == id)
+                && recipe.name != name
+            {
+                parents.insert(recipe.name.as_str());
+            }
+        }
+    }
+    if parents.is_empty() {
+        return component.to_owned();
+    }
+    let mut label = parents
+        .iter()
+        .take(2)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" / ");
+    if parents.len() > 2 {
+        label.push_str(&format!(" +{}", parents.len() - 2));
+    }
+    format!("{label} · {component}")
+}
+
 pub(crate) fn page_offset(count: usize, offset: usize) -> usize {
     offset.min(count.saturating_sub(1) / PAGE_SIZE * PAGE_SIZE)
 }
@@ -137,7 +206,7 @@ impl Nexus {
         }
         for (index, (id, qty)) in rows.into_iter().enumerate() {
             let known = view.recipes.get(id).is_some_and(|r| r.known);
-            let name = view.recipes.get(id).map(|r| r.name.as_str()).unwrap_or(id);
+            let name = planner_item_label(view, id);
             let owned_id = id.clone();
             let detail_id = id.clone();
             let item_key = id.as_str();
@@ -160,7 +229,7 @@ impl Nexus {
                                 .min_w_0()
                                 .text_sm()
                                 .line_clamp(2)
-                                .child(tr(name.to_owned())),
+                                .child(tr(name)),
                         )
                         .child(
                             div()
@@ -350,11 +419,7 @@ impl Nexus {
         cx: &mut Context<Self>,
     ) -> Div {
         let t = THEMES[self.theme];
-        let name = view
-            .recipes
-            .get(&need.id)
-            .map(|r| r.name.as_str())
-            .unwrap_or(&need.id);
+        let name = planner_item_label(view, &need.id);
         let known = view.recipes.get(&need.id).is_some_and(|r| r.known);
         let id = need.id.clone();
         let detail_tab = if need.leaf { 1 } else { 2 };
@@ -391,13 +456,7 @@ impl Nexus {
                     } else {
                         "◇"
                     }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_sm()
-                            .child(tr(name.to_owned())),
-                    )
+                    .child(div().flex_1().min_w_0().text_sm().child(tr(name)))
                     .when(known && id != CREDITS, |d| {
                         d.child(
                             button(t, false)
@@ -452,6 +511,12 @@ impl Nexus {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn generic_component_names_only_translate_known_exact_labels() {
+        assert_eq!(super::generic_component("Blueprint", false), Some("Чертёж"));
+        assert_eq!(super::generic_component("Каркас", true), Some("Chassis"));
+        assert_eq!(super::generic_component("Forma Blueprint", false), None);
+    }
     #[test]
     fn missing_page_offset_clamps_when_goal_changes() {
         assert_eq!(super::page_offset(0, 100), 0);

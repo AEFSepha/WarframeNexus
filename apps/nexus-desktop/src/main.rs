@@ -395,7 +395,7 @@ impl Nexus {
             update_source_input,
             startup: startup_ui::StartupState::default(),
             navigation: Default::default(),
-            section: 1,
+            section: 0,
             library_columns: 4,
             preview_font: preferences.interface_font,
             build_filters_open: false,

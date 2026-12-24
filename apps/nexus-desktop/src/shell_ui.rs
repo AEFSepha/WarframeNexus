@@ -295,21 +295,26 @@ impl Nexus {
                         )
                     },
                 )
-                .when(self.foundry_ready() > 0, |el| {
-                    el.child(
-                        button(t, true)
-                            .id("foundry-notification")
-                            .text_sm()
-                            .child(tr(format!(
-                                "Кузница: готово {} · открыть →",
-                                self.foundry_ready()
-                            )))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.foundry.filter = 1;
-                                this.open_foundry(cx);
-                            })),
-                    )
-                })
+                .when(
+                    self.section != 0
+                        && self.section != crate::FOUNDRY_SECTION
+                        && self.foundry_ready() > 0,
+                    |el| {
+                        el.child(
+                            button(t, true)
+                                .id("foundry-notification")
+                                .text_sm()
+                                .child(tr(format!(
+                                    "Кузница: готово {} · открыть →",
+                                    self.foundry_ready()
+                                )))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.foundry.filter = 1;
+                                    this.open_foundry(cx);
+                                })),
+                        )
+                    },
+                )
                 .child(
                     div()
                         .id("content")
