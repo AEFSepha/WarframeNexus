@@ -164,4 +164,135 @@ mod tests {
         assert_eq!(db.profile().await?.inventory, saved.inventory);
         Ok(())
     }
+    #[tokio::test]
+    async fn bulk_collection_marks_are_atomic_without_overwriting_local_records() -> Result<()> {
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let weapon = CatalogItem {
+            id: "owned".into(),
+            name: "Owned".into(),
+            name_ru: String::new(),
+            category: "Primary".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: serde_json::json!({"masterable":true,"type":"Rifle"}),
+        };
+        let missing = CatalogItem {
+            id: "missing".into(),
+            name: "Missing".into(),
+            ..weapon.clone()
+        };
+        let mech = CatalogItem {
+            id: "mech".into(),
+            name: "Mech".into(),
+            category: "Warframes".into(),
+            data: serde_json::json!({"masterable":true,"type":"Necramech"}),
+            ..weapon.clone()
+        };
+        db.replace_catalog(&[weapon.clone(), missing.clone(), mech.clone()], 1)
+            .await?;
+        let owned_record = Owned {
+            item_id: weapon.id.clone(),
+            rank: 15,
+            quantity: 2,
+            locked: true,
+            notes: "keep this".into(),
+            build_status: "none".into(),
+            ..Default::default()
+        };
+        let missing_record = Owned {
+            item_id: missing.id.clone(),
+            rank: 0,
+            quantity: 0,
+            notes: "zero retained".into(),
+            blueprint: true,
+            build_status: "none".into(),
+            ..Default::default()
+        };
+        for (rev, record, item) in [
+            (0, owned_record.clone(), weapon.clone()),
+            (1, missing_record.clone(), missing.clone()),
+        ] {
+            db.change_profile(
+                rev,
+                ProfileChange::Save {
+                    owned: record,
+                    identity: Identity {
+                        id: item.id,
+                        name: item.name,
+                        category: item.category,
+                    },
+                },
+            )
+            .await?;
+        }
+        db.change_profile(
+            2,
+            ProfileChange::BulkCollectionMark {
+                item_ids: vec![weapon.id.clone(), missing.id.clone(), missing.id.clone()],
+                mastered: false,
+            },
+        )
+        .await?;
+        let inventory = db.profile().await?.inventory;
+        assert_eq!(inventory.len(), 2);
+        assert!(inventory.contains(&owned_record));
+        assert!(inventory.contains(&Owned {
+            quantity: 1,
+            ..missing_record
+        }));
+        db.change_profile(
+            3,
+            ProfileChange::BulkCollectionMark {
+                item_ids: vec![weapon.id.clone(), mech.id.clone()],
+                mastered: true,
+            },
+        )
+        .await?;
+        let profile = db.profile().await?;
+        assert_eq!(profile.inventory, inventory);
+        let records = profile.mastery.as_ref().unwrap().records.clone();
+        assert!(records.contains(&MasteryRecord {
+            item_id: weapon.id.clone(),
+            rank: 30,
+            gilded: true
+        }));
+        assert!(records.contains(&MasteryRecord {
+            item_id: mech.id.clone(),
+            rank: 40,
+            gilded: true
+        }));
+        assert!(
+            db.change_profile(
+                4,
+                ProfileChange::BulkCollectionMark {
+                    item_ids: vec![missing.id.clone(), "zz-invalid".into()],
+                    mastered: true
+                }
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            db.change_profile(
+                3,
+                ProfileChange::BulkCollectionMark {
+                    item_ids: vec![missing.id.clone()],
+                    mastered: true
+                }
+            )
+            .await
+            .is_err()
+        );
+        let after = db.profile().await?;
+        assert_eq!(after.revision, 4);
+        assert_eq!(after.inventory, inventory);
+        assert_eq!(after.mastery, profile.mastery);
+        Ok(())
+    }
 }
