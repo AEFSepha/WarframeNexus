@@ -823,7 +823,7 @@ impl Nexus {
             .take(48)
             .enumerate()
         {
-            let label = view.recipes.get(*id).map(|r| r.name.as_str()).unwrap_or(id);
+            let label = crate::planner_ui::planner_item_label(view, id);
             let id = (*id).clone();
             list = list.child(
                 button(t, false)
@@ -1109,11 +1109,7 @@ impl Nexus {
                         && view.recipes.get(&n.id).is_some_and(|r| r.known)
                 }) {
                     let id = next.id.clone();
-                    let label = view
-                        .recipes
-                        .get(&id)
-                        .map(|r| r.name.as_str())
-                        .unwrap_or(&id);
+                    let label = crate::planner_ui::planner_item_label(view, &id);
                     card = card.child(
                         button(t, false)
                             .id(gpui::SharedString::from(format!("goal-next-{}", goal.id)))
