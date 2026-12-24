@@ -15,9 +15,9 @@ pub(crate) fn library_control(theme: nexus_glass::Theme, selected: bool) -> Div 
         .items_center()
         .justify_center()
         .gap_2()
-        .h(px(36.))
+        .h(px(crate::design_ui::CONTROL_HEIGHT))
         .px_3()
-        .rounded(px(8.))
+        .rounded(px(crate::design_ui::CONTROL_RADIUS))
         .cursor_pointer()
         .text_sm()
         .border_1()
@@ -30,8 +30,16 @@ pub(crate) fn library_control(theme: nexus_glass::Theme, selected: bool) -> Div 
         .text_color(rgb(if selected { theme.accent } else { theme.muted }))
         .hover(move |style| {
             style
-                .bg(rgba((theme.foreground << 8) | 0x0c))
-                .text_color(rgb(theme.foreground))
+                .bg(rgba(if selected {
+                    (theme.accent << 8) | 0x24
+                } else {
+                    (theme.foreground << 8) | 0x0c
+                }))
+                .text_color(rgb(if selected {
+                    theme.accent
+                } else {
+                    theme.foreground
+                }))
         })
 }
 

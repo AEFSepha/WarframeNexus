@@ -144,6 +144,7 @@ impl Nexus {
             }
         }
         if self.live.world_error.is_none()
+            && !self.live.world_cached
             && let Some(world) = &self.live.world
             && !world.stale(current, 900)
             && world.data["timestamp"]
