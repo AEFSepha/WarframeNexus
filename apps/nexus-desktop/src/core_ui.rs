@@ -243,6 +243,7 @@ impl Nexus {
                     self.search_now(cx);
 
                     self.profile_load(cx);
+                    self.load_saved_builds(cx);
                 }
                 Event::Progress(text) => {
                     self.core.status = text;

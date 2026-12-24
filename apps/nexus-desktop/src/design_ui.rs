@@ -1,8 +1,11 @@
 //! Local preview design, informed by unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
 //! https://github.com/heydamir/unslop
 use crate::{Nexus, i18n::child as tr};
-use gpui::{Context, Div, div, img, prelude::*, px, rgb, rgba};
+use gpui::{Context, Div, div, prelude::*, px, rgb, rgba};
 use nexus_glass::{THEMES, Theme};
+
+#[path = "home_ui.rs"]
+mod home_ui;
 
 pub(crate) fn panel(t: Theme) -> Div {
     div()
@@ -113,133 +116,6 @@ pub(crate) fn metric(t: Theme, label: &str, value: String) -> Div {
 }
 
 impl Nexus {
-    pub(crate) fn home_view(&self, cx: &mut Context<Self>) -> Div {
-        let t = THEMES[self.theme];
-        let profile = self.profile.view.as_ref().map(|view| &view.profile);
-        let inventory = profile.map(|p| p.inventory.len()).unwrap_or_default();
-        let goals = profile
-            .map(|p| p.goals.iter().filter(|g| g.active && !g.completed).count())
-            .unwrap_or_default();
-        let mut root = page(t)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_5()
-                    .child(img(self.icon.clone()).size(px(64.)).flex_shrink_0())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(heading(
-                                t,
-                                "Арсенал и планы",
-                                "Предметы, реликвии и билды — рядом с твоей коллекцией",
-                            ))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_wrap()
-                                    .gap_2()
-                                    .child(
-                                        primary(t)
-                                            .id("open-encyclopedia")
-                                            .child(tr("Открыть библиотеку"))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.navigate(1, cx);
-                                                this.search_now(cx);
-                                            })),
-                                    )
-                                    .child(
-                                        button(t, false)
-                                            .id("home-sync")
-                                            .child(tr(if self.core.syncing {
-                                                "Обновление…"
-                                            } else {
-                                                "Обновить каталог"
-                                            }))
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| this.sync_catalog(cx)),
-                                            ),
-                                    ),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .grid()
-                    .grid_cols(if self.compact { 2 } else { 4 })
-                    .gap_3()
-                    .child(metric(
-                        t,
-                        "Предметов в каталоге",
-                        self.core.stats.count.to_string(),
-                    ))
-                    .child(metric(t, "Записей в коллекции", inventory.to_string()))
-                    .child(metric(t, "Активных целей", goals.to_string()))
-                    .child(metric(
-                        t,
-                        "Сохранённых билдов",
-                        self.editor.saved.len().to_string(),
-                    )),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(t.muted))
-                    .child(tr(self.startup.status.clone())),
-            )
-            .child(div().text_size(px(18.)).child(tr("Быстрый переход")));
-        let mut links = div().grid().grid_cols(2).gap_3();
-        for (index, title, description) in [
-            (2, "Реликвии", "Награды, цены и смешанный отряд"),
-            (3, "Состояние мира", "Циклы, разломы и события"),
-            (6, "Планировщик", "Цели, ресурсы и кузница"),
-            (8, "Конструктор", "Моды и характеристики снаряжения"),
-        ] {
-            links = links.child(
-                button(t, false)
-                    .id(("home-link", index))
-                    .flex_1()
-                    .min_w(px(220.))
-                    .p_4()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(crate::library_ui::library_icon(crate::ICONS[index]))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .flex_1()
-                            .min_w_0()
-                            .child(tr(title))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(rgb(t.muted))
-                                    .child(tr(description)),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| this.navigate(index, cx))),
-            );
-        }
-        root = root.child(links);
-        if let Some(error) = &self.core.error {
-            root = root.child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(t.accent))
-                    .child(tr(error.clone())),
-            );
-        }
-        root
-    }
-
     pub(crate) fn companion_preview(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         page(t).child(heading(t, "Cephalon", "Локальный помощник с проверяемыми источниками"))
