@@ -1,4 +1,5 @@
 //! Public community build metadata. Publication and modification are distinct.
+pub mod incarnon;
 use crate::catalog::{CatalogItem, aliases, normalize};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

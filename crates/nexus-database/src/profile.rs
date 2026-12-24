@@ -22,6 +22,10 @@ pub enum ProfileChange {
         owned: Owned,
         identity: Identity,
     },
+    RemoveOwned {
+        item_id: String,
+        rank: u32,
+    },
     AddGoal {
         identity: Identity,
     },
@@ -279,6 +283,69 @@ impl Database {
                 );
                 identity(&mut tx, &id).await?;
                 owned(&mut tx, &i).await?;
+            }
+            ProfileChange::RemoveOwned { item_id, rank } => {
+                // Ownership is not mastery. Preserve any XP history inferred from
+                // this item before removing its exact inventory row. An explicit
+                // mastery record always takes precedence and is never overwritten.
+                let before: (i64, bool) = sqlx::query_as("SELECT coalesce(max(rank),0),coalesce(max(mastered),0) FROM inventory WHERE item_id=?")
+                    .bind(&item_id).fetch_one(&mut *tx).await?;
+                ensure!(
+                    sqlx::query("DELETE FROM inventory WHERE item_id=? AND rank=?")
+                        .bind(&item_id)
+                        .bind(i64::from(rank))
+                        .execute(&mut *tx)
+                        .await?
+                        .rows_affected()
+                        == 1,
+                    "Запись коллекции не найдена. Обновите коллекцию."
+                );
+                let manual: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(SELECT 1 FROM mastery_records WHERE item_id=?)",
+                )
+                .bind(&item_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                if !manual
+                    && let Some(row) = sqlx::query("SELECT * FROM items WHERE id=?")
+                        .bind(&item_id)
+                        .fetch_optional(&mut *tx)
+                        .await?
+                {
+                    let active: bool = row.get("active");
+                    let item = crate::decode(row)?;
+                    if let Ok(Some(rule)) =
+                        nexus_domain::mastery::MasteryItem::from_catalog(&item, active)
+                    {
+                        let after: (i64, bool) = sqlx::query_as("SELECT coalesce(max(rank),0),coalesce(max(mastered),0) FROM inventory WHERE item_id=?")
+                            .bind(&item_id).fetch_one(&mut *tx).await?;
+                        let history = |(highest, mastered): (i64, bool)| {
+                            (
+                                if mastered {
+                                    rule.max_rank
+                                } else {
+                                    (highest as u32).min(rule.max_rank)
+                                },
+                                !rule.gilding || mastered,
+                            )
+                        };
+                        let (old_rank, old_gilded) = history(before);
+                        let (new_rank, new_gilded) = history(after);
+                        if old_rank > new_rank || (old_gilded && !new_gilded && old_rank > 0) {
+                            mastery_record(
+                                &mut tx,
+                                &MasteryRecord {
+                                    item_id,
+                                    rank: old_rank,
+                                    gilded: old_gilded,
+                                },
+                            )
+                            .await?;
+                        }
+                    }
+                }
+                // user_items is intentionally kept: goals, history and other ranks
+                // still refer to it. Only inventory ownership was removed.
             }
             ProfileChange::AddGoal { identity: id } => {
                 let count: i64 = sqlx::query_scalar("SELECT count(*) FROM goals")

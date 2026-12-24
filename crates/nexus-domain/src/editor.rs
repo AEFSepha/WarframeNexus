@@ -581,6 +581,11 @@ pub fn focus_tags(item: &CatalogItem, c: &Value) -> Vec<&'static str> {
 }
 pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
     let mut result = Stats::default();
+    if crate::builds::incarnon::enabled(c) {
+        result
+            .warnings
+            .push("Эволюции Инкарнона не участвуют в расчёте характеристик".into());
+    }
     let mut bonuses = BTreeMap::<String, f64>::new();
     let mut order = Vec::<String>::new();
     let mut set_counts = BTreeMap::<String, usize>::new();

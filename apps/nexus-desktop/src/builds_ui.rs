@@ -1,3 +1,4 @@
+mod incarnon_ui;
 use crate::Nexus;
 use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
@@ -36,6 +37,7 @@ pub struct BuildsState {
     pub detail_error: Option<String>,
     pub slug: Option<String>,
     pub variant: usize,
+    pub incarnon_focus: u8,
     pub item_label: Option<String>,
     pub picker_query: String,
     pub picker_generation: u64,
@@ -904,22 +906,8 @@ impl Nexus {
         if let Some(abilities) = variant["helminth"].as_object().filter(|m| !m.is_empty()) {
             root = root.child(self.community_helminth(abilities));
         }
-        if variant["incarnonEnabled"].as_bool() == Some(true) {
-            root = root.child(
-                div()
-                    .text_lg()
-                    .line_height(gpui::px(24.))
-                    .child(tr("Инкарнон")),
-            );
-            if let Some(perks) = variant["incarnonPerks"].as_array() {
-                for (i, p) in perks.iter().enumerate().take(8) {
-                    root = root.child(tr(format!(
-                        "Эволюция {}: {}",
-                        i + 1,
-                        p.as_str().unwrap_or("не выбрана")
-                    )));
-                }
-            }
+        if builds::incarnon::enabled(variant) {
+            root = root.child(self.incarnon_panel(&b.item_id, &b.item_name, variant, false, cx));
         }
         for (key, label) in [
             ("operatorAmp", "Усилитель"),

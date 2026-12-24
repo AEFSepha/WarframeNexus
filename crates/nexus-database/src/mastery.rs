@@ -295,4 +295,147 @@ mod tests {
         assert_eq!(after.mastery, profile.mastery);
         Ok(())
     }
+    #[tokio::test]
+    async fn remove_owned_exact_rank_preserves_mastery_and_other_profile_data() -> Result<()> {
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let item = CatalogItem {
+            id: "weapon".into(),
+            name: "Weapon".into(),
+            name_ru: String::new(),
+            category: "Primary".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: serde_json::json!({"masterable":true,"type":"Rifle"}),
+        };
+        let identity = Identity {
+            id: item.id.clone(),
+            name: item.name.clone(),
+            category: item.category.clone(),
+        };
+        db.replace_catalog(std::slice::from_ref(&item), 1).await?;
+        let lower_rank = Owned {
+            item_id: item.id.clone(),
+            rank: 12,
+            quantity: 3,
+            notes: "keep this other rank".into(),
+            locked: true,
+            build_status: "none".into(),
+            ..Default::default()
+        };
+        let higher_rank = Owned {
+            rank: 30,
+            quantity: 2,
+            mastered: true,
+            notes: "remove only this row".into(),
+            ..lower_rank.clone()
+        };
+        for (rev, record) in [(0, lower_rank.clone()), (1, higher_rank)] {
+            db.change_profile(
+                rev,
+                ProfileChange::Save {
+                    owned: record,
+                    identity: identity.clone(),
+                },
+            )
+            .await?;
+        }
+        db.change_profile(
+            2,
+            ProfileChange::AddGoal {
+                identity: identity.clone(),
+            },
+        )
+        .await?;
+        let before = db.profile().await?;
+        assert_eq!(db.profile_view().await?.mastery.earned, 3000);
+        assert!(
+            db.change_profile(
+                2,
+                ProfileChange::RemoveOwned {
+                    item_id: item.id.clone(),
+                    rank: 30
+                }
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            db.change_profile(
+                3,
+                ProfileChange::RemoveOwned {
+                    item_id: item.id.clone(),
+                    rank: 29
+                }
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(db.profile().await?.revision, 3);
+        db.change_profile(
+            3,
+            ProfileChange::RemoveOwned {
+                item_id: item.id.clone(),
+                rank: 30,
+            },
+        )
+        .await?;
+        let remaining = db.profile().await?;
+        assert_eq!(remaining.inventory, vec![lower_rank]);
+        assert_eq!(remaining.goals, before.goals);
+        assert_eq!(remaining.identities.len(), before.identities.len());
+        assert_eq!(db.item(&item.id).await?.id, item.id);
+        assert_eq!(db.profile_view().await?.mastery.earned, 3000);
+        assert_eq!(
+            remaining.mastery.unwrap().records,
+            vec![MasteryRecord {
+                item_id: item.id.clone(),
+                rank: 30,
+                gilded: true
+            }]
+        );
+        // If a player corrects an erroneous XP entry, removal of ownership must not
+        // replace their explicit correction with an inferred rank.
+        let corrected = MasteryRecord {
+            item_id: item.id.clone(),
+            rank: 5,
+            gilded: true,
+        };
+        db.change_profile(
+            4,
+            ProfileChange::MasteryRecord {
+                identity,
+                record: corrected.clone(),
+            },
+        )
+        .await?;
+        db.change_profile(
+            5,
+            ProfileChange::RemoveOwned {
+                item_id: item.id.clone(),
+                rank: 12,
+            },
+        )
+        .await?;
+        let after = db.profile().await?;
+        assert!(after.inventory.is_empty());
+        assert_eq!(after.goals, before.goals);
+        assert_eq!(after.mastery.unwrap().records, vec![corrected]);
+        assert_eq!(db.profile_view().await?.mastery.earned, 500);
+        // Existing separate reset remains available for mistaken XP marks.
+        db.change_profile(
+            6,
+            ProfileChange::ResetMastery {
+                item_id: item.id.clone(),
+            },
+        )
+        .await?;
+        assert_eq!(db.profile_view().await?.mastery.earned, 0);
+        Ok(())
+    }
 }
