@@ -328,6 +328,7 @@ impl Nexus {
             |this, _, event: &search_input::Changed, cx| {
                 this.mastery.query = event.0.clone();
                 this.mastery.offset = 0;
+                this.mastery.clear_selection();
                 cx.notify();
             },
         ));

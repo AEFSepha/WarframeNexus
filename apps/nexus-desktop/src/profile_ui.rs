@@ -352,7 +352,8 @@ impl Nexus {
             .w_full()
             .when(!self.compact, |el| el.h_full().min_h_0())
             .gap_3()
-            .child(self.profile_header("Коллекция", cx));
+            .child(self.profile_header("Коллекция", cx))
+            .child(self.collection_mastery_summary(cx));
         let toolbar = div()
             .flex()
             .flex_col()
@@ -377,13 +378,6 @@ impl Nexus {
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.open_owned(CREDITS.into(), cx)),
                             ),
-                    )
-                    .child(
-                        button(t, false)
-                            .id("open-mastery")
-                            .text_xs()
-                            .child(tr("Мастерство →"))
-                            .on_click(cx.listener(|this, _, _, cx| this.open_mastery(cx))),
                     ),
             )
             .child(
@@ -397,29 +391,29 @@ impl Nexus {
         if let Some(view) = &self.profile.view {
             root = root.child(
                 div()
-                    .grid()
-                    .grid_cols(3)
+                    .flex()
                     .gap_3()
-                    .child(crate::design_ui::metric(
-                        t,
-                        "Записей в коллекции",
-                        view.profile.inventory.len().to_string(),
-                    ))
-                    .child(crate::design_ui::metric(
-                        t,
-                        "Недостающих предметов",
-                        view.plan.missing.len().to_string(),
-                    ))
-                    .child(crate::design_ui::metric(
-                        t,
-                        "Активных целей",
+                    .flex_wrap()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(tr(format!(
+                        "{}: {}",
+                        crate::i18n::choose("Записей в коллекции", "Inventory records"),
+                        view.profile.inventory.len()
+                    )))
+                    .child(tr(format!(
+                        "Не хватает для целей: {}",
+                        view.plan.missing.len()
+                    )))
+                    .child(tr(format!(
+                        "{}: {}",
+                        crate::i18n::choose("Активных целей", "Active goals"),
                         view.profile
                             .goals
                             .iter()
                             .filter(|g| g.active && !g.completed)
                             .count()
-                            .to_string(),
-                    )),
+                    ))),
             );
             let tokens = normalize(&self.profile.query);
             let records = view

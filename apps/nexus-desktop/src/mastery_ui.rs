@@ -7,7 +7,8 @@ use nexus_domain::{
     catalog::normalize,
     mastery::{MasteryEntry, MasteryRecord, rank_name, threshold},
 };
-use nexus_glass::THEMES;
+use nexus_glass::{THEMES, Theme};
+use std::collections::BTreeSet;
 #[derive(Default)]
 pub struct MasteryState {
     pub open: bool,
@@ -19,6 +20,36 @@ pub struct MasteryState {
     pub editing: Option<MasteryEntry>,
     pub gilded: bool,
     pub settings_open: bool,
+    selected: BTreeSet<String>,
+    pending: Option<(bool, Vec<String>, i64)>,
+}
+impl MasteryState {
+    pub(crate) fn clear_selection(&mut self) {
+        self.selected.clear();
+        self.pending = None;
+    }
+}
+fn label(ru: &str, en: &str) -> String {
+    crate::i18n::choose(ru, en).to_owned()
+}
+fn progress_bar(t: Theme, done: u64, total: u64) -> Div {
+    let ratio = if total == 0 {
+        0.
+    } else {
+        (done as f64 / total as f64).clamp(0., 1.) as f32
+    };
+    div()
+        .h(px(5.))
+        .rounded_full()
+        .bg(gpui::rgba((t.foreground << 8) | 0x14))
+        .overflow_hidden()
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(ratio))
+                .rounded_full()
+                .bg(rgb(t.accent)),
+        )
 }
 fn category(key: &str) -> &str {
     match key {
@@ -32,6 +63,7 @@ fn category(key: &str) -> &str {
 impl Nexus {
     pub(crate) fn open_mastery(&mut self, cx: &mut Context<Self>) {
         self.mastery.open = true;
+        self.mastery.clear_selection();
         let saved = self
             .profile
             .view
@@ -47,6 +79,121 @@ impl Nexus {
         self.section_scroll[5].set_offset(gpui::point(px(0.), px(0.)));
         self.transition += 1;
         cx.notify();
+    }
+    pub(crate) fn collection_mastery_summary(&self, cx: &mut Context<Self>) -> Div {
+        let t = THEMES[self.theme];
+        let mut summary = panel(t).p_3().gap_2();
+        let Some(view) = &self.profile.view else {
+            return summary.child(tr("Загружаем локальный прогресс…"));
+        };
+        let report = &view.mastery;
+        let settings = view.profile.mastery.clone().unwrap_or_default();
+        let mastered = report.entries.iter().filter(|e| e.remaining == 0).count();
+        let active = report.entries.iter().filter(|e| e.item.active).count();
+        let missing = report
+            .entries
+            .iter()
+            .filter(|e| e.item.active && !e.owned)
+            .count();
+        let needs_rank = report
+            .entries
+            .iter()
+            .filter(|e| e.owned && e.remaining > 0)
+            .count();
+        summary = summary.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .flex_wrap()
+                .child(div().text_lg().child(tr("Мастерство")))
+                .child(
+                    button(t, false)
+                        .id("collection-mastery-overview")
+                        .text_xs()
+                        .child(label("Открыть прогресс →", "Open progress →"))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_mastery(cx))),
+                ),
+        );
+        let stat = |heading: String, value: String| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w(px(96.))
+                .child(div().text_xs().text_color(rgb(t.muted)).child(heading))
+                .child(div().text_lg().child(tr(value)))
+        };
+        summary
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .flex_wrap()
+                    .child(stat(
+                        label("Пройденный ранг", "Passed rank"),
+                        rank_name(settings.passed_rank),
+                    ))
+                    .child(stat(
+                        label("Освоено", "Mastered"),
+                        format!("{mastered} / {}", report.entries.len()),
+                    ))
+                    .child(stat(
+                        label("XP в наличии", "XP on owned gear"),
+                        report.owned_remaining.to_string(),
+                    ))
+                    .child(
+                        button(t, false)
+                            .id("collection-missing-gear")
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .text_xs()
+                            .child(label("Не в коллекции →", "Not in collection →"))
+                            .child(div().text_lg().child(format!("{missing} / {active}")))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_mastery(cx);
+                                this.mastery.filter = 5;
+                                this.mastery.category.clear();
+                                this.mastery.offset = 0;
+                                this.mastery.only_mr = false;
+                                this.mastery.query.clear();
+                                this.mastery_query
+                                    .update(cx, |input, cx| input.set_text(String::new(), cx));
+                            })),
+                    )
+                    .child(
+                        button(t, false)
+                            .id("collection-own-rank")
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .text_xs()
+                            .child(label("Можно докачать →", "Can rank up →"))
+                            .child(div().text_lg().child(needs_rank.to_string()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_mastery(cx);
+                                this.mastery.filter = 1;
+                                this.mastery.category.clear();
+                                this.mastery.offset = 0;
+                                this.mastery.only_mr = false;
+                                this.mastery.query.clear();
+                                this.mastery_query
+                                    .update(cx, |input, cx| input.set_text(String::new(), cx));
+                            })),
+                    ),
+            )
+            .child(progress_bar(t, report.earned, report.maximum))
+            .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                "{} / {} XP · {}",
+                report.earned,
+                report.maximum,
+                label(
+                    "ручной учёт поддержанного каталога",
+                    "manual ledger for supported catalog"
+                )
+            )))
     }
     fn edit_mastery(&mut self, entry: MasteryEntry, cx: &mut Context<Self>) {
         self.mastery_fields[2].update(cx, |v, cx| v.set_text(entry.rank.to_string(), cx));
@@ -113,6 +260,7 @@ impl Nexus {
                         .child(tr("← Коллекция"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.mastery.open = false;
+                            this.mastery.clear_selection();
                             this.section_scroll[5].set_offset(gpui::point(px(0.), px(0.)));
                             this.transition += 1;
                             cx.notify();
@@ -159,18 +307,37 @@ impl Nexus {
         let total = report.earned + settings.extra_xp;
         let mastered = report.entries.iter().filter(|e| e.remaining == 0).count();
         let next = threshold(settings.passed_rank + 1);
-        root=root.child(div().text_lg().line_height(gpui::px(24.)).text_color(rgb(t.accent)).child(tr(format!("Учтено {} XP · освоено {} / {}",report.earned,mastered,report.entries.len()))))
-            .child(tr(format!("Потенциал каталога: {} XP · осталось {} XP · в наличии ещё {} XP",report.maximum,report.maximum-report.earned,report.owned_remaining)))
-            .child(tr(format!("Пройденный {} · XP вне каталога {} · всего учтено {}",rank_name(settings.passed_rank),settings.extra_xp,total)))
-            .child(tr(if total>=next {format!("По учтённому XP порог {} достигнут. Испытание и условия нужно пройти в игре.",rank_name(settings.passed_rank+1))}else{format!("До порога {}: {} XP (порог {}).",rank_name(settings.passed_rank+1),next-total,next)}))
-            .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Ручной учёт, не профиль аккаунта. Один предмет учитывается один раз по высшему рангу, независимо от копий, продажи и Формы. «Освоен» подтверждает полный XP, включая золочение. Частичный ранг модульного снаряжения требует подтверждения в истории XP.")))
-            .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Каталог неполон: карта, Интринсики, Плексус и отсутствующее снаряжение автоматически не считаются. Их XP можно внести отдельно, без уже учтённых предметов. Доступность миссий, эксклюзивов и обход MR не проверена.")))
-            .child(button(t,self.mastery.settings_open).id("mastery-settings").text_xs().child(tr("Настройки пройденного MR и дополнительного XP")).on_click(cx.listener(|this,_,_,cx|{this.mastery.settings_open= !this.mastery.settings_open;cx.notify();})));
+        let next_hint = if total >= next {
+            tr(format!(
+                "По учтённому XP порог {} достигнут. Испытание и условия нужно пройти в игре.",
+                rank_name(settings.passed_rank + 1)
+            ))
+        } else {
+            tr(format!(
+                "До порога {}: {} XP (порог {}).",
+                rank_name(settings.passed_rank + 1),
+                next - total,
+                next
+            ))
+        };
+        root = root.child(panel(t).p_3().gap_2()
+            .child(div().flex().flex_wrap().justify_between().items_center().gap_2()
+                .child(div().text_lg().child(tr(format!("Учтено {} XP · освоено {} / {}",report.earned,mastered,report.entries.len()))))
+                .child(button(t,self.mastery.settings_open).id("mastery-settings").text_xs()
+                    .child(label("Настройки MR и XP", "MR & XP settings"))
+                    .on_click(cx.listener(|this,_,_,cx|{this.mastery.settings_open= !this.mastery.settings_open;cx.notify();}))))
+            .child(progress_bar(t, report.earned, report.maximum))
+            .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!("Потенциал каталога: {} XP · осталось {} XP · в наличии ещё {} XP",report.maximum,report.maximum-report.earned,report.owned_remaining))))
+            .child(div().text_sm().child(tr(format!("Пройденный {} · XP вне каталога {} · всего учтено {}",rank_name(settings.passed_rank),settings.extra_xp,total))))
+            .child(div().text_xs().text_color(rgb(t.muted)).child(next_hint))
+            .child(div().text_xs().text_color(rgb(t.muted)).child(label("Ручной локальный учёт, не профиль аккаунта. Каталог неполон; дополнительные XP указываются отдельно.", "Manual local ledger, not the game account. Catalog coverage is incomplete; extra XP is recorded separately."))));
         if self.mastery.settings_open {
             root = root.child(
                 panel(t)
                     .p_3()
                     .gap_2()
+                    .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Ручной учёт, не профиль аккаунта. Один предмет учитывается один раз по высшему рангу, независимо от копий, продажи и Формы. «Освоен» подтверждает полный XP, включая золочение. Частичный ранг модульного снаряжения требует подтверждения в истории XP.")))
+                    .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Каталог неполон: карта, Интринсики, Плексус и отсутствующее снаряжение автоматически не считаются. Их XP можно внести отдельно, без уже учтённых предметов. Доступность миссий, эксклюзивов и обход MR не проверена.")))
                     .child(tr("Пройденный MR (31 = Легендарный 1)"))
                     .child(
                         div()
@@ -210,21 +377,39 @@ impl Nexus {
                             .join("; ")
                     ))));
         }
-        let mut categories = div().flex().gap_2().flex_wrap();
+        let mut categories = div()
+            .grid()
+            .grid_cols(if self.compact { 2 } else { 4 })
+            .gap_2();
         for (key, c) in &report.categories {
             let key = key.clone();
             categories = categories.child(
                 button(t, self.mastery.category == key)
                     .id(gpui::SharedString::from(format!("mastery-category-{key}")))
-                    .text_xs()
-                    .child(tr(format!(
-                        "{} · {}/{} · {}/{} XP",
-                        category(&key),
-                        c.mastered,
-                        c.total,
-                        c.earned,
-                        c.maximum
-                    )))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .line_clamp(1)
+                                    .child(tr(category(&key).to_owned())),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(t.muted))
+                                    .child(format!("{}/{}", c.mastered, c.total)),
+                            ),
+                    )
+                    .child(progress_bar(t, c.mastered as u64, c.total as u64))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.mastery.category = if this.mastery.category == key {
                             String::new()
@@ -232,17 +417,26 @@ impl Nexus {
                             key.clone()
                         };
                         this.mastery.offset = 0;
+                        this.mastery.clear_selection();
                         cx.notify();
                     })),
             );
         }
-        root = root.child(tr(categories)).child(
-            div()
-                .border_1()
-                .border_color(gpui::rgba(t.border))
-                .rounded_lg()
-                .child(tr(self.mastery_query.clone())),
-        );
+        root = root
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(t.muted))
+                    .child(label("Прогресс по категориям", "Category progress")),
+            )
+            .child(categories)
+            .child(
+                div()
+                    .border_1()
+                    .border_color(gpui::rgba(t.border))
+                    .rounded_lg()
+                    .child(tr(self.mastery_query.clone())),
+            );
         let mut filters = div().flex().gap_2().flex_wrap();
         for (i, label) in [
             "Неосвоенные",
@@ -250,6 +444,7 @@ impl Nexus {
             "Освоенные",
             "Все",
             "Есть рецепт в базе",
+            crate::i18n::choose("Не в коллекции", "Not in collection"),
         ]
         .into_iter()
         .enumerate()
@@ -262,6 +457,7 @@ impl Nexus {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.mastery.filter = i;
                         this.mastery.offset = 0;
+                        this.mastery.clear_selection();
                         cx.notify();
                     })),
             );
@@ -274,6 +470,7 @@ impl Nexus {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.mastery.only_mr = !this.mastery.only_mr;
                     this.mastery.offset = 0;
+                    this.mastery.clear_selection();
                     cx.notify();
                 })),
         );
@@ -283,11 +480,7 @@ impl Nexus {
             .entries
             .iter()
             .filter(|e| {
-                let text = normalize(&format!(
-                    "{} {}",
-                    crate::i18n::choose(&e.item.identity.name, &e.item.name_en),
-                    e.item.name_en
-                ));
+                let text = normalize(&format!("{} {}", e.item.identity.name, e.item.name_en));
                 (self.mastery.category.is_empty() || self.mastery.category == e.item.category)
                     && (!self.mastery.only_mr || e.item.required_mr <= settings.passed_rank)
                     && query.split_whitespace().all(|word| text.contains(word))
@@ -296,6 +489,7 @@ impl Nexus {
                         1 => e.owned && e.remaining > 0,
                         2 => e.remaining == 0,
                         4 => e.item.recipe && e.remaining > 0,
+                        5 => e.item.active && !e.owned,
                         _ => true,
                     }
             })
@@ -311,6 +505,7 @@ impl Nexus {
                     .child(button(t, false).id("mastery-prev").child(tr("←")).on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.mastery.offset = offset.saturating_sub(24);
+                            this.mastery.clear_selection();
                             cx.notify();
                         }),
                     ))
@@ -322,14 +517,96 @@ impl Nexus {
                     )))
                     .child(button(t, false).id("mastery-next").child(tr("→")).on_click(
                         cx.listener(move |this, _, _, cx| {
-                            if this.mastery.offset + 24 < count {
-                                this.mastery.offset += 24;
+                            if offset + 24 < count {
+                                this.mastery.offset = offset + 24;
+                                this.mastery.clear_selection();
                                 cx.notify();
                             }
                         }),
                     )),
             );
-        for (index, e) in entries.into_iter().skip(offset).take(24).enumerate() {
+        let current_page = entries
+            .into_iter()
+            .skip(offset)
+            .take(24)
+            .collect::<Vec<_>>();
+        let selection = current_page
+            .iter()
+            .filter(|e| e.item.active)
+            .map(|e| e.item.identity.id.clone())
+            .collect::<Vec<_>>();
+        let selected = current_page
+            .iter()
+            .filter(|e| e.item.active && self.mastery.selected.contains(&e.item.identity.id))
+            .count();
+        let owned_ids =
+            current_page
+                .iter()
+                .filter(|e| {
+                    e.item.active
+                        && !e.owned
+                        && self.mastery.selected.contains(&e.item.identity.id)
+                        && !view.profile.inventory.iter().any(|i| {
+                            i.item_id == e.item.identity.id && i.build_status == "building"
+                        })
+                })
+                .map(|e| e.item.identity.id.clone())
+                .collect::<Vec<_>>();
+        let mastered_ids = current_page
+            .iter()
+            .filter(|e| {
+                e.item.active
+                    && e.remaining > 0
+                    && self.mastery.selected.contains(&e.item.identity.id)
+            })
+            .map(|e| e.item.identity.id.clone())
+            .collect::<Vec<_>>();
+        let rev = view.profile.revision;
+        if !selection.is_empty() {
+            let select_label = if selected == selection.len() {
+                label("Снять выбор", "Clear selection")
+            } else {
+                label("Выбрать страницу", "Select page")
+            };
+            let clear = selected == selection.len();
+            let owned_n = owned_ids.len();
+            let mastered_n = mastered_ids.len();
+            root = root.child(panel(t).p_3().gap_2().child(div().flex().items_center().gap_2().flex_wrap()
+                .child(button(t, false).id("mastery-select-page").text_xs().child(select_label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.mastery.clear_selection();
+                        if !clear { this.mastery.selected.extend(selection.iter().cloned()); }
+                        cx.notify();
+                    })))
+                .child(div().text_xs().text_color(rgb(t.muted)).child(format!("{}: {selected}", label("Выбрано", "Selected"))))
+                .when(owned_n > 0 && !self.profile.busy, |r| r.child(button(t, false).id("mastery-select-owned").text_xs()
+                    .child(format!("{} ({owned_n})", label("Отметить наличие", "Mark owned")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.mastery.pending = Some((false, owned_ids.clone(), rev)); cx.notify();
+                    }))))
+                .when(mastered_n > 0 && !self.profile.busy, |r| r.child(button(t, false).id("mastery-select-mastered").text_xs()
+                    .child(format!("{} ({mastered_n})", label("Отметить освоение", "Mark mastered")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.mastery.pending = Some((true, mastered_ids.clone(), rev)); cx.notify();
+                    })))))
+                .when_some(self.mastery.pending.as_ref(), |p, (mastered, ids, revision)| {
+                    let n = ids.len(); let mastered = *mastered; let ids = ids.clone(); let revision = *revision;
+                    p.child(div().flex().flex_col().gap_2()
+                        .child(div().text_sm().text_color(rgb(t.accent)).child(format!("{}: {n}", if mastered { label("Подтверди полный ранг (включая золочение)", "Confirm max rank (including gilding)") } else { label("Подтверди наличие по одной копии", "Confirm ownership of one copy each") })))
+                        .child(div().text_xs().text_color(rgb(t.muted)).child(if mastered { label("Изменится только история XP: запасы не изменятся.", "Only XP history changes; inventory is unchanged.") } else { label("Добавится только отсутствующее снаряжение; освоение и существующие записи сохраняются.", "Only missing gear is added; mastery and existing records stay intact.") }))
+                        .child(div().flex().gap_2().flex_wrap()
+                            .child(button(t,true).id("mastery-confirm-bulk").text_xs().child(label("Подтвердить", "Confirm"))
+                                .on_click(cx.listener(move |this,_,_,cx| {
+                                    if !this.profile.busy && this.profile.view.as_ref().is_some_and(|v| v.profile.revision == revision) {
+                                        this.mastery.clear_selection();
+                                        this.profile_change(ProfileChange::BulkCollectionMark { item_ids: ids.clone(), mastered }, cx);
+                                    } else { this.mastery.clear_selection(); cx.notify(); }
+                                })))
+                            .child(button(t,false).id("mastery-cancel-bulk").text_xs().child(label("Отмена", "Cancel"))
+                                .on_click(cx.listener(|this,_,_,cx| { this.mastery.pending=None; cx.notify(); })))))
+                }));
+        }
+        for (index, e) in current_page.into_iter().enumerate() {
             let item = e.item.identity.clone();
             let owned = item.id.clone();
             let detail = item.id.clone();
@@ -340,15 +617,39 @@ impl Nexus {
                     .gap_2()
                     .child(
                         div()
-                            .text_lg()
-                            .line_height(gpui::px(24.))
-                            .text_color(rgb(t.accent))
-                            .child(tr(crate::i18n::choose(
-                                &e.item.identity.name,
-                                &e.item.name_en,
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div().flex_1().min_w_0().text_sm().line_clamp(2).child(tr(
+                                    crate::i18n::choose(&e.item.identity.name, &e.item.name_en)
+                                        .to_owned(),
+                                )),
                             )
-                            .to_owned())),
+                            .when(e.item.active, |r| {
+                                let id = e.item.identity.id.clone();
+                                let selected = self.mastery.selected.contains(&id);
+                                r.child(
+                                    button(t, selected)
+                                        .id(("mastery-select", index))
+                                        .text_xs()
+                                        .child(if selected {
+                                            label("Выбрано", "Selected")
+                                        } else {
+                                            label("Выбрать", "Select")
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.mastery.pending = None;
+                                            if !this.mastery.selected.remove(&id) {
+                                                this.mastery.selected.insert(id.clone());
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                            }),
                     )
+                    .child(progress_bar(t, e.earned, e.earned + e.remaining))
                     .child(tr(format!(
                         "{} · ранг {}/{} · XP {}/{} · осталось {} · MR {}{}{}",
                         category(&e.item.category),
@@ -398,6 +699,7 @@ impl Nexus {
                                     .child(tr("В коллекцию →"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.mastery.open = false;
+                                        this.mastery.clear_selection();
                                         this.open_owned(owned.clone(), cx);
                                     })),
                             )
@@ -411,7 +713,7 @@ impl Nexus {
                                     })),
                             )
                             .child(
-                                button(t, true)
+                                button(t, false)
                                     .id(("mastery-record", index))
                                     .text_xs()
                                     .child(tr("История XP"))

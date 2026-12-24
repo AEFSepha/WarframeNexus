@@ -31,6 +31,10 @@ pub enum ProfileChange {
         identity: Identity,
         record: MasteryRecord,
     },
+    BulkCollectionMark {
+        item_ids: Vec<String>,
+        mastered: bool,
+    },
     ResetMastery {
         item_id: String,
     },
@@ -186,6 +190,62 @@ impl Database {
                 ensure!(id.id == record.item_id, "Неверный предмет мастерства");
                 identity(&mut tx, &id).await?;
                 mastery_record(&mut tx, &record).await?;
+            }
+            ProfileChange::BulkCollectionMark { item_ids, mastered } => {
+                // A finite, explicitly selected batch; one revision/transaction. Resolve
+                // both rank caps and stable identities from the active game catalog.
+                let ids: BTreeSet<_> = item_ids.into_iter().collect();
+                ensure!(
+                    !ids.is_empty() && ids.len() <= 24,
+                    "Выберите от 1 до 24 предметов"
+                );
+                for id in ids {
+                    let row = sqlx::query("SELECT * FROM items WHERE id=? AND active=1")
+                        .bind(&id)
+                        .fetch_optional(&mut *tx)
+                        .await?
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("Предмет отсутствует в активном каталоге: {id}")
+                        })?;
+                    let item = crate::decode(row)?;
+                    let rule = nexus_domain::mastery::MasteryItem::from_catalog(&item, true)
+                        .map_err(anyhow::Error::msg)?
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("Предмет не учитывается в мастерстве: {id}")
+                        })?;
+                    // Do not overwrite an existing user's identity/notes or unrelated rows.
+                    sqlx::query("INSERT OR IGNORE INTO user_items(id,name,category) VALUES(?,?,?)")
+                        .bind(&id)
+                        .bind(&rule.identity.name)
+                        .bind(&rule.identity.category)
+                        .execute(&mut *tx)
+                        .await?;
+                    if mastered {
+                        // Explicitly confirmed full XP, including gilding where applicable.
+                        // Never lower an existing historical rank or imply ownership.
+                        sqlx::query("INSERT INTO mastery_records(item_id,rank,gilded) VALUES(?,?,1) ON CONFLICT(item_id) DO UPDATE SET rank=max(mastery_records.rank,excluded.rank),gilded=1")
+                            .bind(&id)
+                            .bind(i64::from(rule.max_rank))
+                            .execute(&mut *tx)
+                            .await?;
+                    } else {
+                        let already_owned: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM inventory WHERE item_id=? AND quantity>0 AND build_status!='building')")
+                            .bind(&id)
+                            .fetch_one(&mut *tx)
+                            .await?;
+                        if !already_owned {
+                            let building: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM inventory WHERE item_id=? AND build_status='building')")
+                                .bind(&id)
+                                .fetch_one(&mut *tx)
+                                .await?;
+                            ensure!(!building, "Предмет уже отмечен в изготовлении: {id}");
+                            sqlx::query("INSERT INTO inventory(item_id,rank,quantity,mastered,locked,blueprint,build_status,notes) VALUES(?,0,1,0,0,0,'none','') ON CONFLICT(item_id,rank) DO UPDATE SET quantity=max(inventory.quantity,1)")
+                                .bind(&id)
+                                .execute(&mut *tx)
+                                .await?;
+                        }
+                    }
+                }
             }
             ProfileChange::ResetMastery { item_id } => {
                 sqlx::query("DELETE FROM mastery_records WHERE item_id=?")
