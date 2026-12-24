@@ -325,7 +325,12 @@ impl Nexus {
             .when(grid, |el| el.w_full().h(px(128.)))
             .when(!grid, |el| el.size(px(56.)).flex_shrink_0())
             .bg(rgba(0));
-        if let Some(path) = self.core.thumbnails.get(&item.id) {
+        if let Some(path) = self
+            .core
+            .small_thumbnails
+            .get(&item.id)
+            .or_else(|| self.core.thumbnails.get(&item.id))
+        {
             visual = visual.child(
                 img(path.clone())
                     .w_full()

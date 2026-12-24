@@ -105,6 +105,7 @@ pub enum Event {
     Image {
         id: String,
         path: PathBuf,
+        thumbnail: Option<PathBuf>,
     },
     Error {
         operation: &'static str,
@@ -564,8 +565,11 @@ pub fn start_with_language(
                                             if let Some(name) = image {
                                                 match cache_image(&http, &dir, &name).await {
                                                     Ok(path) => {
-                                                        let _ =
-                                                            events.send(Event::Image { id, path });
+                                                        let _ = events.send(Event::Image {
+                                                            id,
+                                                            path,
+                                                            thumbnail: None,
+                                                        });
                                                     }
                                                     Err(e) => {
                                                         let _ = events.send(Event::Error {
