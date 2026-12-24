@@ -10,6 +10,67 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const NODE_LABEL_SOURCE: &str = "WFCD worldstate-data · 2026-12-21";
 pub const NODE_LABEL_REVISION: &str = "80675d208f81e33e1c8360c0d6825ea6ed91dedd";
 
+/// The official Steel Path launch rules define +100 for standard missions,
+/// +50 for Archwing. Unknown/special variants are intentionally not inferred.
+/// Source: https://www.warframe.com/en/patch-notes/pc/28-1-0
+pub fn steel_path_levels(node: &ChartNode) -> Option<(u32, u32)> {
+    // Update 45 explicitly confirms these Tau nodes' normal and Steel Path range.
+    // https://www.warframe.com/en/patch-notes/pc/45-0-0
+    if node.id.starts_with("TauNode")
+        && matches!(node.region_en.as_str(), "Fornax" | "Perita")
+        && node.min_level == Some(70)
+        && node.max_level == Some(75)
+    {
+        return Some((170, 175));
+    }
+    if !(node.id.starts_with("SolNode") || node.id.starts_with("ClanNode")) {
+        return None;
+    }
+    let mode = node.mission_en.as_deref()?;
+    let delta = match mode {
+        "Sabotage (Archwing)"
+        | "Extermination (Archwing)"
+        | "Mobile Defense (Archwing)"
+        | "Pursuit (Archwing)"
+        | "Interception (Archwing)"
+        | "Rush (Archwing)" => 50,
+        "Extermination"
+        | "Defense"
+        | "Survival"
+        | "Mobile Defense"
+        | "Spy"
+        | "Assassination"
+        | "Sabotage"
+        | "Capture"
+        | "Rescue"
+        | "Interception"
+        | "Disruption"
+        | "Dark Sector Survival"
+        | "Dark Sector Defense"
+        | "Excavation"
+        | "Hijack"
+        | "Dark Sector Excavation"
+        | "Dark Sector Defection"
+        | "Hive Sabotage"
+        | "Infested Salvage"
+        | "Hive"
+        | "Orokin Sabotage"
+        | "Assault" => 100,
+        _ => return None,
+    };
+    if matches!(
+        node.region_en.as_str(),
+        "Duviri" | "Höllvania" | "Zariman" | "Dark Refractory, Deimos"
+    ) {
+        return None;
+    }
+    let (min, max) = node.min_level.zip(node.max_level)?;
+    if min == 0 || max < min {
+        return None;
+    }
+    Some((min.checked_add(delta)?, max.checked_add(delta)?))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RegionGroup {
     #[default]
@@ -83,6 +144,72 @@ pub struct ChartData {
     pub resources: Vec<ChartResource>,
     pub catalog_at: Option<i64>,
     pub drop_table_at: Option<i64>,
+    /// Original mission roll rows grouped by exact chart node, not a per-run probability.
+    pub mission_rewards: BTreeMap<String, Vec<ChartMissionReward>>,
+    pub mission_table_at: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChartMissionReward {
+    pub row: crate::farm::RewardRow,
+    pub catalog_id: Option<String>,
+    pub localized_name: Option<String>,
+}
+
+/// Resolve only exact region/node combinations and optional exact unique reward names.
+/// Source rows retain all qualifiers and ordinals even if a catalogue item cannot be linked.
+pub fn chart_mission_rewards(
+    nodes: &[ChartNode],
+    index: &crate::farm::Index,
+    labels: &BTreeMap<String, Option<(String, String)>>,
+) -> BTreeMap<String, Vec<ChartMissionReward>> {
+    let mut result = BTreeMap::<String, Vec<ChartMissionReward>>::new();
+    for (name, rows) in index {
+        let label = labels.get(name).and_then(Option::as_ref);
+        for row in rows {
+            let raw_node = if row.node.mode == "Caches" {
+                row.node
+                    .node
+                    .strip_suffix(" (Caches)")
+                    .unwrap_or(&row.node.node)
+            } else {
+                &row.node.node
+            };
+            let Some(node) = resolve_node(nodes, &row.node.area, raw_node) else {
+                continue;
+            };
+            if row.node.mode == "Conclave" {
+                continue;
+            }
+            result
+                .entry(node.id.clone())
+                .or_default()
+                .push(ChartMissionReward {
+                    row: row.clone(),
+                    catalog_id: label.map(|(id, _)| id.clone()),
+                    localized_name: label.map(|(_, ru)| ru.clone()).filter(|ru| !ru.is_empty()),
+                });
+        }
+    }
+    for rows in result.values_mut() {
+        rows.sort_by(|a, b| {
+            (
+                &a.row.node.mode,
+                a.row.node.event,
+                &a.row.rotation,
+                a.row.ordinal,
+                &a.row.raw_reward,
+            )
+                .cmp(&(
+                    &b.row.node.mode,
+                    b.row.node.event,
+                    &b.row.rotation,
+                    b.row.ordinal,
+                    &b.row.raw_reward,
+                ))
+        });
+    }
+    result
 }
 
 fn dictionary() -> &'static Value {
@@ -143,6 +270,23 @@ pub fn chart_nodes(items: &[CatalogItem]) -> Vec<ChartNode> {
                     .is_some_and(|area| canonical_area(area) == canonical_area(&region_en))
         });
         let labelled = |key: &str| verified.then(|| text(&dictionary_entry[key])).flatten();
+        // Update 45 mission descriptions verify these exact current Tau names/IDs.
+        let tau_mission = match (item.id.as_str(), region_en.as_str(), item.name.as_str()) {
+            ("TauNode102", "Fornax", "Assassination") | ("TauNode153", "Perita", "Garnet") => {
+                Some("Assassination")
+            }
+            ("TauNode104", "Fornax", "Void Cascade") => Some("Void Cascade"),
+            ("TauNode112", "Fornax", "Mayhem") => Some("Mayhem"),
+            ("TauNode120", "Fornax", "Racket") => Some("Racket"),
+            ("TauNode122", "Fornax", "Spy") => Some("Spy"),
+            ("TauNode124", "Fornax", "Survival") => Some("Survival"),
+            ("TauNode151", "Perita", "Olivine") => Some("Extermination"),
+            ("TauNode152", "Perita", "Ooid") => Some("Sandstorm Survival"),
+            ("TauNode154", "Perita", "Silica") => Some("Engineer Defense"),
+            ("TauNode155", "Perita", "Coral") => Some("Harvest"),
+            ("TauNode156", "Perita", "Basalt") => Some("Convoy"),
+            _ => None,
+        };
         let min_level = u32_field(&item.data["minEnemyLevel"]);
         let max_level = u32_field(&item.data["maxEnemyLevel"]);
         let (min_level, max_level) = match (min_level, max_level) {
@@ -156,7 +300,7 @@ pub fn chart_nodes(items: &[CatalogItem]) -> Vec<ChartNode> {
             region_en,
             name: item.name.clone(),
             name_ru: item.name_ru.clone(),
-            mission_en: labelled("mission_en"),
+            mission_en: labelled("mission_en").or_else(|| tau_mission.map(str::to_owned)),
             mission_ru: labelled("mission_ru"),
             faction_en: labelled("faction_en"),
             faction_ru: labelled("faction_ru"),
@@ -418,6 +562,8 @@ impl ChartData {
             resources,
             catalog_at,
             drop_table_at: cache.map(|(_, at)| at),
+            mission_rewards: BTreeMap::new(),
+            mission_table_at: None,
         }
     }
 }
@@ -485,6 +631,46 @@ mod tests {
                 .unwrap()
                 .faction_en
                 .is_none()
+        );
+    }
+    #[test]
+    fn steel_levels_distinguish_regular_archwing_and_unknown() {
+        let mut n = chart_nodes(&[node("SolNode15", "Pacific", "Earth", 2)]).remove(0);
+        assert_eq!(steel_path_levels(&n), Some((103, 106)));
+        n.mission_en = Some("Rush (Archwing)".into());
+        assert_eq!(steel_path_levels(&n), Some((53, 56)));
+        n.mission_en = Some("Free Roam".into());
+        assert_eq!(steel_path_levels(&n), None);
+        n.mission_en = None;
+        assert_eq!(steel_path_levels(&n), None);
+        n.mission_en = Some("Rescue".into());
+        n.region_en = "Duviri".into();
+        assert_eq!(steel_path_levels(&n), None);
+        n.id = "TauNode151".into();
+        n.region_en = "Perita".into();
+        n.min_level = Some(70);
+        n.max_level = Some(75);
+        assert_eq!(steel_path_levels(&n), Some((170, 175)));
+    }
+    #[test]
+    fn mission_rewards_preserve_rolls_and_exact_node_identity() {
+        let nodes = chart_nodes(&[node("SolNode15", "Pacific", "Earth", 2)]);
+        let index = crate::farm::parse(&json!({"missionRewards":{"Earth":{"Pacific":{"gameMode":"Rescue","isEvent":false,"rewards":{"A":[{"itemName":"2X Neurodes","chance":10.}],"B":[{"itemName":"2X Neurodes","chance":20.}]}},"Pacific (Caches)":{"gameMode":"Caches","isEvent":false,"rewards":{"C":[{"itemName":"Neurodes","chance":15.}]}}},"Mars":{"Pacific":{"gameMode":"Rescue","isEvent":false,"rewards":[{"itemName":"Neurodes","chance":80.}]}}}})).unwrap();
+        let labels = BTreeMap::from([(
+            "neurodes".into(),
+            Some(("neurode-id".into(), "Нейроды".into())),
+        )]);
+        let rewards = chart_mission_rewards(&nodes, &index, &labels);
+        let rows = &rewards["SolNode15"];
+        assert_eq!(rows.len(), 3);
+        assert!(
+            rows.iter()
+                .all(|r| r.catalog_id.as_deref() == Some("neurode-id"))
+        );
+        assert_eq!(rows.iter().filter(|r| r.row.quantity == Some(2)).count(), 2);
+        assert!(
+            rows.iter()
+                .any(|r| r.row.rotation.as_deref() == Some("C") && r.row.chance == Some(15.))
         );
     }
     #[test]

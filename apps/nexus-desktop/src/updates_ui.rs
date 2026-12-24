@@ -280,6 +280,12 @@ impl Nexus {
                     .join(format!("before-update-{}-{stamp}", updates::CURRENT));
                 std::fs::create_dir_all(&backup)?;
                 std::fs::copy(prefs, backup.join("preferences.json"))?;
+                for name in ["star-chart-access.json", "saved-farm-routes.json"] {
+                    let source = data.join(name);
+                    if source.is_file() {
+                        std::fs::copy(source, backup.join(name))?;
+                    }
+                }
                 let (tx, rx) = mpsc::channel();
                 self.core
                     .commands
