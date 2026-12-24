@@ -3,9 +3,27 @@ use crate::{Refinement, catalog::CatalogItem};
 pub struct Reward {
     pub id: String,
     pub name: String,
+    pub name_ru: Option<String>,
+    /// Presentation-only catalogue image alias; never use for collection or chance calculations.
+    pub art_id: Option<String>,
     pub chance: f64,
     pub rarity: String,
     pub market_id: Option<String>,
+}
+impl Reward {
+    pub fn display_name(&self, english: bool) -> String {
+        if english {
+            self.name.clone()
+        } else {
+            self.name_ru
+                .clone()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("{} (ориг.)", self.name))
+        }
+    }
+    pub fn image_id(&self) -> &str {
+        self.art_id.as_deref().unwrap_or(&self.id)
+    }
 }
 pub fn family_name(name: &str) -> Option<&str> {
     Refinement::ALL
@@ -35,6 +53,8 @@ pub fn rewards(item: &CatalogItem) -> Result<Vec<Reward>, &'static str> {
                 .as_str()
                 .map(str::to_owned),
             name: r["item"]["name"].as_str().unwrap_or(id).into(),
+            name_ru: r["item"]["_nameRu"].as_str().map(str::to_owned),
+            art_id: r["item"]["_artId"].as_str().map(str::to_owned),
             chance,
             rarity: r["rarity"].as_str().unwrap_or_default().into(),
         });

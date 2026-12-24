@@ -864,12 +864,10 @@ impl Nexus {
                         .map(|n| n.to_string())
                         .unwrap_or_else(|| "Недостижимо".into());
                     calc = calc
-                        .child(
-                            div()
-                                .text_lg()
-                                .line_height(gpui::px(24.))
-                                .child(tr(format!("Цель: {}", target.name))),
-                        )
+                        .child(div().text_lg().line_height(gpui::px(24.)).child(tr(format!(
+                            "Цель: {}",
+                            target.display_name(crate::i18n::is_english())
+                        ))))
                         .child(
                             div()
                                 .text_2xl()
@@ -971,14 +969,14 @@ impl Nexus {
                     reward_view = reward_view.child(
                         div().text_sm().text_color(rgb(t.accent)).child(tr(format!(
                             "Самая дорогая по Market: {} · {price:.2} пл. за награду",
-                            reward.name
+                            reward.display_name(crate::i18n::is_english())
                         ))),
                     );
                 }
                 if let Some((id, price)) = &best_sale
                     && let Some(reward) = squad_rewards.iter().find(|r| &r.id == id)
                 {
-                    reward_view = reward_view.child(panel(t).p_3().gap_1().child(div().text_color(rgb(t.accent)).child(tr(format!("К продаже среди дубликатов: {} · {price:.2} пл.", reward.name)))).child(div().text_xs().child(tr("Сравнение одной новой награды: уже есть в коллекции, нет нехватки по рассчитанным целям и блокировки. Это цена ордеров выбранного метода, продажа не гарантирована."))));
+                    reward_view = reward_view.child(panel(t).p_3().gap_1().child(div().text_color(rgb(t.accent)).child(tr(format!("К продаже среди дубликатов: {} · {price:.2} пл.", reward.display_name(crate::i18n::is_english()))))).child(div().text_xs().child(tr("Сравнение одной новой награды: уже есть в коллекции, нет нехватки по рассчитанным целям и блокировки. Это цена ордеров выбранного метода, продажа не гарантирована."))));
                 }
                 reward_view = reward_view.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Коллекция учитывается по ручному локальному учёту. Нехватка включает детали для активных целей, в том числе ещё не собранные компоненты. Запасы, отложенные для целей, не предлагаются к продаже. Неизвестная цена не считается нулём.")));
                 if self
@@ -1037,12 +1035,16 @@ impl Nexus {
                                 .gap_3()
                                 .w_full()
                                 .min_w_0()
-                                .child(tr(self.item_image(&r.id, 40.)))
+                                .child(tr(self.item_image(r.image_id(), 40.)))
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .child(div().line_clamp(2).child(tr(r.name.clone())))
+                                        .child(
+                                            div().line_clamp(2).child(tr(
+                                                r.display_name(crate::i18n::is_english())
+                                            )),
+                                        )
                                         .child(
                                             div().text_xs().text_color(rgb(t.accent)).child(
                                                 div()

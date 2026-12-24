@@ -156,6 +156,8 @@ mod tests {
         let reward = Reward {
             id: "reward".into(),
             name: "Reward".into(),
+            name_ru: None,
+            art_id: None,
             chance: 0.5,
             rarity: String::new(),
             market_id: Some("m1".into()),

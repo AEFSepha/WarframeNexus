@@ -365,11 +365,7 @@ impl Nexus {
                                     })
                                     .unwrap_or_default();
                                 (
-                                    if crate::i18n::is_english() {
-                                        r.name.clone()
-                                    } else {
-                                        format!("{} (ориг.)", r.name)
-                                    },
+                                    r.display_name(crate::i18n::is_english()),
                                     format!("{:.2}% · {price} · {ducats}{age}", r.chance * 100.),
                                 )
                             })
