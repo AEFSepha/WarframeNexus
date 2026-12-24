@@ -131,7 +131,12 @@ fn faction_name(node: &ChartNode) -> String {
         node.faction_index,
     )
 }
-fn level(node: &ChartNode) -> String {
+fn level(node: &ChartNode, steel: bool) -> String {
+    if steel {
+        return nexus_domain::star_chart::steel_path_levels(node)
+            .map(|(min, max)| format!("≈ {min}–{max}"))
+            .unwrap_or_else(|| choose("Не подтверждено", "Unverified").into());
+    }
     node.min_level
         .zip(node.max_level)
         .map(|(min, max)| format!("{min}–{max}"))
@@ -416,14 +421,24 @@ impl Nexus {
                         )),
                 )
                 .child(
-                    button(t, false)
-                        .id("chart-reload")
-                        .child(if self.star_chart.loading {
-                            choose("Загрузка…", "Loading…")
-                        } else {
-                            choose("Обновить из каталога", "Reload catalogue")
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.load_star_chart(true, cx))),
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .items_center()
+                        .child(self.path_switch(cx))
+                        .child(
+                            button(t, false)
+                                .id("chart-reload")
+                                .child(if self.star_chart.loading {
+                                    choose("Загрузка…", "Loading…")
+                                } else {
+                                    choose("Обновить из каталога", "Reload catalogue")
+                                })
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.load_star_chart(true, cx)),
+                                ),
+                        ),
                 ),
         );
         if let Some(error) = &self.star_chart.error {
@@ -458,6 +473,41 @@ impl Nexus {
                     ),
             );
         }
+        let events = crate::chart_world_events::projection(self, data);
+        if let Some(error) = &self.farm.access_error {
+            root = root.child(muted(
+                t,
+                format!(
+                    "{}: {error}",
+                    choose(
+                        "Не удалось сохранить/прочитать доступность",
+                        "Could not save/read access marks"
+                    )
+                ),
+            ));
+        }
+        let marked = data
+            .nodes
+            .iter()
+            .filter(|n| self.node_access(n) == Access::Open)
+            .count();
+        root = root.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(crate::chart_world_events::status(t, &events))
+                .child(muted(
+                    t,
+                    format!(
+                        "{} {marked}/{}",
+                        choose("Доступно вручную:", "Manually open:"),
+                        data.nodes.len()
+                    ),
+                )),
+        );
         let selected_resource = self
             .star_chart
             .resource
@@ -476,12 +526,22 @@ impl Nexus {
                     .on_click(cx.listener(move |this, _, _, cx| this.chart_search_kind(kind, cx))),
             );
         }
-        root = root.child(top).child(
+        root = root.child(
             div()
-                .border_1()
-                .border_color(rgba(t.border))
-                .rounded(px(8.))
-                .child(tr(self.star_chart_query.clone())),
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(top)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(210.))
+                        .border_1()
+                        .border_color(rgba(t.border))
+                        .rounded(px(8.))
+                        .child(tr(self.star_chart_query.clone())),
+                ),
         );
         if let Some(resource) = selected_resource {
             let id = resource.id.clone();
@@ -542,8 +602,8 @@ impl Nexus {
                     ),
                 ));
             }
-            selected=selected.child(muted(t,format!("{}: {} · {}: {}",choose("Регионов с данными","Regions with evidence"),resource.regions.iter().map(|r|r.region).collect::<std::collections::BTreeSet<_>>().len(),choose("Точных узлов наград","Exact reward nodes"),resource.drops.iter().map(|d|&d.node_id).collect::<std::collections::BTreeSet<_>>().len())))
-                .child(muted(t,choose("Цвет региона не означает выпадение на всех его миссиях. Помечаются только подтверждённые узлы с опубликованными наградами.","A highlighted region does not imply drops in every mission. Only documented exact reward nodes are marked.")));
+            selected=selected.child(muted(t,format!("{}: {} · {}: {}",choose("Регионов с данными","Regions with evidence"),resource.regions.iter().map(|r|r.region).collect::<std::collections::BTreeSet<_>>().len(),choose("Узлов с исходными наградами","Nodes with source rewards"),resource.drops.iter().map(|d|&d.node_id).collect::<std::collections::BTreeSet<_>>().len())))
+                .child(muted(t,choose("Цвет региона означает наличие исходных данных, а не выпадение на всех его миссиях.","A highlighted region indicates source data, not drops in every mission.")));
             root = root.child(selected);
         }
         if self.star_chart.kind == SearchKind::Resources {
@@ -554,7 +614,10 @@ impl Nexus {
         } else {
             ""
         };
-        root = root.child(self.chart_map(data, selected_resource, query, cx));
+        root = root.child(self.chart_map(data, selected_resource, query, &events, cx));
+        if self.farm.steel_path {
+            root = root.child(muted(t, choose("Уровни Стального пути: обычные миссии +100, Арчвинг +50, Тау 170–175; особые варианты могут отличаться. Отметки доступа отдельные, шансы без подтверждения не переносим.","Steel Path levels: standard +100, Archwing +50, Tau 170–175; special variants may differ. Separate access marks; unverified odds are not carried over.")));
+        }
         let selected_region = self
             .star_chart
             .region
@@ -603,6 +666,16 @@ impl Nexus {
             .and_then(|id| data.nodes.iter().find(|n| &n.id == id));
         if let Some(node) = selected_node {
             drill = drill.child(self.chart_node_detail(node, selected_resource, cx));
+            if !events.node(&node.id).is_empty() {
+                drill = drill.child(
+                    panel(t)
+                        .p_3()
+                        .child(crate::chart_world_events::node_details(
+                            t, &events, &node.id,
+                        )),
+                );
+            }
+            drill = drill.child(self.chart_rewards_view(data, node, cx));
         }
         if selected_region.is_some() || !query.trim().is_empty() {
             drill = drill.child(self.chart_node_list(
@@ -610,6 +683,7 @@ impl Nexus {
                 selected_region,
                 selected_resource,
                 query,
+                &events,
                 cx,
             ));
         } else {
@@ -760,6 +834,7 @@ impl Nexus {
         data: &ChartData,
         resource: Option<&ChartResource>,
         query: &str,
+        events: &crate::chart_world_events::Projection,
         cx: &mut Context<Self>,
     ) -> Div {
         let t = THEMES[self.theme];
@@ -794,16 +869,114 @@ impl Nexus {
             .iter()
             .filter(|r| r.group == self.star_chart.group)
             .collect();
-        // Schematic layout: region labels are grouped, never connected. The arrangement has
-        // no meaning for unlock order, distances or traversal. Scroll both axes to pan.
-        let cols = if self.compact { 4 } else { 5 };
-        let width = cols as f32 * 143. * zoom + 16.;
-        let height = regions.len().div_ceil(cols) as f32 * 100. * zoom + 16.;
+        // Visual composition only. Guide ellipses deliberately encode no links,
+        // distances or unlock order. Unknown future regions get their own overflow row.
+        // Do not shrink text below a readable size at compact window widths. Pan instead.
+        let z = zoom;
+        let tight_marker = z < 1.;
+        let origin = self.star_chart.group == RegionGroup::Origin;
+        let base_width = if origin { 864. } else { 624. };
+        let base_height = if origin { 504. } else { 260. };
+        let slots = [
+            ("Mercury", 216., 142.),
+            ("Venus", 514., 124.),
+            ("Earth", 504., 298.),
+            ("Mars", 216., 280.),
+            ("Lua", 72., 106.),
+            ("Phobos", 76., 294.),
+            ("Deimos", 198., 404.),
+            ("Ceres", 334., 414.),
+            ("Jupiter", 468., 414.),
+            ("Europa", 602., 390.),
+            ("Saturn", 728., 306.),
+            ("Uranus", 744., 198.),
+            ("Neptune", 724., 86.),
+            ("Pluto", 594., 16.),
+            ("Sedna", 450., 8.),
+            ("Eris Mortem", 306., 14.),
+            ("Kuva Fortress", 164., 28.),
+            ("Void", 10., 200.),
+        ];
+        let overflow_count = if origin {
+            regions
+                .iter()
+                .filter(|r| !slots.iter().any(|(name, _, _)| *name == r.name_en))
+                .count()
+        } else {
+            regions.len().saturating_sub(4)
+        };
+        let columns = if origin { 6 } else { 4 };
+        let width = base_width * z;
+        let height = (base_height + overflow_count.div_ceil(columns) as f32 * 100.) * z;
         let mut board = div()
             .relative()
             .w(px(width))
-            .h(px(height.max(130.)))
-            .bg(rgba((t.background << 8) | 0x60));
+            .h(px(height))
+            .bg(rgba((t.background << 8) | 0xb0))
+            .child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        let cx = bounds.origin.x + px(base_width * z / 2.);
+                        let cy = bounds.origin.y + px(base_height * z / 2.);
+                        let rings: &[(f32, f32)] = if origin {
+                            &[(117., 74.), (234., 146.), (378., 221.)]
+                        } else {
+                            &[(102., 50.), (226., 104.)]
+                        };
+                        for &(rx, ry) in rings {
+                            let mut guide = gpui::PathBuilder::stroke(px(1.));
+                            for i in 0..=96 {
+                                let angle = std::f32::consts::TAU * i as f32 / 96.;
+                                let p = gpui::point(
+                                    cx + px(rx * z * angle.cos()),
+                                    cy + px(ry * z * angle.sin()),
+                                );
+                                if i == 0 {
+                                    guide.move_to(p);
+                                } else {
+                                    guide.line_to(p);
+                                }
+                            }
+                            if let Ok(path) = guide.build() {
+                                window.paint_path(path, rgba((t.foreground << 8) | 0x16));
+                            }
+                        }
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px((base_width / 2. - 80.) * z))
+                    .top(px((base_height / 2. - 24.) * z))
+                    .w(px(160. * z))
+                    .h(px(48. * z))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .size(px(16. * z))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgba((t.accent << 8) | 0x90))
+                            .bg(rgba((t.accent << 8) | 0x22)),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.muted))
+                            .child(group_name(self.star_chart.group)),
+                    ),
+            );
+        let mut extra = 0;
         for (index, region) in regions.iter().enumerate() {
             let id = region.id;
             let selected = self.star_chart.region == Some(id);
@@ -816,38 +989,136 @@ impl Nexus {
                     .any(|n| n.region == id && matches_node(query, n));
             let highlighted =
                 resource_match && query_match && (resource.is_some() || !query.trim().is_empty());
-            let x = (index % cols) as f32 * 143. * zoom + 8.;
-            let y = (index / cols) as f32 * 100. * zoom + 8.;
+            let (x, y) = if origin {
+                if let Some((_, x, y)) = slots.iter().find(|(name, _, _)| *name == region.name_en) {
+                    (*x, *y)
+                } else {
+                    let p = (
+                        12. + (extra % columns) as f32 * 140.,
+                        base_height + (extra / columns) as f32 * 100.,
+                    );
+                    extra += 1;
+                    p
+                }
+            } else if index < 4 {
+                // Compact arc for specialized regions. Actual system geography is not implied.
+                let short = [(72., 38.), (440., 38.), (72., 152.), (440., 152.)];
+                short[index]
+            } else {
+                (
+                    12. + ((index - 4) % columns) as f32 * 150.,
+                    base_height + ((index - 4) / columns) as f32 * 100.,
+                )
+            };
             let access = self.region_access(region);
+            // Muted material colors are limited to the planets themselves, never chrome.
+            let (color, radius, ring) = match region.name_en.as_str() {
+                "Mercury" => (0x968c80, 11., false),
+                "Venus" => (0xc09261, 14., false),
+                "Earth" => (0x608eaa, 15., false),
+                "Mars" => (0xb46c50, 13., false),
+                "Lua" => (0xa5abb1, 10., false),
+                "Phobos" => (0x9c806b, 9., false),
+                "Deimos" => (0xa06a5d, 13., false),
+                "Ceres" => (0x99978c, 10., false),
+                "Jupiter" => (0xb19b83, 17., false),
+                "Europa" => (0xb5b7b0, 10., false),
+                "Saturn" => (0xc2a57a, 14., true),
+                "Uranus" => (0x79a9b0, 14., true),
+                "Neptune" => (0x6180a6, 14., false),
+                "Pluto" => (0xb2a19d, 10., false),
+                "Sedna" => (0xa27d72, 10., false),
+                "Eris Mortem" => (0x9a8b86, 12., false),
+                "Kuva Fortress" => (0xb18070, 11., true),
+                "Void" => (0xb5ad88, 14., true),
+                _ => (0x829497, 13., true),
+            };
+            let orb = gpui::canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| {
+                    let center = bounds.center();
+                    let r = radius * z;
+                    // Original drawn silhouettes, not game artwork. A ring and one
+                    // offset muted face give a distinct material without any glow.
+                    if ring {
+                        let mut ellipse = gpui::PathBuilder::stroke(px(1.4 * z));
+                        for j in 0..=48 {
+                            let angle = std::f32::consts::TAU * j as f32 / 48.;
+                            let p = gpui::point(
+                                center.x + px(r * 1.55 * angle.cos()),
+                                center.y + px(r * 0.48 * angle.sin()),
+                            );
+                            if j == 0 {
+                                ellipse.move_to(p);
+                            } else {
+                                ellipse.line_to(p);
+                            }
+                        }
+                        if let Ok(path) = ellipse.build() {
+                            window.paint_path(path, rgba((color << 8) | 0xb0));
+                        }
+                    }
+                    for (dx, dy, rr, ink) in [
+                        (0., 0., r, rgba((color << 8) | 0xff)),
+                        (
+                            -r * 0.19,
+                            -r * 0.16,
+                            r * 0.72,
+                            rgba((t.foreground << 8) | 0x18),
+                        ),
+                    ] {
+                        let mut disk = gpui::PathBuilder::fill();
+                        for j in 0..=40 {
+                            let angle = std::f32::consts::TAU * j as f32 / 40.;
+                            let p = gpui::point(
+                                center.x + px(dx + rr * angle.cos()),
+                                center.y + px(dy + rr * angle.sin()),
+                            );
+                            if j == 0 {
+                                disk.move_to(p);
+                            } else {
+                                disk.line_to(p);
+                            }
+                        }
+                        disk.close();
+                        if let Ok(path) = disk.build() {
+                            window.paint_path(path, ink);
+                        }
+                    }
+                },
+            )
+            .w(px(56. * z))
+            .h(px(if tight_marker { 28. } else { 36. * z }));
             board = board.child(
                 div()
                     .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(137. * zoom))
-                    .h(px(92. * zoom))
+                    .left(px(x * z))
+                    .top(px(y * z))
+                    .w(px(120. * z))
+                    .h(px((92. * z).max(80.)))
                     .child(
                         div()
                             .id(("chart-marker", id as usize))
                             .tab_index(0)
                             .aria_label(format!(
-                                "{} · {}",
+                                "{} · {} · {}",
                                 region_name(region),
+                                region.node_count,
                                 access_name(&access)
                             ))
                             .flex()
                             .flex_col()
                             .items_center()
                             .justify_center()
-                            .gap_1()
-                            .p_1()
+                            .gap(px(2.))
+                            .p(px(if tight_marker { 2. } else { 4. }))
                             .size_full()
                             .rounded(px(8.))
                             .border_1()
-                            .border_color(rgba(if selected {
-                                (t.accent << 8) | 0xff
+                            .border_color(rgba(if selected || highlighted {
+                                (t.accent << 8) | if selected { 0xff } else { 0x78 }
                             } else {
-                                (t.foreground << 8) | 0x0d
+                                0
                             }))
                             .bg(rgba(if selected { (t.accent << 8) | 0x14 } else { 0 }))
                             .cursor_pointer()
@@ -858,25 +1129,26 @@ impl Nexus {
                             } else {
                                 0.42
                             })
+                            .relative()
+                            .child(orb)
+                            .when(events.region_count(id) > 0, |el| {
+                                el.child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .right_0()
+                                        .p_1()
+                                        .rounded(px(4.))
+                                        .bg(rgba((t.background << 8) | 0xe8))
+                                        .child(crate::chart_world_events::region_badge(
+                                            t, events, id,
+                                        )),
+                                )
+                            })
                             .child(
                                 div()
-                                    .size(px(24. * zoom))
-                                    .rounded_full()
-                                    .border_2()
-                                    .border_color(rgb(if highlighted || selected {
-                                        t.accent
-                                    } else {
-                                        t.muted
-                                    }))
-                                    .bg(rgba(if highlighted {
-                                        (t.accent << 8) | 0x38
-                                    } else {
-                                        (t.foreground << 8) | 0x12
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .text_sm()
+                                    .text_size(px(if tight_marker { 12. } else { 14. }))
+                                    .line_height(px(if tight_marker { 14. } else { 16. }))
                                     .text_color(rgb(if highlighted || selected {
                                         t.accent
                                     } else {
@@ -885,10 +1157,26 @@ impl Nexus {
                                     .line_clamp(2)
                                     .child(region_name(region).to_owned()),
                             )
-                            .child(muted(
-                                t,
-                                format!("{} · {}", region.node_count, access_name(&access)),
-                            ))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .line_height(px(14.))
+                                    .text_color(rgb(t.muted))
+                                    .whitespace_nowrap()
+                                    .child(if tight_marker {
+                                        format!(
+                                            "{} · {}",
+                                            region.node_count,
+                                            match access {
+                                                Access::Open => "✓",
+                                                Access::Locked => "×",
+                                                Access::Unknown => "—",
+                                            }
+                                        )
+                                    } else {
+                                        format!("{} · {}", region.node_count, access_name(&access))
+                                    }),
+                            )
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.chart_select_region(id, cx)),
                             ),
@@ -933,8 +1221,8 @@ impl Nexus {
                     })),
             );
         panel(t).p_3().gap_2().child(div().flex().flex_wrap().items_center().justify_between().gap_2().child(div().text_lg().child(choose("Схема регионов","Region schematic"))).child(controls)).child(tabs)
-            .child(muted(t,choose("Расположение условное; переходы, расстояния и порядок открытия не показаны. Прокрутка — перемещение внутри карты.","Illustrative placement; connections, distances and unlock order are not shown. Scroll to pan.")))
-            .child(div().id("chart-map-board").track_scroll(&self.star_chart.map_scroll).w_full().h(px(height.clamp(160.,410.))).overflow_scroll().rounded(px(8.)).border_1().border_color(rgba(t.border)).child(board))
+            .child(muted(t,choose("Расположение условное; переходы, расстояния и порядок открытия не показаны. Цифры рядом с планетами — события. Прокрутка перемещает карту.","Illustrative placement; connections, distances and unlock order are not shown. Numbers by planets are events. Scroll to pan.")))
+            .child(div().id("chart-map-board").track_scroll(&self.star_chart.map_scroll).w_full().h(px(height.clamp(160.,510.))).overflow_scroll().rounded(px(8.)).border_1().border_color(rgba(t.border)).child(board))
             .child(muted(t,choose("Рейлджек, Узлы-переходы и другие отсутствующие в каталоге режимы пока не показаны.","Railjack, Junctions and other modes absent from the catalogue are not shown yet.")))
     }
 
@@ -944,8 +1232,8 @@ impl Nexus {
         let access = self.region_access(region);
         panel(t).p_3().gap_2().child(div().flex().flex_wrap().items_center().justify_between().gap_2().child(div().flex().gap_2().items_center().child(div().text_lg().child(format!("{} · {}",region_name(region),region.node_count)))
             .child(small(t,false).id("chart-clear-region").child(choose("Все регионы","All regions")).on_click(cx.listener(|this,_,_,cx|{this.star_chart.region=None;this.star_chart.selected_node=None;this.star_chart.node_offset=0;cx.notify();}))))
-            .child(small(t,access==Access::Open).id("chart-region-access").child(format!("{}: {}",choose("Доступ вручную","Manual access"),access_name(&access))).on_click(cx.listener(move|this,_,_,cx|{let next=this.farm.constraints.regions.get(&area).cloned().unwrap_or_default().next();this.farm.constraints.regions.insert(area.clone(),next);cx.notify();}))))
-            .child(muted(t,choose("Ручные отметки относятся только к текущему планированию Nexus; приложение не знает прогресс аккаунта.","Manual marks are for Nexus planning, not the game's account progress.")))
+            .child(small(t,access==Access::Open).id("chart-region-access").child(format!("{}: {}",choose("Доступ вручную","Manual access"),access_name(&access))).on_click(cx.listener(move|this,_,_,cx|{let next=this.farm.constraints.regions.get(&area).cloned().unwrap_or_default().next();this.farm.constraints.regions.insert(area.clone(),next);this.farm.save_access();cx.notify();}))))
+            .child(muted(t,choose("Отметки сохраняются отдельно для каждого режима. Nexus не знает реальный прогресс аккаунта.","Marks are saved separately for each path. Nexus does not know actual game account progress.")))
     }
 
     fn chart_node_list(
@@ -954,6 +1242,7 @@ impl Nexus {
         region: Option<&ChartRegion>,
         resource: Option<&ChartResource>,
         query: &str,
+        events: &crate::chart_world_events::Projection,
         cx: &mut Context<Self>,
     ) -> Div {
         let t = THEMES[self.theme];
@@ -985,7 +1274,8 @@ impl Nexus {
                 .iter()
                 .find(|r| r.id == region_id)
                 .map_or(RegionGroup::Origin, |r| r.group);
-            let known_reward = resource.is_some_and(|r| r.drops.iter().any(|d| d.node_id == id));
+            let known_reward = !self.farm.steel_path
+                && resource.is_some_and(|r| r.drops.iter().any(|d| d.node_id == id));
             root = root.child(
                 button(t, self.star_chart.selected_node.as_ref() == Some(&id))
                     .id(("chart-node", start + index))
@@ -1025,7 +1315,10 @@ impl Nexus {
                                     mission_name(node),
                                     faction_name(node)
                                 ),
-                            )),
+                            ))
+                            .when(!events.node(&id).is_empty(), |el| {
+                                el.child(crate::chart_world_events::node_badges(t, events, &id))
+                            }),
                     )
                     .child(
                         div()
@@ -1034,7 +1327,7 @@ impl Nexus {
                             .flex_col()
                             .items_end()
                             .gap_1()
-                            .child(level(node))
+                            .child(level(node, self.farm.steel_path))
                             .child(muted(t, access_name(&self.node_access(node)))),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1138,7 +1431,10 @@ impl Nexus {
         for (label, value) in [
             (choose("Тип миссии", "Mission type"), mission_name(node)),
             (choose("Фракция", "Faction"), faction_name(node)),
-            (choose("Уровни противников", "Enemy levels"), level(node)),
+            (
+                choose("Уровни противников", "Enemy levels"),
+                level(node, self.farm.steel_path),
+            ),
         ] {
             fields = fields.child(panel(t).p_3().gap_1().child(muted(t, label)).child(value));
         }
@@ -1190,6 +1486,7 @@ impl Nexus {
                                     .unwrap_or_default()
                                     .next();
                                 this.farm.constraints.nodes.insert(id.clone(), next);
+                                this.farm.save_access();
                                 cx.notify();
                             }
                         })),
@@ -1214,6 +1511,10 @@ impl Nexus {
             ));
         }
         if let Some(resource) = resource {
+            if self.farm.steel_path {
+                return detail.child(div().text_lg().child(resource_name(resource).to_owned()))
+                    .child(muted(t, choose("Отдельные шансы наград Стального пути для этого узла не подтверждены. Переключись на обычный режим для исходных данных.", "Separate Steel Path reward odds for this node are not verified. Switch to Normal Path for source data.")));
+            }
             let rows: Vec<_> = resource
                 .drops
                 .iter()

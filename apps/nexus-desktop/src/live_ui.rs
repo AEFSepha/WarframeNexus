@@ -655,7 +655,7 @@ impl Nexus {
         // A Market page can contain 100 order rows; five-second age updates are enough.
         // Responses and clicks still invalidate immediately; only the idle clock is throttled.
         if matches!(self.section, 0 | 2 | 3 | 6 | 7 | crate::FOUNDRY_SECTION)
-            || (self.section == 4 && current % 5 == 0)
+            || (matches!(self.section, 4 | crate::STAR_CHART_SECTION) && current % 5 == 0)
             || self.foundry_ready() > 0
         {
             cx.notify();

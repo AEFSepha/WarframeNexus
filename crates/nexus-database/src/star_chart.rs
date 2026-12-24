@@ -6,6 +6,7 @@ use nexus_domain::{
     catalog::CatalogItem,
     star_chart::{self, ChartData, ChartNode},
 };
+use std::collections::BTreeMap;
 
 impl Database {
     pub async fn star_chart_nodes(&self) -> Result<Vec<ChartNode>> {
@@ -32,11 +33,65 @@ impl Database {
             .await
             .ok()
             .flatten();
-        Ok(ChartData::from_items(
+        let mut chart = ChartData::from_items(
             &items,
             catalog_at,
             drop_table.as_ref().map(|s| (&s.data, s.fetched_at)),
-        ))
+        );
+        if let Some(snapshot) = self
+            .cached::<nexus_domain::farm::Index>(nexus_domain::farm::CACHE_KEY)
+            .await
+            .ok()
+            .flatten()
+        {
+            let labels = sqlx::query_as::<_, (String, String, String)>(
+                "SELECT id,name,name_ru FROM items WHERE active=1 AND category != 'Node'",
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            let mut unique = BTreeMap::new();
+            for (id, name, ru) in labels {
+                let key = nexus_domain::farm::key(&name);
+                if snapshot.data.contains_key(&key) {
+                    unique
+                        .entry(key)
+                        .and_modify(|v| *v = None)
+                        .or_insert(Some((id, ru)));
+                }
+            }
+            // Component reward names require an exact confirmed parent and a raw drop alias,
+            // not a fuzzy match for generic Chassis/Systems/Neuroptics names.
+            let components=sqlx::query_as::<_, (String,String,String,String,String,String)>(
+                "SELECT c.id,c.name,c.name_ru,p.name,p.name_ru,json_extract(CASE WHEN d.type='object' THEN d.value ELSE '{}' END,'$.type') FROM items c JOIN json_each(c.data,'$.parentUniqueNames') parents JOIN items p ON p.id=parents.value JOIN json_each(c.data,'$.drops') d WHERE c.active=1 AND c.category='Components' AND p.active=1 AND d.type='object' AND json_type(CASE WHEN d.type='object' THEN d.value ELSE '{}' END,'$.type')='text' AND c.id NOT LIKE '%Tutorial%' AND c.id NOT LIKE '%/Beginner/%' AND c.id NOT LIKE '/Lotus/StoreItems/%' AND c.id NOT LIKE '%JunctionReward'"
+            ).fetch_all(&self.pool).await?;
+            for (id, name, ru, parent, parent_ru, raw) in components {
+                let key = nexus_domain::farm::key(&raw);
+                let exact = nexus_domain::farm::key(&format!("{parent} {name}"));
+                let blueprint = nexus_domain::farm::key(&format!("{parent} {name} Blueprint"));
+                if !snapshot.data.contains_key(&key) || (key != exact && key != blueprint) {
+                    continue;
+                }
+                let label = if parent_ru.is_empty() || ru.is_empty() {
+                    String::new()
+                } else if key == blueprint {
+                    format!("{parent_ru} · {ru} (чертёж)")
+                } else {
+                    format!("{parent_ru} · {ru}")
+                };
+                unique
+                    .entry(key)
+                    .and_modify(|v| {
+                        if v.as_ref().is_some_and(|(existing, _)| existing != &id) {
+                            *v = None;
+                        }
+                    })
+                    .or_insert(Some((id, label)));
+            }
+            chart.mission_rewards =
+                star_chart::chart_mission_rewards(&chart.nodes, &snapshot.data, &unique);
+            chart.mission_table_at = Some(snapshot.fetched_at);
+        }
+        Ok(chart)
     }
 }
 
@@ -44,6 +99,52 @@ impl Database {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[tokio::test]
+    async fn exact_parent_and_drop_alias_localize_component_reward() -> Result<()> {
+        let db = Database::init(
+            sqlx::sqlite::SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let item =
+            |id: &str, name: &str, ru: &str, category: &str, data: serde_json::Value| CatalogItem {
+                id: id.into(),
+                name: name.into(),
+                name_ru: ru.into(),
+                category: category.into(),
+                description: String::new(),
+                description_ru: String::new(),
+                data,
+            };
+        db.replace_catalog(&[
+            item("SolNode104","Fossa","Fossa","Node",json!({"systemName":"Venus","systemIndex":1})),
+            item("rhino","Rhino","Рино","Warframes",json!({})),
+            item("rhino-chassis","Chassis","Каркас","Components",json!({"parentUniqueNames":["rhino"],"drops":[{"type":"Rhino Chassis Blueprint"}]})),
+            item("other-chassis","Chassis","Каркас","Components",json!({"parentUniqueNames":["rhino"],"drops":[{"type":"Other Chassis Blueprint"},"invalid"]})),
+        ],123).await?;
+        let raw = json!({"missionRewards":{"Venus":{"Fossa":{"gameMode":"Assassination","isEvent":false,"rewards":[{"itemName":"Rhino Chassis Blueprint","chance":38.72},{"itemName":"Other Chassis Blueprint","chance":61.28}]}}}});
+        let index = nexus_domain::farm::parse(&raw).unwrap();
+        db.cache(
+            nexus_domain::farm::CACHE_KEY,
+            &nexus_domain::live::Snapshot {
+                fetched_at: 125,
+                data: index,
+            },
+        )
+        .await?;
+        let chart = db.star_chart_data().await?;
+        let rows = &chart.mission_rewards["SolNode104"];
+        assert_eq!(rows[0].catalog_id.as_deref(), Some("rhino-chassis"));
+        assert_eq!(
+            rows[0].localized_name.as_deref(),
+            Some("Рино · Каркас (чертёж)")
+        );
+        assert_eq!(rows[0].row.chance, Some(38.72));
+        assert_eq!(rows[1].catalog_id, None);
+        Ok(())
+    }
     #[tokio::test]
     async fn chart_reads_local_catalogue_and_preserves_cache() -> Result<()> {
         let db = Database::init(

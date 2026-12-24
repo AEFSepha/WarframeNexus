@@ -1,0 +1,179 @@
+//! Source-aware mission rewards and regional resource hints for the chart drill-down.
+use crate::{
+    Nexus,
+    design_ui::{button, panel},
+    i18n::choose,
+};
+use gpui::{Context, Div, SharedString, div, prelude::*, px, rgb, rgba};
+use nexus_domain::{
+    acquisition::percent,
+    star_chart::{ChartData, ChartNode, RegionEvidence},
+};
+use nexus_glass::THEMES;
+
+impl Nexus {
+    pub(crate) fn chart_rewards_view(
+        &self,
+        data: &ChartData,
+        node: &ChartNode,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = THEMES[self.theme];
+        let mut root = panel(t).p_3().gap_2().child(
+            div()
+                .text_lg()
+                .child(choose("Награды миссии", "Mission rewards")),
+        );
+        if self.farm.steel_path {
+            if node.id.starts_with("TauNode")
+                && matches!(node.region_en.as_str(), "Fornax" | "Perita")
+            {
+                root=root.child(div().text_sm().child(choose("Тау: при победе над братом Хокра — 2 эссенции стали и один из пяти эксклюзивных мистификаторов. Это награда боя, а не гарантированная награда каждой миссии.", "Tau: defeating a Hokra brother awards 2 Steel Essence and one of five exclusive Arcanes. This is an encounter reward, not a guaranteed mission reward.")));
+                if node.id == "TauNode153" && node.name == "Garnet" {
+                    root=root.child(div().text_sm().child(choose("Garnet: 10 × Дистиллированный Лашали при победе над Древним Молотильщиком (5 в обычном режиме).", "Garnet: 10 × Distilled Lashali for defeating Ancient Thumper (5 on Normal Path).")));
+                }
+            }
+            root = root.child(div().text_xs().text_color(rgb(t.muted)).child(choose("Отдельные вероятности наград Стального пути пока не подтверждены таблицей. Обычные шансы не переносим в этот режим.","No separately verified Steel Path probability table yet. Normal chances are not carried over.")));
+        } else if let Some(rows) = data.mission_rewards.get(&node.id) {
+            root = root.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                    "{} · {}",
+                    choose(
+                        "Строки опубликованной таблицы DE / WFCD; шанс за отдельный бросок",
+                        "DE / WFCD published rows; chance per reward roll"
+                    ),
+                    data.mission_table_at
+                        .map(|at| crate::i18n::text(&crate::live_ui::age(at)))
+                        .unwrap_or_else(|| "—".into())
+                )));
+            let mut list = div()
+                .id("chart-mission-reward-scroll")
+                .max_h(px(360.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col();
+            let mut last = None;
+            for (i, row) in rows.iter().enumerate() {
+                let source = &row.row;
+                let group = (&source.node.mode, &source.rotation, source.node.event);
+                if last != Some(group) {
+                    last = Some(group);
+                    let mode = crate::live_ui::world_word(&source.node.mode);
+                    let rotation = source
+                        .rotation
+                        .as_ref()
+                        .map(|r| format!(" · {} {r}", choose("Ротация", "Rotation")))
+                        .unwrap_or_default();
+                    list = list.child(div().py_2().text_sm().text_color(rgb(t.accent)).child(
+                        format!(
+                            "{mode}{rotation}{}",
+                            if source.node.event {
+                                choose(" · Событие (условие)", " · Event (conditional)")
+                            } else {
+                                ""
+                            }
+                        ),
+                    ));
+                }
+                let name = if crate::i18n::is_english() {
+                    source.raw_reward.clone()
+                } else if let Some(ru) = &row.localized_name {
+                    source
+                        .quantity
+                        .map(|q| format!("{q} × {ru}"))
+                        .unwrap_or_else(|| ru.clone())
+                } else {
+                    format!("{} (ориг.)", source.raw_reward)
+                };
+                let mut reward = div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(rgba(t.border))
+                    .child(div().flex_1().min_w_0().child(name));
+                if let Some(id) = &row.catalog_id {
+                    let id = id.clone();
+                    reward = reward.child(
+                        button(t, false)
+                            .id(SharedString::from(format!("chart-drop-item-{i}")))
+                            .text_xs()
+                            .child(choose("Предмет →", "Item →"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.open_full_item(id.clone(), cx)
+                            })),
+                    );
+                }
+                reward = reward.child(
+                    div()
+                        .w(px(90.))
+                        .flex_shrink_0()
+                        .text_right()
+                        .text_color(rgb(t.accent))
+                        .child(percent(source.chance)),
+                );
+                if !source.complete_table {
+                    reward = reward.child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.muted))
+                            .child(choose("Условие", "Scoped")),
+                    );
+                }
+                list = list.child(reward);
+            }
+            root = root
+                .child(list)
+                .child(div().text_xs().text_color(rgb(t.muted)).child(choose(
+                "Шансы отдельных строк не суммируются; состав и число бросков могут различаться.",
+                "Row chances are not summed; roll counts and conditions may differ.",
+            )));
+        } else {
+            root = root.child(div().text_xs().text_color(rgb(t.muted)).child(choose(
+                "В сохранённых таблицах нет точного совпадения с этим узлом.",
+                "No exact match for this node in saved tables.",
+            )));
+        }
+        let regional: Vec<_> = data
+            .resources
+            .iter()
+            .filter(|r| {
+                r.regions.iter().any(|e| {
+                    e.region == node.region && e.evidence == RegionEvidence::CatalogueLocation
+                })
+            })
+            .collect();
+        if !regional.is_empty() {
+            root=root.child(div().text_lg().child(choose("Ресурсы региона", "Regional resources")))
+                .child(div().text_xs().text_color(rgb(t.muted)).child(choose("Общее место добычи из описания предметов, не гарантия выпадения на этой миссии.","General acquisition region from item descriptions, not guaranteed drops on this mission.")));
+            let mut chips = div().flex().flex_wrap().gap_2();
+            for (i, r) in regional.iter().take(24).enumerate() {
+                let id = r.id.clone();
+                let name = if crate::i18n::is_english() || r.name_ru.is_empty() {
+                    r.name.clone()
+                } else {
+                    r.name_ru.clone()
+                };
+                chips = chips.child(
+                    button(t, false)
+                        .id(("chart-regional-resource", i))
+                        .text_xs()
+                        .child(name)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_star_chart_resource(id.clone(), cx)
+                        })),
+                );
+            }
+            root = root.child(chips);
+            if regional.len() > 24 {
+                root = root.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                    "{} {}",
+                    choose("Всего ресурсов в каталоге:", "Total catalogue resources:"),
+                    regional.len()
+                )));
+            }
+        }
+        root
+    }
+}

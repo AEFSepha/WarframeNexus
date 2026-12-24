@@ -4,6 +4,8 @@ mod acquisition_ui;
 mod app_icon;
 mod builds_mods_ui;
 mod builds_ui;
+mod chart_rewards_ui;
+mod chart_world_events;
 mod comparison_ui;
 mod core_ui;
 mod design_ui;
@@ -33,6 +35,7 @@ mod relic_ui;
 mod search_input;
 mod settings_ui;
 mod shell_ui;
+mod star_chart_access;
 mod star_chart_ui;
 mod startup_ui;
 mod tray_ui;
@@ -479,6 +482,7 @@ impl Nexus {
             icon_theme: None,
             window_icon: None,
         };
+        this.farm.load_access();
         this.start_core(cx);
         this
     }
