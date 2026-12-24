@@ -97,6 +97,7 @@ impl Nexus {
         let t = THEMES[self.theme];
         crate::design_ui::page(t).w_full().gap_4()
             .child(div().text_2xl().line_height(gpui::px(32.)).child(tr("Настройки")))
+            .child(self.tray_panel(cx))
             .child(panel(t).gap_3()
             .child(div().text_lg().line_height(gpui::px(24.)).child(tr("Язык интерфейса")))
             .child(div().flex().flex_wrap().gap_2().children([

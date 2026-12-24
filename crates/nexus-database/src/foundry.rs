@@ -12,6 +12,90 @@ pub(crate) async fn save(tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>, job: &Job
     sqlx::query("INSERT INTO foundry_jobs(id,item_id,payload) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET item_id=excluded.item_id,payload=excluded.payload").bind(&job.id).bind(&job.item_id).bind(serde_json::to_string(job)?).execute(&mut **tx).await?;
     Ok(())
 }
+/// Match OCR only against complete normalized catalog names (Russian or English).
+/// No fuzzy, substring or alias guessing; ambiguous matches remain separate IDs.
+impl Database {
+    pub async fn foundry_matches(
+        &self,
+        names: &[String],
+    ) -> Result<Vec<nexus_domain::profile::Identity>> {
+        ensure!(
+            names.len() <= 50 && names.iter().all(|n| n.len() <= 800),
+            "Invalid OCR input"
+        );
+        let names: std::collections::BTreeSet<_> = names
+            .iter()
+            .map(|n| normalize(n))
+            .filter(|n| !n.is_empty())
+            .collect();
+        if names.is_empty() {
+            return Ok(vec![]);
+        }
+        let rows = sqlx::query("SELECT id,name,name_ru,category FROM items WHERE active=1 AND json_type(data,'$.components')='array' AND json_array_length(data,'$.components')>0 ORDER BY id")
+            .fetch_all(&self.pool).await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                let name: String = row.get("name");
+                let ru: String = row.get("name_ru");
+                (names.contains(&normalize(&name)) || names.contains(&normalize(&ru))).then(|| {
+                    nexus_domain::profile::Identity {
+                        id: row.get("id"),
+                        category: row.get("category"),
+                        name: if ru.is_empty() {
+                            name
+                        } else {
+                            format!("{ru} / {name}")
+                        },
+                    }
+                })
+            })
+            .collect())
+    }
+}
+
+/// Import one explicitly reviewed running craft. One existing planned batch can
+/// be linked without making a duplicate; an ambiguous or already running job
+/// must be resolved manually. No inventory or goal writes.
+pub(crate) async fn import_running(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    id: &str,
+    seconds: u64,
+    captured_at: i64,
+    now: i64,
+) -> Result<()> {
+    ensure!(
+        (1..=31_536_000).contains(&seconds)
+            && captured_at > 0
+            && captured_at <= now
+            && now - captured_at <= 600,
+        "Снимок устарел или время неверно. Сделай новый снимок."
+    );
+    let payloads: Vec<String> = sqlx::query_scalar("SELECT payload FROM foundry_jobs WHERE item_id=? AND json_extract(payload,'$.state') IN ('planned','running')")
+        .bind(id).fetch_all(&mut **tx).await?;
+    ensure!(
+        payloads.len() <= 1,
+        "Несколько партий уже есть. Сначала выбери или отмени лишние вручную."
+    );
+    let mut job: Job = if let Some(payload) = payloads.first() {
+        let job: Job = serde_json::from_str(payload)?;
+        ensure!(
+            job.state == "planned",
+            "Таймер уже существует. Повторный импорт не создан."
+        );
+        job
+    } else {
+        add(tx, id, Some(seconds)).await?;
+        let payload: String = sqlx::query_scalar("SELECT payload FROM foundry_jobs WHERE item_id=? AND json_extract(payload,'$.state')='planned'")
+            .bind(id).fetch_one(&mut **tx).await?;
+        serde_json::from_str(&payload)?
+    };
+    job.seconds = seconds;
+    job.manual_duration = true;
+    job.transition("start", captured_at)
+        .map_err(anyhow::Error::msg)?;
+    save(tx, &job).await
+}
 pub(crate) async fn add(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     id: &str,
@@ -92,6 +176,78 @@ pub(crate) async fn add(
 mod tests {
     use super::*;
     use crate::profile::ProfileChange;
+    #[tokio::test]
+    async fn reviewed_import_matches_and_reuses_planned_batch() -> Result<()> {
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let item = nexus_domain::catalog::CatalogItem {
+            id: "gear".into(),
+            name: "Nova Prime".into(),
+            name_ru: "Нова Прайм".into(),
+            category: "Warframes".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: serde_json::json!({"buildTime":60,"components":[{"uniqueName":"ore","itemCount":2}]}),
+        };
+        db.replace_catalog(&[item], 1).await?;
+        assert_eq!(
+            db.foundry_matches(&["НОВА ПРАЙМ".into(), "Nova Prime".into()])
+                .await?
+                .len(),
+            1
+        );
+        assert!(
+            db.foundry_matches(&["Nova".into(), "Noav Prime".into()])
+                .await?
+                .is_empty()
+        );
+        db.change_profile(
+            0,
+            ProfileChange::FoundryAdd {
+                item_id: "gear".into(),
+                seconds: None,
+            },
+        )
+        .await?;
+        let old_id = db.profile().await?.foundry.unwrap()[0].id.clone();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs() as i64;
+        db.change_profile(
+            1,
+            ProfileChange::FoundryImport {
+                item_id: "gear".into(),
+                seconds: 30,
+                captured_at: now - 5,
+            },
+        )
+        .await?;
+        let p = db.profile().await?;
+        let jobs = p.foundry.as_ref().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].id, old_id);
+        assert_eq!(jobs[0].ends_at, Some(now + 25));
+        assert!(p.inventory.is_empty() && p.goals.is_empty());
+        assert!(
+            db.change_profile(
+                2,
+                ProfileChange::FoundryImport {
+                    item_id: "gear".into(),
+                    seconds: 30,
+                    captured_at: now
+                }
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(db.profile().await?.revision, 2);
+        Ok(())
+    }
     #[tokio::test]
     async fn queue_transactions_snapshot_restore_and_legacy_import() -> Result<()> {
         let db = Database::init(

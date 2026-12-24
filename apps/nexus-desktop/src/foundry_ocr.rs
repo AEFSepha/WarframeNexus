@@ -4,6 +4,9 @@ use crate::Nexus;
 use crate::design_ui::{button, panel};
 use crate::i18n::choose;
 use gpui::{Context, Div, div, prelude::*, rgb};
+use nexus_data_sync::{Command, live::now, profile::ProfileCommand};
+use nexus_database::profile::ProfileChange;
+use nexus_domain::profile::Identity;
 use nexus_glass::THEMES;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::Duration;
@@ -36,7 +39,7 @@ enum Status {
 enum Event {
     Armed,
     Reading,
-    Recognized(String),
+    Recognized(String, i64),
     Failed(String),
     Stopped(String),
 }
@@ -46,8 +49,45 @@ pub(crate) struct FoundryOcrState {
     service: Option<native::Service>,
     status: Status,
     generation: u64,
+    lookup_generation: u64,
+    captured_at: i64,
+    matches: Vec<Identity>,
+    lookup_pending: bool,
+    lookup_error: Option<String>,
+    selected_item: Option<String>,
+    selected_timer: Option<String>,
+    importing: Option<u64>,
+    saved: bool,
 }
 impl FoundryOcrState {
+    fn reset_review(&mut self) {
+        self.lookup_generation = self.lookup_generation.wrapping_add(1);
+        self.matches.clear();
+        self.lookup_pending = false;
+        self.lookup_error = None;
+        self.selected_item = None;
+        self.selected_timer = None;
+        self.captured_at = 0;
+        self.saved = false;
+    }
+    pub(crate) fn set_matches(&mut self, generation: u64, matches: Result<Vec<Identity>, String>) {
+        if generation != self.lookup_generation {
+            return;
+        }
+        self.lookup_pending = false;
+        match matches {
+            Ok(items) => self.matches = items,
+            Err(error) => self.lookup_error = Some(error),
+        }
+    }
+    pub(crate) fn import_saved(&mut self) {
+        if let Some(generation) = self.importing.take() {
+            self.saved = generation == self.lookup_generation;
+        }
+    }
+    pub(crate) fn import_failed(&mut self) {
+        self.importing = None;
+    }
     fn poll(&mut self) -> bool {
         let mut changed = false;
         while let Some(service) = &self.service {
@@ -56,8 +96,14 @@ impl FoundryOcrState {
                     changed = true;
                     self.status = match event {
                         Event::Armed => Status::Armed,
-                        Event::Reading => Status::Reading,
-                        Event::Recognized(text) => Status::Recognized(text),
+                        Event::Reading => {
+                            self.reset_review();
+                            Status::Reading
+                        }
+                        Event::Recognized(text, captured_at) => {
+                            self.captured_at = captured_at;
+                            Status::Recognized(text)
+                        }
                         Event::Failed(error) => Status::Failed(error),
                         Event::Stopped(error) => {
                             self.service = None;
@@ -90,7 +136,7 @@ fn is_warframe_executable(path: &str) -> bool {
     })
 }
 
-// Clock-like text is informational only, never interpreted as an actual Foundry job.
+// Clock-like text is advisory until the user explicitly selects and confirms it.
 fn time_hints(text: &str) -> Vec<String> {
     let mut hints = Vec::new();
     for token in text.split(|c: char| !c.is_ascii_digit() && c != ':') {
@@ -117,9 +163,95 @@ fn time_hints(text: &str) -> Vec<String> {
     hints
 }
 
+fn timer_seconds(text: &str) -> Option<u64> {
+    let parts: Vec<_> = text.split(':').collect();
+    if parts.len() != 3
+        || !(1..=4).contains(&parts[0].len())
+        || parts[1].len() != 2
+        || parts[2].len() != 2
+    {
+        return None;
+    }
+    let h = parts[0].parse::<u64>().ok()?;
+    let m = parts[1].parse::<u64>().ok()?;
+    let sec = parts[2].parse::<u64>().ok()?;
+    if h > 8760 || m >= 60 || sec >= 60 {
+        return None;
+    }
+    let total = h * 3600 + m * 60 + sec;
+    (1..=31_536_000).contains(&total).then_some(total)
+}
+
+fn name_hints(text: &str) -> Vec<String> {
+    // Preserve entire title lines. Remove only complete recognised clock tokens;
+    // never search substrings or infer a name from partial text.
+    let mut hints = Vec::new();
+    for line in text.lines().take(50) {
+        let mut title = line.to_owned();
+        for timer in time_hints(line) {
+            title = title.replace(&timer, " ");
+        }
+        let title = title
+            .trim_matches(|c: char| c.is_whitespace() || c == '·' || c == '|' || c == ':')
+            .to_owned();
+        if !title.is_empty() && title.len() <= 800 && !hints.contains(&title) {
+            hints.push(title);
+        }
+    }
+    hints
+}
+
 impl Nexus {
+    fn import_foundry_snapshot(&mut self, cx: &mut Context<Self>) {
+        if self.profile.busy || self.profile.view.is_none() || self.foundry.pending {
+            return;
+        }
+        let state = &mut self.foundry.ocr;
+        if state.saved || state.importing.is_some() {
+            return;
+        }
+        let Some(item_id) = state
+            .selected_item
+            .clone()
+            .filter(|id| state.matches.iter().any(|m| &m.id == id))
+        else {
+            return;
+        };
+        let Some(seconds) = state.selected_timer.as_deref().and_then(timer_seconds) else {
+            return;
+        };
+        let captured_at = state.captured_at;
+        let current = now();
+        if captured_at <= 0 || captured_at > current || current - captured_at > 600 {
+            state.lookup_error = Some(
+                choose(
+                    "Снимок устарел. Сделай новый.",
+                    "Snapshot expired. Capture again.",
+                )
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
+        state.importing = Some(state.lookup_generation);
+        self.foundry.pending = true;
+        self.foundry.filter = 1;
+        self.profile_change(
+            ProfileChange::FoundryImport {
+                item_id,
+                seconds,
+                captured_at,
+            },
+            cx,
+        );
+        if !self.profile.busy {
+            self.foundry.pending = false;
+            self.foundry.ocr.import_failed();
+        }
+    }
     fn toggle_foundry_ocr(&mut self, cx: &mut Context<Self>) {
         let state = &mut self.foundry.ocr;
+        state.reset_review();
         state.generation = state.generation.wrapping_add(1);
         let generation = state.generation;
         if state.service.take().is_some() {
@@ -152,6 +284,31 @@ impl Nexus {
                             return false;
                         }
                         if state.poll() {
+                            if let Status::Recognized(text) = &state.status
+                                && !state.lookup_pending
+                                && state.matches.is_empty()
+                            {
+                                state.lookup_pending = true;
+                                let names = name_hints(text);
+                                if this
+                                    .core
+                                    .commands
+                                    .send(Command::Profile(ProfileCommand::FoundryMatches {
+                                        generation: state.lookup_generation,
+                                        names,
+                                    }))
+                                    .is_err()
+                                {
+                                    state.lookup_pending = false;
+                                    state.lookup_error = Some(
+                                        choose("Каталог недоступен.", "Catalog unavailable.")
+                                            .into(),
+                                    );
+                                }
+                                if this.profile.view.is_none() && !this.profile.busy {
+                                    this.profile_load(cx);
+                                }
+                            }
                             cx.notify();
                         }
                         this.foundry.ocr.service.is_some()
@@ -185,10 +342,10 @@ impl Nexus {
         }
         let mut card = panel(t)
             .gap_2()
-            .child(div().text_lg().child(choose("Снимок кузницы · эксперимент", "Foundry snapshot · experimental")))
+            .child(div().text_lg().child(choose("Импорт из кузницы · эксперимент", "Foundry import · experimental")))
             .child(div().text_xs().text_color(rgb(t.muted)).child(choose(
-                "Включи горячую клавишу и нажми её в активном окне Warframe. Один снимок окна, локальное OCR; нет фоновой съёмки, сохранения снимков или отправки данных. Результат только для сверки — партии не создаются автоматически.",
-                "Enable the hotkey, then press it in the active Warframe window. One window snapshot, local OCR; no background capture, saved images or data uploads. Review only — no Foundry jobs are created automatically.",
+                "Включи горячую клавишу и нажми её в активном окне Warframe. Один снимок окна, локальное OCR; нет фоновой съёмки, сохранения снимков или отправки данных. Выбери совпадение и время; таймер создаётся только после подтверждения.",
+                "Enable the hotkey, then press it in the active Warframe window. One window snapshot, local OCR; no background capture, saved images or data uploads. Select the matching item and time; no timer is created until you confirm.",
             )))
             .child(keys)
             .child(button(t, active).id("foundry-ocr-toggle").child(if active {
@@ -218,18 +375,103 @@ impl Nexus {
             }
             Status::Recognized(text) => {
                 let hints = time_hints(text);
-                card = card.child(div().text_xs().child(choose(
-                    "Распознанный текст — проверь название и оставшееся время:",
-                    "Recognized text — verify item name and remaining time:",
-                )));
-                if !hints.is_empty() {
-                    card = card.child(div().text_xs().text_color(rgb(t.accent)).child(format!(
-                        "{} {}",
-                        choose("Возможные таймеры:", "Possible timers:"),
-                        hints.join(" · ")
+                if state.saved {
+                    card = card.child(div().text_color(rgb(t.accent)).child(choose(
+                        "Таймер добавлен. Проверь очередь ниже.",
+                        "Timer imported. Check the queue below.",
                     )));
+                } else {
+                    card = card.child(div().text_sm().child(choose(
+                        "1. Подтверди точное совпадение предмета в каталоге.",
+                        "1. Confirm the exact catalog item.",
+                    )));
+                    if state.lookup_pending {
+                        card = card.child(choose("Сверяем каталог…", "Checking catalog…"));
+                    } else if state.matches.is_empty() {
+                        card = card.child(div().text_xs().text_color(rgb(t.muted)).child(choose(
+                            "Точного совпадения нет. Выбери рецепт вручную или повтори снимок.",
+                            "No exact match. Pick a recipe manually or capture again.",
+                        )));
+                    }
+                    if let Some(error) = &state.lookup_error {
+                        card = card.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.accent))
+                                .child(error.clone()),
+                        );
+                    }
+                    for (i, item) in state.matches.iter().enumerate() {
+                        let id = item.id.clone();
+                        let selected = state.selected_item.as_ref() == Some(&id);
+                        card = card.child(
+                            button(t, selected)
+                                .id(("foundry-ocr-item", i))
+                                .child(format!(
+                                    "{} · {} · {}",
+                                    item.name,
+                                    item.category,
+                                    item.id.rsplit('/').next().unwrap_or(&item.id)
+                                ))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.foundry.ocr.selected_item = Some(id.clone());
+                                    cx.notify();
+                                })),
+                        );
+                    }
+                    card = card.child(div().text_sm().child(choose(
+                        "2. Выбери оставшееся время именно этого предмета.",
+                        "2. Select the remaining time for this item.",
+                    )));
+                    let mut timers = div().flex().gap_2().flex_wrap();
+                    for (i, timer) in hints
+                        .into_iter()
+                        .filter(|s| timer_seconds(s).is_some())
+                        .enumerate()
+                    {
+                        let selected = state.selected_timer.as_ref() == Some(&timer);
+                        timers = timers.child(
+                            button(t, selected)
+                                .id(("foundry-ocr-time", i))
+                                .child(timer.clone())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.foundry.ocr.selected_timer = Some(timer.clone());
+                                    cx.notify();
+                                })),
+                        );
+                    }
+                    card = card.child(timers);
+                    card = card.child(div().text_xs().text_color(rgb(t.muted)).child(choose(
+                        "Сверь название и время с игрой. Таймер отсчитывается от момента снимка. Одна запланированная партия может быть связана с таймером; повторный импорт блокируется.",
+                        "Verify name and time in-game. Countdown starts at capture. One existing planned batch can be linked; duplicate running jobs are blocked.",
+                    )));
+                    if state.selected_item.is_some()
+                        && state.selected_timer.is_some()
+                        && state.importing.is_none()
+                        && !self.profile.busy
+                        && self.profile.view.is_some()
+                    {
+                        card = card.child(
+                            button(t, true)
+                                .id("foundry-ocr-confirm")
+                                .child(choose(
+                                    "3. Подтвердить и добавить таймер",
+                                    "3. Confirm & import timer",
+                                ))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.import_foundry_snapshot(cx)),
+                                ),
+                        );
+                    }
                 }
-                card = card.child(div().text_sm().child(text.clone()));
+                card = card
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(t.muted))
+                            .child(choose("Исходный текст снимка:", "Recognized source text:")),
+                    )
+                    .child(div().text_sm().child(text.clone()));
             }
         }
         card
@@ -367,7 +609,7 @@ mod native {
                     break;
                 }
                 let outcome = match result {
-                    Ok(text) => Event::Recognized(text),
+                    Ok((text, captured_at)) => Event::Recognized(text, captured_at),
                     Err(error) => Event::Failed(error),
                 };
                 if event.send(outcome).is_err() {
@@ -438,7 +680,7 @@ mod native {
             unsafe { RoUninitialize() }
         }
     }
-    fn read_one_snapshot(stop: &AtomicBool) -> Result<String, String> {
+    fn read_one_snapshot(stop: &AtomicBool) -> Result<(String, i64), String> {
         let game = foreground_game()?;
         // Initialize OCR before capturing; if unavailable no screenshot is taken.
         let _init = unsafe { RoInitialize(RO_INIT_MULTITHREADED) }
@@ -471,6 +713,7 @@ mod native {
             ));
         }
         let (pixels, width, height) = snapshot(game, limit)?;
+        let captured_at = nexus_data_sync::live::now();
         if stop.load(Ordering::Acquire) || foreground_game()? != game {
             return Err(failure(
                 "Фокус изменился. Снимок отброшен.",
@@ -527,7 +770,7 @@ mod native {
                 "No text recognized. Open the visible Foundry queue and retry.",
             ))
         } else {
-            Ok(text)
+            Ok((text, captured_at))
         }
     }
 
@@ -637,6 +880,17 @@ mod native {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_title_and_timer_review() {
+        assert_eq!(
+            name_hints("Нова Прайм   01:02:03\nUnknown 99:67:00\nForma\nForma"),
+            vec!["Нова Прайм", "Unknown 99:67:00", "Forma"]
+        );
+        assert_eq!(timer_seconds("01:02:03"), Some(3723));
+        assert_eq!(timer_seconds("00:00:00"), None);
+        assert_eq!(timer_seconds("10:60:00"), None);
+        assert_eq!(timer_seconds("8760:00:01"), None);
+    }
     #[test]
     fn only_exact_warframe_game_executables() {
         assert!(is_warframe_executable(

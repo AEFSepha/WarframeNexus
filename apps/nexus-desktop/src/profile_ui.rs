@@ -75,6 +75,12 @@ impl Nexus {
     }
     pub fn profile_event(&mut self, event: ProfileEvent, cx: &mut Context<Self>) {
         match event {
+            ProfileEvent::FoundryMatches {
+                generation,
+                matches,
+            } => {
+                self.foundry.ocr.set_matches(generation, matches);
+            }
             ProfileEvent::Prepared {
                 generation,
                 preview,
@@ -104,6 +110,7 @@ impl Nexus {
                 if self.foundry.pending {
                     self.foundry.candidate = None;
                     self.foundry.pending = false;
+                    self.foundry.ocr.import_saved();
                 }
                 self.profile.busy = false;
                 self.profile.error = None;
@@ -144,6 +151,7 @@ impl Nexus {
             } if generation == self.profile.generation => {
                 self.profile.busy = false;
                 self.foundry.pending = false;
+                self.foundry.ocr.import_failed();
                 self.profile.error = Some(message);
             }
             _ => {}
