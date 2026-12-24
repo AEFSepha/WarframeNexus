@@ -330,11 +330,12 @@ mod native {
                 _ => {}
             }
             return LRESULT(0);
-        } else if message != 0 && message == taskbar_created() {
-            if !add_icon(hwnd, HICON(icon as *mut _)) {
-                restore(hwnd);
-                remove(hwnd);
-            }
+        } else if message != 0
+            && message == taskbar_created()
+            && !add_icon(hwnd, HICON(icon as *mut _))
+        {
+            restore(hwnd);
+            remove(hwnd);
         }
         unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
     }
