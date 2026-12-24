@@ -125,6 +125,9 @@ fn mission_name(node: &ChartNode) -> String {
     )
 }
 fn faction_name(node: &ChartNode) -> String {
+    if node.faction_en.as_deref() == Some("Crossfire") {
+        return choose("Перекрёстный огонь", "Crossfire").into();
+    }
     raw_or_ru(
         node.faction_en.as_deref(),
         node.faction_ru.as_deref(),
@@ -1155,7 +1158,11 @@ impl Nexus {
                                         t.foreground
                                     }))
                                     .line_clamp(2)
-                                    .child(region_name(region).to_owned()),
+                                    .child(if region.name_en == "Dark Refractory, Deimos" {
+                                        choose("Тёмный Рефракторий", "Dark Refractory").to_owned()
+                                    } else {
+                                        region_name(region).to_owned()
+                                    }),
                             )
                             .child(
                                 div()

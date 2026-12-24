@@ -6,7 +6,51 @@ use nexus_domain::{
     catalog::CatalogItem,
     star_chart::{self, ChartData, ChartNode},
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+type RewardLabels = BTreeMap<String, Option<(String, String)>>;
+fn register_reward_label(
+    unique: &mut RewardLabels,
+    common: &mut BTreeMap<String, BTreeSet<String>>,
+    key: String,
+    id: String,
+    ru: String,
+) {
+    common.entry(key.clone()).or_default().insert(ru.clone());
+    unique
+        .entry(key)
+        .and_modify(|v| {
+            if v.as_ref().is_some_and(|(existing, _)| existing != &id) {
+                *v = None;
+            }
+        })
+        .or_insert(Some((id, ru)));
+}
+
+/// The DE reward tables use 'Lith ... Relic' for Intact and explicit quality for
+/// pre-refined drops. Match only a complete known catalogue family and quality.
+fn relic_alias(name: &str, ru: &str) -> Option<(String, String)> {
+    let (base, quality) = name.rsplit_once(' ')?;
+    if !matches!(
+        base.split_whitespace().next()?,
+        "Lith" | "Meso" | "Neo" | "Axi" | "Requiem"
+    ) || base.split_whitespace().count() != 2
+    {
+        return None;
+    }
+    let suffix = match quality {
+        "Intact" => String::new(),
+        "Exceptional" | "Flawless" | "Radiant" => format!(" ({quality})"),
+        _ => return None,
+    };
+    let alias = nexus_domain::farm::key(&format!("{base} Relic{suffix}"));
+    let label = if ru.is_empty() {
+        String::new()
+    } else {
+        format!("{ru} · {quality}")
+    };
+    Some((alias, label))
+}
 
 impl Database {
     pub async fn star_chart_nodes(&self) -> Result<Vec<ChartNode>> {
@@ -44,19 +88,23 @@ impl Database {
             .ok()
             .flatten()
         {
-            let labels = sqlx::query_as::<_, (String, String, String)>(
-                "SELECT id,name,name_ru FROM items WHERE active=1 AND category != 'Node'",
+            let labels = sqlx::query_as::<_, (String, String, String, String)>(
+                "SELECT id,name,name_ru,category FROM items WHERE active=1 AND category != 'Node'",
             )
             .fetch_all(&self.pool)
             .await?;
             let mut unique = BTreeMap::new();
-            for (id, name, ru) in labels {
+            let mut common = BTreeMap::new();
+            for (id, name, ru, category) in labels {
                 let key = nexus_domain::farm::key(&name);
                 if snapshot.data.contains_key(&key) {
-                    unique
-                        .entry(key)
-                        .and_modify(|v| *v = None)
-                        .or_insert(Some((id, ru)));
+                    register_reward_label(&mut unique, &mut common, key, id.clone(), ru.clone());
+                }
+                if category == "Relics"
+                    && let Some((alias, label)) = relic_alias(&name, &ru)
+                    && snapshot.data.contains_key(&alias)
+                {
+                    register_reward_label(&mut unique, &mut common, alias, id, label);
                 }
             }
             // Component reward names require an exact confirmed parent and a raw drop alias,
@@ -78,17 +126,35 @@ impl Database {
                 } else {
                     format!("{parent_ru} · {ru}")
                 };
-                unique
-                    .entry(key)
-                    .and_modify(|v| {
-                        if v.as_ref().is_some_and(|(existing, _)| existing != &id) {
-                            *v = None;
-                        }
-                    })
-                    .or_insert(Some((id, label)));
+                register_reward_label(&mut unique, &mut common, key, id, label);
             }
             chart.mission_rewards =
                 star_chart::chart_mission_rewards(&chart.nodes, &snapshot.data, &unique);
+            // The same display translation may be safe even when variant ID is ambiguous.
+            // Never fabricate a Library link for this case. Currencies have scoped labels.
+            for rewards in chart.mission_rewards.values_mut() {
+                for reward in rewards {
+                    if reward.localized_name.is_some() {
+                        continue;
+                    }
+                    let Some((key, _)) = nexus_domain::farm::reward_name(&reward.row.raw_reward)
+                    else {
+                        continue;
+                    };
+                    reward.localized_name = common
+                        .get(&key)
+                        .filter(|names| names.len() == 1)
+                        .and_then(|names| names.first())
+                        .filter(|name| !name.is_empty())
+                        .cloned()
+                        .or_else(|| match key.as_str() {
+                            "endo" => Some("Эндо".into()),
+                            "credits cache" => Some("Кредиты (тайник)".into()),
+                            "credits" => Some("Кредиты".into()),
+                            _ => None,
+                        });
+                }
+            }
             chart.mission_table_at = Some(snapshot.fetched_at);
         }
         Ok(chart)
@@ -99,6 +165,46 @@ impl Database {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn relic_refinement_alias_and_ambiguous_names_are_distinct() {
+        assert_eq!(
+            relic_alias("Meso Y2 Intact", "Реликвия Мезо Y2"),
+            Some(("meso y2 relic".into(), "Реликвия Мезо Y2 · Intact".into()))
+        );
+        assert_eq!(
+            relic_alias("Meso Y2 Radiant", "Реликвия Мезо Y2")
+                .unwrap()
+                .0,
+            "meso y2 relic (radiant)"
+        );
+        assert!(relic_alias("Void Relic", "Реликвия").is_none());
+        let mut unique = RewardLabels::new();
+        let mut common = BTreeMap::new();
+        register_reward_label(
+            &mut unique,
+            &mut common,
+            "lanthorn".into(),
+            "a".into(),
+            "Лампа Энтрати".into(),
+        );
+        register_reward_label(
+            &mut unique,
+            &mut common,
+            "lanthorn".into(),
+            "b".into(),
+            "Лампа Энтрати".into(),
+        );
+        assert_eq!(unique["lanthorn"], None);
+        assert_eq!(common["lanthorn"].len(), 1);
+        register_reward_label(
+            &mut unique,
+            &mut common,
+            "lanthorn".into(),
+            "c".into(),
+            "Другое".into(),
+        );
+        assert_eq!(common["lanthorn"].len(), 2);
+    }
     #[tokio::test]
     async fn exact_parent_and_drop_alias_localize_component_reward() -> Result<()> {
         let db = Database::init(
