@@ -34,8 +34,8 @@ fn error_message(error: AddError) -> &'static str {
             "Choose the same attack mode for a like-for-like comparison.",
         ),
         AddError::DifferentSource => choose(
-            "Базовые снимки снаряжения различаются. Открой и сохрани актуальные конфигурации заново.",
-            "Equipment catalogue snapshots differ. Reopen and save the current configurations first.",
+            "Базовые снимки снаряжения различаются. Сравни эти конфигурации отдельно.",
+            "Equipment catalogue snapshots differ. Compare these configurations separately.",
         ),
     }
 }
@@ -246,8 +246,8 @@ impl Nexus {
             "Unmodded baseline, then results in the saved scenarios. Δ base is the change from unmodified equipment; Δ ref is relative to the first configuration only when conditions match. Color marks direction, not a winner.")));
         if items.iter().any(|item| !item.same_conditions(first)) {
             root = root.child(div().text_xs().text_color(rgb(t.accent)).child(choose(
-                "Ручные условия или стаки различаются. Итоги показаны, но прямые Δ между такими билдами скрыты.",
-                "Manual conditions or stacks differ. Results are shown, but direct build-to-build deltas for these configurations are hidden.")));
+                "Ручные условия, стаки или активные усиления различаются. Итоги показаны, но прямые Δ между такими билдами скрыты.",
+                "Manual conditions, stacks or active upgrades differ. Results are shown, but direct build-to-build deltas for these configurations are hidden.")));
         }
         root = root.child(
             div()
