@@ -532,6 +532,7 @@ mod tests {
 
 #[derive(Clone, Debug)]
 pub struct ProfileView {
+    pub farm: crate::farm::Data,
     pub planner_resource_guidance: BTreeMap<String, crate::acquisition::ResourceGuidance>,
     pub planner_source_times: BTreeMap<String, (i64, bool)>,
     pub planner_sources: BTreeMap<String, Vec<crate::acquisition::Source>>,

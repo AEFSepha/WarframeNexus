@@ -585,7 +585,12 @@ impl Database {
         let mastery = self.mastery_report(&profile).await?;
         let foundry_needs =
             nexus_domain::foundry::requirements(profile.foundry.as_deref().unwrap_or_default());
+        let farm = self
+            .farm_view(&plan, &planner_resource_guidance)
+            .await
+            .unwrap_or_default();
         Ok(ProfileView {
+            farm,
             planner_resource_guidance,
             planner_source_times,
             planner_sources,
@@ -596,10 +601,239 @@ impl Database {
             mastery,
         })
     }
+
+    /// Same validated payload/timestamp for the display and route caches. A
+    /// partial/failed refresh leaves both previously saved indices intact.
+    pub async fn cache_acquisition_indexes(
+        &self,
+        key: &str,
+        snapshot: &nexus_domain::live::Snapshot<nexus_domain::acquisition::Index>,
+        raw: &serde_json::Value,
+    ) -> Result<()> {
+        let farm = nexus_domain::farm::parse(raw).context("Missing structured mission rewards")?;
+        let entries = [
+            (key, serde_json::to_string(&snapshot.data)?),
+            (nexus_domain::farm::CACHE_KEY, serde_json::to_string(&farm)?),
+        ];
+        let mut tx = self.pool.begin().await?;
+        for (key, data) in entries {
+            sqlx::query("INSERT INTO http_cache(key,fetched_at,data) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET fetched_at=excluded.fetched_at,data=excluded.data")
+                .bind(key).bind(snapshot.fetched_at).bind(data).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn farm_view(
+        &self,
+        plan: &nexus_domain::profile::Plan,
+        guidance: &BTreeMap<String, nexus_domain::acquisition::ResourceGuidance>,
+    ) -> Result<nexus_domain::farm::Data> {
+        use nexus_domain::{farm, star_chart};
+        let mut result = farm::Data::default();
+        if plan.missing.is_empty() {
+            return Ok(result);
+        }
+        let nodes = self.star_chart_nodes().await?;
+        let region_names: BTreeSet<_> = nodes.iter().map(|n| n.region_en.clone()).collect();
+        result.fetched_at = sqlx::query_scalar("SELECT fetched_at FROM http_cache WHERE key=?")
+            .bind(farm::CACHE_KEY)
+            .fetch_optional(&self.pool)
+            .await?;
+        let mut candidates: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for id in plan
+            .missing
+            .keys()
+            .filter(|id| id.as_str() != CREDITS)
+            .take(1000)
+        {
+            if let Some(g) = guidance.get(id) {
+                result.guidance.insert(id.clone(), g.english.clone());
+                if !g.blueprint_vendor && g.official_reference.is_none() {
+                    let regions = farm::regions(&g.english, &region_names);
+                    if !regions.is_empty() {
+                        result.regional.insert(id.clone(), regions);
+                    }
+                }
+            }
+            if result.fetched_at.is_none() {
+                continue;
+            }
+            let Ok(item) = self.item(id).await else {
+                continue;
+            };
+            if item.id.contains("Tutorial")
+                || item.id.contains("/Beginner/")
+                || item.id.starts_with("/Lotus/StoreItems/")
+                || item.id.ends_with("JunctionReward")
+            {
+                continue;
+            }
+            let mut keys = BTreeSet::<String>::new();
+            if item.category == "Components" {
+                // Generic component labels are ambiguous. A raw reward must be
+                // explicitly named by this exact item's drop data and its known parent.
+                let names: BTreeSet<_> = item.data["drops"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r["type"].as_str())
+                    .map(farm::key)
+                    .collect();
+                for parent_id in item.data["parentUniqueNames"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r.as_str())
+                {
+                    if let Ok(parent) = self.item(parent_id).await {
+                        for alias in [
+                            format!("{} {}", parent.name, item.name),
+                            format!("{} {} Blueprint", parent.name, item.name),
+                        ] {
+                            let alias = farm::key(&alias);
+                            if names.contains(&alias) {
+                                keys.insert(alias);
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Do not guess among same-named catalogue IDs. Exclude only the
+                // explicitly recognized tutorial/store/Junction reward copies.
+                let count:i64=sqlx::query_scalar("SELECT count(*) FROM items WHERE active=1 AND name=? COLLATE NOCASE AND id NOT LIKE '%Tutorial%' AND id NOT LIKE '%/Beginner/%' AND id NOT LIKE '/Lotus/StoreItems/%' AND id NOT LIKE '%JunctionReward'")
+                    .bind(&item.name).fetch_one(&self.pool).await?;
+                if count == 1 && farm::key(&item.name) != "region resource" {
+                    keys.insert(farm::key(&item.name));
+                }
+            }
+            for k in keys {
+                candidates.entry(k).or_default().insert(id.clone());
+            }
+        }
+        candidates.retain(|_, ids| ids.len() == 1);
+        if candidates.is_empty() {
+            return Ok(result);
+        }
+        let keys_json = serde_json::to_string(&candidates.keys().collect::<Vec<_>>())?;
+        let rows=sqlx::query("SELECT j.key AS reward_name,j.value AS source_rows FROM http_cache c,json_each(c.data) j WHERE c.key=? AND j.key IN (SELECT value FROM json_each(?))")
+            .bind(farm::CACHE_KEY).bind(keys_json).fetch_all(&self.pool).await?;
+        for row in rows {
+            let name: String = row.get("reward_name");
+            let raw: String = row.get("source_rows");
+            let Some(id) = candidates.get(&name).and_then(|ids| ids.first()) else {
+                continue;
+            };
+            let Ok(mut sources) = serde_json::from_str::<Vec<farm::RewardRow>>(&raw) else {
+                continue;
+            };
+            for source in &mut sources {
+                let name = if source.node.mode == "Caches" {
+                    source
+                        .node
+                        .node
+                        .strip_suffix(" (Caches)")
+                        .unwrap_or(&source.node.node)
+                } else {
+                    &source.node.node
+                };
+                if let Some(node) = star_chart::resolve_node(&nodes, &source.node.area, name) {
+                    source.node.node_id = Some(node.id.clone());
+                    source.node.access_region = Some(node.region_en.clone());
+                }
+            }
+            result.exact.entry(id.clone()).or_default().extend(sources);
+        }
+        Ok(result)
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn farm_sources_match_exact_missing_ids_and_cache_age() -> Result<()> {
+        use nexus_domain::{acquisition, farm, live::Snapshot};
+        use serde_json::json;
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let node = CatalogItem {
+            id: "SolNode28".into(),
+            name: "Terminus".into(),
+            name_ru: "Terminus".into(),
+            category: "Node".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: json!({"systemName":"Mercury","systemIndex":0}),
+        };
+        let resource = CatalogItem {
+            id: "/Lotus/Types/Items/MiscItems/TestOre".into(),
+            name: "Test Ore".into(),
+            name_ru: "Руда".into(),
+            category: "Resources".into(),
+            description: "Location: Mercury".into(),
+            description_ru: String::new(),
+            data: json!({"type":"Resource"}),
+        };
+        let goal = CatalogItem {
+            id: "goal".into(),
+            name: "Goal".into(),
+            name_ru: String::new(),
+            category: "Warframes".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: json!({"components":[{"uniqueName":resource.id,"itemCount":3}]}),
+        };
+        db.replace_catalog(&[node, resource.clone(), goal], 1)
+            .await?;
+        db.change_profile(
+            0,
+            ProfileChange::AddGoal {
+                identity: db.profile_identity("goal").await?,
+            },
+        )
+        .await?;
+        let raw = json!({"missionRewards":{"Mercury":{"Terminus (Caches)":{"gameMode":"Caches","isEvent":false,"rewards":{"C":[{"itemName":"2X Test Ore","chance":10.},{"itemName":"Other","chance":90.}]}}}}});
+        let snapshot = Snapshot {
+            data: acquisition::parse(&raw).unwrap(),
+            fetched_at: 42,
+        };
+        db.cache_acquisition_indexes(acquisition::CACHE_KEY, &snapshot, &raw)
+            .await?;
+        let view = db.profile_view().await?;
+        assert_eq!(view.farm.fetched_at, Some(42));
+        let rows = &view.farm.exact[&resource.id];
+        assert_eq!(rows[0].node.node_id.as_deref(), Some("SolNode28"));
+        assert_eq!(rows[0].rotation.as_deref(), Some("C"));
+        assert_eq!(rows[0].quantity, Some(2));
+        assert_eq!(rows[0].chance, Some(10.));
+        assert_eq!(view.farm.regional[&resource.id], ["Mercury"]);
+        assert_eq!(view.plan.missing[&resource.id], 3);
+        let invalid = json!({"missionRewards":{}});
+        assert!(
+            db.cache_acquisition_indexes(
+                acquisition::CACHE_KEY,
+                &Snapshot {
+                    data: snapshot.data,
+                    fetched_at: 84
+                },
+                &invalid
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(db.profile_view().await?.farm.fetched_at, Some(42));
+        let mut access = farm::Constraints::default();
+        access.nodes.insert("SolNode28".into(), farm::Access::Open);
+        let routes = farm::suggest(&view.farm, &view.plan.missing, &access);
+        assert_eq!(routes.routes[0].covered.len(), 1);
+        assert_eq!(db.profile().await?.revision, 1);
+        Ok(())
+    }
     #[tokio::test]
     async fn planner_resource_guidance_and_cached_sources_keep_exact_scope_and_age() -> Result<()> {
         use nexus_domain::{

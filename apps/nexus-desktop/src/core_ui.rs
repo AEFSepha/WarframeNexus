@@ -211,6 +211,12 @@ impl Nexus {
                             label: "Каталог Market",
                             ..
                         } => self.live.market_loading = false,
+                        nexus_data_sync::startup::StartupEvent::Step {
+                            label: "Таблицы добычи",
+                            success: true,
+                        } if self.section == crate::STAR_CHART_SECTION => {
+                            self.load_star_chart(true, cx);
+                        }
                         nexus_data_sync::startup::StartupEvent::Finished {
                             offline: true, ..
                         } => {
@@ -233,6 +239,9 @@ impl Nexus {
                 Event::Builds(event) => self.builds_event(event, cx),
                 Event::Editor(event) => self.editor_event(event, cx),
                 Event::Profile(event) => self.profile_event(event, cx),
+                Event::StarChart { generation, result } => {
+                    self.star_chart_event(generation, result, cx)
+                }
                 Event::Live(event) => self.live_event(event, cx),
                 Event::Ready(stats) => {
                     self.startup.ready = true;
@@ -261,6 +270,9 @@ impl Nexus {
                         self.search_now(cx);
                     }
                     self.profile_load(cx);
+                    if self.section == crate::STAR_CHART_SECTION {
+                        self.load_star_chart(true, cx);
+                    }
                 }
                 Event::Library {
                     state,

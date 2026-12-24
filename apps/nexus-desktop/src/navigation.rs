@@ -272,6 +272,7 @@ impl Nexus {
         }
         match section {
             5 | 6 | crate::FOUNDRY_SECTION => self.profile_load(cx),
+            crate::STAR_CHART_SECTION => self.load_star_chart(false, cx),
             7 => self.builds_load(false, cx),
             8 if !self.editor.active => self.editor_library(cx),
             2 => {

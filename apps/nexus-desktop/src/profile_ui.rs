@@ -1052,6 +1052,7 @@ impl Nexus {
                 "Есть неполные или циклические зависимости — проверь предупреждения целей.",
             )));
         }
+        root = root.child(self.farm_panel(view, cx));
         let shopping_summary = self.planner_shopping_view(view, cx);
         let mut goals_list = div().flex().flex_col().gap_3();
         if view.profile.goals.is_empty() {

@@ -5,6 +5,7 @@ pub mod library;
 mod live;
 mod mastery;
 pub mod profile;
+mod star_chart;
 use nexus_domain::catalog::{CatalogItem, CatalogStats, aliases, near, normalize};
 use sqlx::{
     Row, SqlitePool,
