@@ -40,7 +40,11 @@ impl Service {
                 )?;
                 let time = now();
                 self.db.replace_market(&rows, time).await?;
-                let _ = events.send(Event::Live(LiveEvent::Manifest { i64_time: time }));
+                let _ = events.send(Event::Live(LiveEvent::Manifest {
+                    i64_time: time,
+                    cached: false,
+                    refreshing: false,
+                }));
             }
             Ok::<_, anyhow::Error>(())
         })
