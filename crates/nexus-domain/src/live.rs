@@ -92,6 +92,7 @@ pub struct OrderFilter {
 impl OrderFilter {
     pub fn matches(&self, o: &Order) -> bool {
         o.visible
+            && matches!(o.side.as_str(), "sell" | "buy")
             && o.quantity >= self.min_quantity
             && (self.side.is_empty() || self.side == o.side)
             && match self.status.as_str() {
@@ -108,10 +109,49 @@ impl OrderFilter {
 pub struct PriceSummary {
     pub count: usize,
     pub min_sell: Option<u64>,
+    pub max_sell: Option<u64>,
+    pub min_buy: Option<u64>,
     pub max_buy: Option<u64>,
+    pub sell_count: usize,
+    pub buy_count: usize,
+    /// Distinct seller accounts reported online or in game in this snapshot.
+    pub online_seller_count: usize,
+    pub sell_buckets: Vec<PriceBucket>,
     pub median_sell: Option<f64>,
     pub mean_sell: Option<f64>,
 }
+#[derive(Debug, PartialEq, Eq)]
+pub struct PriceBucket {
+    pub from: u64,
+    pub to: u64,
+    pub count: usize,
+}
+
+/// Up to five inclusive price ranges. u128 prevents overflow at extreme prices;
+/// there are no synthetic counts or smoothed values. Input prices are sorted.
+fn sell_buckets(sorted: &[u64]) -> Vec<PriceBucket> {
+    let (Some(&min), Some(&max)) = (sorted.first(), sorted.last()) else {
+        return Vec::new();
+    };
+    let span = u128::from(max) - u128::from(min) + 1;
+    let width = span.div_ceil(5);
+    let bins = span.div_ceil(width) as usize;
+    let mut result: Vec<_> = (0..bins)
+        .map(|i| {
+            let start = u128::from(min) + i as u128 * width;
+            PriceBucket {
+                from: start as u64,
+                to: (start + width - 1).min(u128::from(max)) as u64,
+                count: 0,
+            }
+        })
+        .collect();
+    for &price in sorted {
+        result[((u128::from(price) - u128::from(min)) / width) as usize].count += 1;
+    }
+    result
+}
+
 pub fn summarize(orders: &[&Order]) -> PriceSummary {
     let mut sells: Vec<_> = orders
         .iter()
@@ -120,14 +160,27 @@ pub fn summarize(orders: &[&Order]) -> PriceSummary {
         .collect();
     sells.sort_unstable();
     let n = sells.len();
+    let buyers: Vec<_> = orders.iter().filter(|o| o.side == "buy").collect();
+    let online_sellers: std::collections::HashSet<_> = orders
+        .iter()
+        .filter(|o| o.side == "sell" && matches!(o.user.status.as_str(), "online" | "ingame"))
+        .map(|o| {
+            (
+                o.user.ingame_name.to_lowercase(),
+                o.user.platform.to_lowercase(),
+            )
+        })
+        .collect();
     PriceSummary {
         count: orders.len(),
         min_sell: sells.first().copied(),
-        max_buy: orders
-            .iter()
-            .filter(|o| o.side == "buy")
-            .map(|o| o.platinum)
-            .max(),
+        max_sell: sells.last().copied(),
+        min_buy: buyers.iter().map(|o| o.platinum).min(),
+        max_buy: buyers.iter().map(|o| o.platinum).max(),
+        sell_count: n,
+        buy_count: buyers.len(),
+        online_seller_count: online_sellers.len(),
+        sell_buckets: sell_buckets(&sells),
         median_sell: if n == 0 {
             None
         } else {
@@ -208,6 +261,59 @@ mod tests {
         other.platinum = 20;
         assert_eq!(summarize(&[&order, &other]).median_sell, Some(15.));
         assert_eq!(summarize(&[]).min_sell, None);
+    }
+    #[test]
+    fn market_distribution_accounts_and_ranges_are_exact() {
+        let base: Order = serde_json::from_value(serde_json::json!({"id":"a","type":"sell","platinum":10,"quantity":3,"rank":0,"visible":true,"user":{"ingameName":"Trader","status":"ingame","platform":"pc"}})).unwrap();
+        let mut duplicate_seller = base.clone();
+        duplicate_seller.platinum = 20;
+        let mut offline_seller = base.clone();
+        offline_seller.platinum = 30;
+        offline_seller.user.status = "offline".into();
+        offline_seller.user.ingame_name = "AnotherTrader".into();
+        let mut buyer = base.clone();
+        buyer.side = "buy".into();
+        buyer.platinum = 8;
+        let summary = summarize(&[&base, &duplicate_seller, &offline_seller, &buyer]);
+        assert_eq!(
+            (
+                summary.sell_count,
+                summary.buy_count,
+                summary.online_seller_count
+            ),
+            (3, 1, 1)
+        );
+        assert_eq!(
+            (
+                summary.min_sell,
+                summary.max_sell,
+                summary.min_buy,
+                summary.max_buy
+            ),
+            (Some(10), Some(30), Some(8), Some(8))
+        );
+        assert_eq!(
+            summary.sell_buckets.iter().map(|b| b.count).sum::<usize>(),
+            3
+        );
+        assert_eq!(summary.sell_buckets.first().unwrap().from, 10);
+        assert_eq!(summary.sell_buckets.last().unwrap().to, 30);
+        assert!(summarize(&[&buyer]).sell_buckets.is_empty());
+        assert_eq!(
+            sell_buckets(&[42, 42]),
+            vec![PriceBucket {
+                from: 42,
+                to: 42,
+                count: 2
+            }]
+        );
+        assert_eq!(
+            sell_buckets(&[0, u64::MAX])
+                .iter()
+                .map(|b| b.count)
+                .sum::<usize>(),
+            2
+        );
     }
     #[test]
     fn expired_and_future_events_are_not_active() {

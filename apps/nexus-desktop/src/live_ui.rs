@@ -22,6 +22,10 @@ pub struct LiveState {
     pub orders: Option<Snapshot<Vec<Order>>>,
     pub order_generation: u64,
     pub manifest_time: Option<i64>,
+    pub manifest_cached: bool,
+    pub orders_cached: bool,
+    pub orders_error: Option<String>,
+    pub market_search_error: Option<String>,
     pub market_error: Option<String>,
     pub market_loading: bool,
     pub orders_loading: bool,
@@ -32,6 +36,7 @@ pub struct LiveState {
     pub filter_values: [String; 4],
     pub world: Option<Snapshot<Value>>,
     pub world_error: Option<String>,
+    pub world_cached: bool,
     pub world_cycles: Option<Snapshot<world_cycles::CycleSnapshot>>,
     pub world_cycles_error: Option<String>,
     pub world_loading: bool,
@@ -68,6 +73,10 @@ impl Default for LiveState {
             orders: None,
             order_generation: 0,
             manifest_time: None,
+            manifest_cached: false,
+            orders_cached: false,
+            orders_error: None,
+            market_search_error: None,
             market_error: None,
             market_loading: false,
             orders_loading: false,
@@ -78,6 +87,7 @@ impl Default for LiveState {
             filter_values: Default::default(),
             world: None,
             world_error: None,
+            world_cached: false,
             world_cycles: None,
             world_cycles_error: None,
             world_loading: false,
@@ -107,7 +117,7 @@ impl Default for LiveState {
 }
 pub const PLATFORMS: [&str; 5] = ["pc", "ps4", "xbox", "switch", "mobile"];
 pub fn age(time: i64) -> String {
-    let seconds = now().saturating_sub(time);
+    let seconds = now().saturating_sub(time).max(0);
     if seconds < 60 {
         format!("{seconds} с назад")
     } else {
@@ -584,7 +594,7 @@ fn world_named_reward(data: &Value, source: &str) -> String {
 impl Nexus {
     pub fn live_send(&mut self, command: LiveCommand) {
         if self.core.commands.send(Command::Live(command)).is_err() {
-            self.live.market_error = Some("Служба данных остановлена".into());
+            crate::diagnostics::note("Live data service stopped");
         }
     }
     pub fn live_tick(&mut self, cx: &mut Context<Self>) {
@@ -642,18 +652,10 @@ impl Nexus {
                 self.refresh_world(true, cx);
             }
         }
-        if self.section == 4
-            && !self.live.orders_loading
-            && self
-                .live
-                .orders
-                .as_ref()
-                .is_some_and(|s| s.stale(current, 60))
-        {
-            // Age is always visible; refresh is explicit to avoid repeatedly querying an idle page.
-            cx.notify();
-        }
-        if matches!(self.section, 0 | 2 | 3 | 4 | 6 | 7 | crate::FOUNDRY_SECTION)
+        // A Market page can contain 100 order rows; five-second age updates are enough.
+        // Responses and clicks still invalidate immediately; only the idle clock is throttled.
+        if matches!(self.section, 0 | 2 | 3 | 6 | 7 | crate::FOUNDRY_SECTION)
+            || (self.section == 4 && current % 5 == 0)
             || self.foundry_ready() > 0
         {
             cx.notify();
@@ -661,9 +663,17 @@ impl Nexus {
     }
     pub fn live_event(&mut self, event: LiveEvent, cx: &mut Context<Self>) {
         match event {
-            LiveEvent::Manifest { i64_time } => {
+            LiveEvent::Manifest {
+                i64_time,
+                cached,
+                refreshing,
+            } => {
                 self.live.manifest_time = Some(i64_time);
-                self.live.market_loading = false;
+                self.live.manifest_cached = cached;
+                self.live.market_loading = refreshing;
+                if !refreshing {
+                    self.live.market_error = None;
+                }
                 self.market_search_now(cx);
                 if self
                     .live
@@ -681,12 +691,19 @@ impl Nexus {
                 if generation == self.live.market_generation =>
             {
                 self.live.market_items = items;
+                self.live.market_search_error = None;
             }
             LiveEvent::Orders {
                 generation,
                 snapshot,
+                cached,
+                refreshing,
             } if generation == self.live.order_generation => {
-                self.live.orders_loading = snapshot.stale(now(), 60);
+                self.live.orders_loading = refreshing;
+                self.live.orders_cached = cached;
+                if !refreshing {
+                    self.live.orders_error = None;
+                }
                 self.live.orders = Some(snapshot);
             }
             LiveEvent::Link { generation, item } if generation == self.core.detail_generation => {
@@ -704,9 +721,11 @@ impl Nexus {
             LiveEvent::World {
                 language,
                 snapshot,
+                cached,
                 refreshing,
             } if language == crate::i18n::choose("ru", "en") => {
                 self.live.world_loading = refreshing;
+                self.live.world_cached = cached;
                 if refreshing {
                     self.live.world_request_language = Some(language);
                     self.live.world_attempt = self.live.world_attempt.max(now());
@@ -773,9 +792,13 @@ impl Nexus {
                 }
                 "orders" if generation == Some(self.live.order_generation) => {
                     self.live.orders_loading = false;
-                    self.live.market_error = Some(message);
+                    self.live.orders_error = Some(message);
                 }
-                "manifest" | "market-search" => {
+                "market-search" if generation == Some(self.live.market_generation) => {
+                    self.live.market_search_error = Some(message);
+                    self.live.market_items.clear();
+                }
+                "manifest" => {
                     self.live.market_loading = false;
                     self.live.market_error = Some(message);
                 }
@@ -787,11 +810,20 @@ impl Nexus {
     }
     pub fn market_search_now(&mut self, cx: &mut Context<Self>) {
         self.live.market_generation += 1;
-        self.live_send(LiveCommand::MarketSearch {
-            generation: self.live.market_generation,
-            query: self.live.market_query.clone(),
-            offset: self.live.market_offset,
-        });
+        self.live.market_search_error = None;
+        if self
+            .core
+            .commands
+            .send(Command::Live(LiveCommand::MarketSearch {
+                generation: self.live.market_generation,
+                query: self.live.market_query.clone(),
+                offset: self.live.market_offset,
+            }))
+            .is_err()
+        {
+            self.live.market_search_error = Some("Служба данных остановлена".into());
+            self.live.market_items.clear();
+        }
         cx.notify();
     }
     pub fn market_query_changed(&mut self, query: String, cx: &mut Context<Self>) {
@@ -809,7 +841,15 @@ impl Nexus {
     pub fn refresh_manifest(&mut self, force: bool, cx: &mut Context<Self>) {
         self.live.market_loading = true;
         self.live.market_error = None;
-        self.live_send(LiveCommand::Manifest { force });
+        if self
+            .core
+            .commands
+            .send(Command::Live(LiveCommand::Manifest { force }))
+            .is_err()
+        {
+            self.live.market_loading = false;
+            self.live.market_error = Some("Служба данных остановлена".into());
+        }
         cx.notify();
     }
     pub fn refresh_world(&mut self, force: bool, cx: &mut Context<Self>) {
@@ -866,14 +906,22 @@ impl Nexus {
         if let Some(item) = self.live.market_item.clone() {
             self.live.order_generation += 1;
             self.live.orders_loading = true;
-            self.live.market_error = None;
-            self.live_send(LiveCommand::Orders {
-                generation: self.live.order_generation,
-                item: Box::new(item),
-                platform: PLATFORMS[self.live.platform].into(),
-                crossplay: self.live.crossplay,
-                force,
-            });
+            self.live.orders_error = None;
+            if self
+                .core
+                .commands
+                .send(Command::Live(LiveCommand::Orders {
+                    generation: self.live.order_generation,
+                    item: Box::new(item),
+                    platform: PLATFORMS[self.live.platform].into(),
+                    crossplay: self.live.crossplay,
+                    force,
+                }))
+                .is_err()
+            {
+                self.live.orders_loading = false;
+                self.live.orders_error = Some("Служба данных остановлена".into());
+            }
         }
         cx.notify();
     }
@@ -1079,21 +1127,55 @@ impl Nexus {
         }
         let server = data["timestamp"].as_str().and_then(timestamp);
         let stale = snapshot.stale(now, WORLD_REFRESH_SECONDS + 60)
-            || server.is_none_or(|s| snapshot.fetched_at.saturating_sub(s) > 180);
+            || server.is_none_or(|s| {
+                snapshot.fetched_at.saturating_sub(s) > 180 || s > now.saturating_add(60)
+            });
+        let source_status = if stale {
+            crate::i18n::choose(
+                "Снимок устарел · доступность не подтверждена",
+                "Expired snapshot · availability unconfirmed",
+            )
+        } else if self.live.world_error.is_some() {
+            crate::i18n::choose(
+                "Последний снимок · обновление не удалось",
+                "Last snapshot · refresh failed",
+            )
+        } else if self.live.world_cached {
+            crate::i18n::choose("Сохранённый снимок", "Cached snapshot")
+        } else {
+            crate::i18n::choose("Полученный снимок", "Fetched snapshot")
+        };
+        let fetching = if self.live.world_loading {
+            crate::i18n::choose(" · обновляем", " · refreshing")
+        } else {
+            ""
+        };
+        // `age` uses Russian templates translated by child(); split status and timestamps
+        // to retain localization without losing source identity.
         root = root.child(
             div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
                 .text_sm()
-                .text_color(rgb(if stale { t.accent } else { t.muted }))
-                .child(tr(format!(
-                    "{} · обновлено {} · источник {}",
-                    if stale {
-                        "Снимок устарел — доступность не подтверждена"
-                    } else {
-                        "Снимок Worldstate"
-                    },
-                    age(snapshot.fetched_at),
-                    server.map(age).unwrap_or_else(|| "—".into())
-                ))),
+                .text_color(rgb(if stale || self.live.world_error.is_some() {
+                    t.accent
+                } else {
+                    t.muted
+                }))
+                .child(format!("{source_status}{fetching} · WarframeStat.us"))
+                .child(
+                    div()
+                        .text_color(rgb(t.muted))
+                        .child(crate::i18n::choose("Получено:", "Fetched:")),
+                )
+                .child(tr(age(snapshot.fetched_at)))
+                .child(
+                    div()
+                        .text_color(rgb(t.muted))
+                        .child(crate::i18n::choose("Сервер:", "Server:")),
+                )
+                .child(tr(server.map(age).unwrap_or_else(|| "—".into()))),
         );
         let tabs = div()
             .flex()

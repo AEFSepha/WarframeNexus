@@ -65,6 +65,8 @@ pub enum LiveEvent {
     },
     Manifest {
         i64_time: i64,
+        cached: bool,
+        refreshing: bool,
     },
     MarketResults {
         generation: u64,
@@ -73,6 +75,8 @@ pub enum LiveEvent {
     Orders {
         generation: u64,
         snapshot: Snapshot<Vec<Order>>,
+        cached: bool,
+        refreshing: bool,
     },
     Link {
         generation: u64,
@@ -81,6 +85,7 @@ pub enum LiveEvent {
     World {
         language: &'static str,
         snapshot: Snapshot<Value>,
+        cached: bool,
         refreshing: bool,
     },
     WorldCycles {
@@ -565,12 +570,15 @@ impl Service {
                         return Ok(());
                     };
                     let old = self.db.cached::<Value>("market-manifest").await?;
+                    let refresh = force || old.as_ref().is_none_or(|s| s.stale(now(), 86400));
                     if let Some(old) = &old {
                         emit(LiveEvent::Manifest {
                             i64_time: old.fetched_at,
+                            cached: true,
+                            refreshing: refresh,
                         });
                     }
-                    if force || old.as_ref().is_none_or(|s| s.stale(now(), 86400)) {
+                    if refresh {
                         let rows = parse_manifest(
                             &self
                                 .http
@@ -582,7 +590,11 @@ impl Service {
                         )?;
                         let time = now();
                         self.db.replace_market(&rows, time).await?;
-                        emit(LiveEvent::Manifest { i64_time: time });
+                        emit(LiveEvent::Manifest {
+                            i64_time: time,
+                            cached: false,
+                            refreshing: false,
+                        });
                     }
                 }
                 LiveCommand::MarketSearch {
@@ -612,13 +624,16 @@ impl Service {
                     let _guard = self.orders.lock().await;
                     let key = format!("orders:{}:{}:{}", item.id, platform, crossplay);
                     let old = self.db.cached::<Vec<Order>>(&key).await?;
+                    let refresh = force || old.as_ref().is_none_or(|s| s.stale(now(), 60));
                     if let Some(old) = &old {
                         emit(LiveEvent::Orders {
                             generation,
                             snapshot: old.clone(),
+                            cached: true,
+                            refreshing: refresh,
                         });
                     }
-                    if force || old.as_ref().is_none_or(|s| s.stale(now(), 60)) {
+                    if refresh {
                         let bytes = self
                             .http
                             .get_with_headers(
@@ -640,6 +655,8 @@ impl Service {
                         emit(LiveEvent::Orders {
                             generation,
                             snapshot,
+                            cached: false,
+                            refreshing: false,
                         });
                     }
                 }
@@ -689,6 +706,7 @@ impl Service {
                         emit(LiveEvent::World {
                             language,
                             snapshot: old.clone(),
+                            cached: true,
                             refreshing: refresh,
                         });
                     }
@@ -709,6 +727,7 @@ impl Service {
                         emit(LiveEvent::World {
                             language,
                             snapshot: snapshot.clone(),
+                            cached: false,
                             refreshing: true,
                         });
                         let cache_key =
@@ -744,6 +763,7 @@ impl Service {
                         emit(LiveEvent::World {
                             language,
                             snapshot: localized.unwrap_or(snapshot),
+                            cached: false,
                             refreshing: false,
                         });
                     } else if let Some(old) = old {
@@ -760,6 +780,7 @@ impl Service {
                         emit(LiveEvent::World {
                             language,
                             snapshot: localized,
+                            cached: true,
                             refreshing: false,
                         });
                     }
@@ -937,6 +958,56 @@ mod tests {
                 .is_some()
         );
         // Temporary database is isolated; close pool before removing test files.
+        drop(service);
+        drop(db);
+        let _ = std::fs::remove_file(folder.join("test.sqlite3"));
+        let _ = std::fs::remove_file(folder.join("test.sqlite3-wal"));
+        let _ = std::fs::remove_file(folder.join("test.sqlite3-shm"));
+        let _ = std::fs::remove_dir(&folder);
+    }
+    #[tokio::test]
+    async fn fresh_market_cache_is_not_reported_as_a_network_response() {
+        let folder = std::env::temp_dir().join(format!(
+            "nexus-market-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&folder).unwrap();
+        let db = Database::open(&folder.join("test.sqlite3")).await.unwrap();
+        let service = Service::new(db.clone(), Http::new().unwrap());
+        let item: MarketItem =
+            serde_json::from_value(serde_json::json!({"id":"market-test","slug":"test"})).unwrap();
+        let fetched_at = now();
+        db.cache(
+            "orders:market-test:pc:false",
+            &Snapshot {
+                fetched_at,
+                data: Vec::<Order>::new(),
+            },
+        )
+        .await
+        .unwrap();
+        let (sender, receiver) = mpsc::channel();
+        service
+            .handle(
+                LiveCommand::Orders {
+                    generation: 1,
+                    item: Box::new(item),
+                    platform: "pc".into(),
+                    crossplay: false,
+                    force: false,
+                },
+                sender,
+            )
+            .await;
+        let event = receiver.try_recv().unwrap();
+        assert!(
+            matches!(event, Event::Live(LiveEvent::Orders { generation: 1, snapshot, cached: true, refreshing: false }) if snapshot.fetched_at == fetched_at && snapshot.data.is_empty())
+        );
+        assert!(receiver.try_recv().is_err());
         drop(service);
         drop(db);
         let _ = std::fs::remove_file(folder.join("test.sqlite3"));
