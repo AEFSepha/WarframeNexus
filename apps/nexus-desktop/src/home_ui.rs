@@ -573,12 +573,17 @@ impl Nexus {
                 ),
         );
         let primary = self.live.world.as_ref();
-        let stale =
-            primary.is_some_and(|s| stale_world(s, current)) || self.live.world_error.is_some();
+        let stale = primary.is_some_and(|s| stale_world(s, current))
+            || self.live.world_error.is_some()
+            || self.live.world_cached;
         let mut events = primary
             .map(|s| world_events(&s.data, current))
             .unwrap_or_default();
-        if let Some(cycle) = nearest_cycle(primary, self.live.world_cycles.as_ref(), current) {
+        if let Some(cycle) = nearest_cycle(
+            primary.filter(|_| !self.live.world_cached),
+            self.live.world_cycles.as_ref(),
+            current,
+        ) {
             events.push(cycle);
         }
         events.sort_by_key(|event| event.at);

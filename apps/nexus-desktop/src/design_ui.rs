@@ -7,13 +7,17 @@ use nexus_glass::{THEMES, Theme};
 #[path = "home_ui.rs"]
 mod home_ui;
 
+pub(crate) const CARD_RADIUS: f32 = 12.;
+pub(crate) const CONTROL_RADIUS: f32 = 8.;
+pub(crate) const CONTROL_HEIGHT: f32 = 36.;
+
 pub(crate) fn panel(t: Theme) -> Div {
     div()
         .flex()
         .flex_col()
         .gap_3()
         .p_4()
-        .rounded(px(12.))
+        .rounded(px(CARD_RADIUS))
         .bg(rgba((t.background << 8) | 0x48))
         .border_1()
         .border_color(rgba((t.foreground << 8) | 0x14))
@@ -30,10 +34,10 @@ pub(crate) fn page(t: Theme) -> Div {
 
 pub(crate) fn button(t: Theme, selected: bool) -> Div {
     div()
-        .min_h(px(36.))
+        .min_h(px(CONTROL_HEIGHT))
         .px_3()
         .py_2()
-        .rounded(px(8.))
+        .rounded(px(CONTROL_RADIUS))
         .cursor_pointer()
         .text_sm()
         .line_height(px(20.))
@@ -50,8 +54,16 @@ pub(crate) fn button(t: Theme, selected: bool) -> Div {
         }))
         .text_color(rgb(if selected { t.accent } else { t.foreground }))
         .hover(move |el| {
-            el.bg(rgba((t.foreground << 8) | 0x0c))
-                .border_color(rgba((t.foreground << 8) | 0x28))
+            el.bg(rgba(if selected {
+                (t.accent << 8) | 0x24
+            } else {
+                (t.foreground << 8) | 0x0c
+            }))
+            .border_color(rgba(if selected {
+                (t.accent << 8) | 0x68
+            } else {
+                (t.foreground << 8) | 0x28
+            }))
         })
 }
 
