@@ -621,8 +621,16 @@ impl Nexus {
             result = result.child(muted(
                 t,
                 format!(
-                    "Digital Extremes · {}",
-                    crate::i18n::text(&age(s.data.source_at))
+                    "Digital Extremes · {} · {}",
+                    crate::i18n::text(&age(s.data.source_at)),
+                    if self.live.world_cycles_error.is_some() {
+                        choose(
+                            "Резервный снимок — обновление недоступно",
+                            "Saved fallback — refresh unavailable",
+                        )
+                    } else {
+                        choose("Расчёт по снимку", "Calculated from snapshot")
+                    }
                 ),
             ));
         }
