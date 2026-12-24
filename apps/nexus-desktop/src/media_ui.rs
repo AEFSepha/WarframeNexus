@@ -56,7 +56,24 @@ impl Nexus {
         } {
             1 => {
                 if !self.core.full_page {
-                    for item in self.core.items.iter().take(48) {
+                    // Prioritize rows near the current scroll position, then prefetch
+                    // the bounded remainder. Using an estimate rather than clipping
+                    // the page avoids losing images during animated window resizing.
+                    let columns = if self.core.grid {
+                        self.library_columns.max(1)
+                    } else {
+                        1
+                    };
+                    let stride = if self.core.grid { 272. } else { 88. };
+                    let first = ((-f32::from(self.core.result_scroll.offset().y)).max(0.) / stride)
+                        as usize;
+                    let count = self.core.items.len().min(48);
+                    let start = first.saturating_sub(1).saturating_mul(columns).min(count);
+                    for item in self.core.items[..count]
+                        .iter()
+                        .skip(start)
+                        .chain(self.core.items[..start].iter())
+                    {
                         requests.push((item.id.clone(), Some(item.id.clone()), None));
                     }
                 }
@@ -263,8 +280,17 @@ impl Nexus {
                         .goals
                         .iter()
                         .map(|g| &g.item_id)
-                        .chain(view.plan.missing.keys())
-                        .take(60)
+                        .take(48)
+                        .chain(
+                            view.plan
+                                .missing
+                                .keys()
+                                .skip(crate::planner_ui::page_offset(
+                                    view.plan.missing.len(),
+                                    self.profile.planner_offset,
+                                ))
+                                .take(nexus_domain::planner_market::PAGE_SIZE),
+                        )
                     {
                         requests.push((id.clone(), Some(id.clone()), None));
                     }
