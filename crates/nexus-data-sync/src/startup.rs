@@ -130,6 +130,7 @@ pub(crate) async fn run(
         let _ = events.send(Event::Live(live::LiveEvent::World {
             language,
             snapshot,
+            cached: true,
             refreshing: false,
         }));
     }
@@ -145,6 +146,8 @@ pub(crate) async fn run(
     if let Ok(Some(Snapshot { fetched_at, .. })) = db.cached::<Value>("market-manifest").await {
         let _ = events.send(Event::Live(live::LiveEvent::Manifest {
             i64_time: fetched_at,
+            cached: true,
+            refreshing: false,
         }));
     }
     let online =
@@ -244,7 +247,7 @@ mod tests {
         let forwarding = tokio::spawn(async move {
             forward_live_job(async move {
                 sender.send(Event::Live(live::LiveEvent::World {
-                    language: "ru", snapshot: Snapshot { fetched_at: 1, data: serde_json::json!({"timestamp":"2026-12-23T06:00:00Z","fissures":[]}) }, refreshing: true,
+                    language: "ru", snapshot: Snapshot { fetched_at: 1, data: serde_json::json!({"timestamp":"2026-12-23T06:00:00Z","fissures":[]}) }, cached: false, refreshing: true,
                 })).unwrap();
                 // Simulate optional cache/localization waiting on a busy database.
                 let _ = wait.await;
