@@ -1,3 +1,4 @@
+mod build_comparison_ui;
 use crate::Nexus;
 use crate::design_ui::button;
 use crate::i18n::child as tr;
@@ -41,6 +42,11 @@ pub struct EditorState {
     pub riven_form: Option<crate::editor_boosts_ui::RivenForm>,
     pub saved: Vec<Draft>,
     pub saved_loaded: bool,
+    pub(crate) compare_selection: nexus_domain::editor_comparison::Selection,
+    pub(crate) compare_open: bool,
+    pub(crate) compare_differences: bool,
+    pub(crate) compare_scroll: gpui::ScrollHandle,
+    pub(crate) compare_error: Option<nexus_domain::editor_comparison::AddError>,
     pub saved_tags: std::collections::BTreeMap<String, std::collections::BTreeSet<&'static str>>,
     pub index: usize,
     pub generation: u64,
@@ -359,11 +365,17 @@ impl Nexus {
                     .map(|d| (d.id.clone(), config_tags(d)))
                     .collect();
                 self.editor.saved = builds;
+                self.editor
+                    .compare_selection
+                    .retain_saved(&self.editor.saved);
             }
             EditorEvent::Deleted { id, .. } => {
                 self.editor.deleting = None;
                 self.editor.delete_confirm = None;
                 self.editor.saved.retain(|d| d.id != id);
+                self.editor
+                    .compare_selection
+                    .retain_saved(&self.editor.saved);
                 self.editor.saved_tags.remove(&id);
                 if self.editor.draft.as_ref().is_some_and(|d| d.id == id) {
                     self.editor.draft = None;
@@ -386,6 +398,9 @@ impl Nexus {
                     .saved_tags
                     .insert(draft.id.clone(), config_tags(&draft));
                 self.editor.saved.insert(0, *draft.clone());
+                self.editor
+                    .compare_selection
+                    .retain_saved(&self.editor.saved);
                 if let Some((_, _, Some(pending))) = self.editor.pending_open.as_mut()
                     && pending.id == draft.id
                 {
@@ -755,9 +770,33 @@ impl Nexus {
         root = root.child(
             div()
                 .mt_4()
-                .text_size(px(18.))
-                .child(tr("Мои конфигурации")),
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(div().text_size(px(18.)).child(tr("Мои конфигурации")))
+                .when(!self.editor.saved.is_empty(), |el| {
+                    el.child(
+                        button(t, self.editor.compare_open)
+                            .id("saved-build-compare")
+                            .tab_index(0)
+                            .child(if self.editor.compare_open {
+                                crate::i18n::choose("Закрыть сравнение", "Close comparison")
+                            } else {
+                                crate::i18n::choose("Сравнить билды", "Compare builds")
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.editor.compare_open = !this.editor.compare_open;
+                                this.editor.compare_error = None;
+                                cx.notify();
+                            })),
+                    )
+                }),
         );
+        if self.editor.compare_open && !self.editor.saved.is_empty() {
+            root = root.child(self.build_compare_panel(cx));
+        }
         if self.editor.saved.is_empty() {
             root = root.child(
                 div()
@@ -942,6 +981,9 @@ impl Nexus {
                                 .child(purpose_label(tag))
                         })),
                 );
+            if self.editor.compare_open && !confirm && !deleting {
+                card = card.child(self.build_compare_choices(d, cx));
+            }
             if confirm {
                 card = card.child(
                     div()
