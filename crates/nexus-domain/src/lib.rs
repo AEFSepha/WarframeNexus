@@ -4,6 +4,7 @@ pub mod builds;
 pub mod catalog;
 pub mod comparison;
 pub mod editor;
+pub mod editor_comparison;
 mod editor_effects_ext;
 pub mod foundry;
 pub mod live;
