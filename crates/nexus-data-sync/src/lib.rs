@@ -56,6 +56,9 @@ pub enum Command {
     Editor(editor::EditorCommand),
     Builds(builds::BuildCommand),
     Profile(profile::ProfileCommand),
+    StarChart {
+        generation: u64,
+    },
     Live(live::LiveCommand),
     Sync,
     LibraryLoad,
@@ -91,6 +94,10 @@ pub enum Event {
     Editor(editor::EditorEvent),
     Builds(builds::BuildEvent),
     Profile(profile::ProfileEvent),
+    StarChart {
+        generation: u64,
+        result: std::result::Result<nexus_domain::star_chart::ChartData, String>,
+    },
     Live(live::LiveEvent),
     Ready(CatalogStats),
     Progress(String),
@@ -451,6 +458,15 @@ pub fn start_with_language(
                             Command::Profile(command) => {
                                 // Ordered profile operations do not race each other within one window.
                                 profile::handle(&db, &dir, command, events).await;
+                            }
+                            Command::StarChart { generation } => {
+                                tokio::spawn(async move {
+                                    let result = db
+                                        .star_chart_data()
+                                        .await
+                                        .map_err(|error| format!("{error:#}"));
+                                    let _ = events.send(Event::StarChart { generation, result });
+                                });
                             }
                             Command::Live(command) => {
                                 let service = live.clone();

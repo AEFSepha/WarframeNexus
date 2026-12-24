@@ -44,7 +44,9 @@ impl Service {
             data,
             fetched_at: now(),
         };
-        self.db.cache(KEY, &snapshot).await?;
+        self.db
+            .cache_acquisition_indexes(KEY, &snapshot, &value)
+            .await?;
         *self.index.lock().await = Some((snapshot, false));
         Ok(())
     }
@@ -76,7 +78,9 @@ impl Service {
                     data,
                     fetched_at: now(),
                 };
-                self.db.cache(KEY, &snapshot).await?;
+                self.db
+                    .cache_acquisition_indexes(KEY, &snapshot, &value)
+                    .await?;
                 Ok::<_, anyhow::Error>(snapshot)
             }
             .await;

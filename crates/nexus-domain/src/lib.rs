@@ -6,6 +6,7 @@ pub mod comparison;
 pub mod editor;
 pub mod editor_comparison;
 mod editor_effects_ext;
+pub mod farm;
 pub mod foundry;
 pub mod live;
 pub mod mastery;
@@ -14,6 +15,7 @@ pub mod profile;
 pub mod profile_csv;
 pub mod relic;
 pub mod relic_economy;
+pub mod star_chart;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refinement {
     Intact,

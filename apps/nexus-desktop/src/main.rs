@@ -11,6 +11,7 @@ mod diagnostics;
 mod editor_boosts_ui;
 mod editor_ui;
 mod editor_upgrades_ui;
+mod farm_ui;
 mod foundry_ocr;
 mod foundry_ui;
 mod helminth_ui;
@@ -32,6 +33,7 @@ mod relic_ui;
 mod search_input;
 mod settings_ui;
 mod shell_ui;
+mod star_chart_ui;
 mod startup_ui;
 mod tray_ui;
 mod updates;
@@ -56,7 +58,8 @@ actions!(
 );
 
 const FOUNDRY_SECTION: usize = 11;
-const SECTIONS: [&str; 12] = [
+const STAR_CHART_SECTION: usize = 12;
+const SECTIONS: [&str; 13] = [
     "Главная",
     "Библиотека",
     "Реликвии",
@@ -69,10 +72,11 @@ const SECTIONS: [&str; 12] = [
     "Cephalon",
     "Настройки",
     "Виртуальная кузница",
+    "Звёздная карта",
 ];
-const ICONS: [&str; 12] = [
+const ICONS: [&str; 13] = [
     "\u{e80f}", "\u{e8f1}", "\u{e734}", "\u{e774}", "\u{e719}", "\u{e8b7}", "\u{e787}", "\u{e70f}",
-    "\u{e90f}", "\u{e8f2}", "\u{e713}", "\u{e823}",
+    "\u{e90f}", "\u{e8f2}", "\u{e713}", "\u{e823}", "\u{e826}",
 ];
 
 struct QuickSearchState {
@@ -122,6 +126,9 @@ struct Nexus {
     profile: profile_ui::ProfileState,
     profile_query: Entity<search_input::TextInput>,
     profile_fields: Vec<Entity<search_input::TextInput>>,
+    farm: farm_ui::FarmState,
+    star_chart: star_chart_ui::StarChartState,
+    star_chart_query: Entity<search_input::TextInput>,
     foundry: foundry_ui::FoundryState,
     tray: tray_ui::TrayState,
     foundry_duration: Entity<search_input::TextInput>,
@@ -178,6 +185,19 @@ impl Nexus {
                 },
             ),
         ];
+        let star_chart_query = cx.new(|cx| {
+            let mut input = search_input::TextInput::new(cx);
+            input.placeholder = "Найти локацию или ресурс · RU / EN".into();
+            input.clearable = true;
+            input.prominent = true;
+            input
+        });
+        live_subscriptions.push(cx.subscribe(
+            &star_chart_query,
+            |this, _, event: &search_input::Changed, cx| {
+                this.star_chart_query_changed(event.0.clone(), cx);
+            },
+        ));
         let builds_query = cx.new(|cx| {
             let mut input = search_input::TextInput::new(cx);
             input.placeholder = "Поиск билдов · название, предмет, описание (RU / EN)".into();
@@ -434,6 +454,9 @@ impl Nexus {
             profile: profile_ui::ProfileState::default(),
             profile_query,
             profile_fields,
+            farm: farm_ui::FarmState::default(),
+            star_chart: star_chart_ui::StarChartState::default(),
+            star_chart_query,
             foundry: foundry_ui::FoundryState::default(),
             tray: tray_ui::TrayState::default(),
             foundry_duration,
@@ -584,6 +607,7 @@ impl Render for Nexus {
                 .chain(self.editor_riven_fields.iter())
                 .chain(std::iter::once(&self.foundry_duration))
                 .chain(std::iter::once(&self.mastery_query))
+                .chain(std::iter::once(&self.star_chart_query))
             {
                 input.update(cx, |input, cx| {
                     input.theme = theme;
@@ -615,6 +639,7 @@ impl Render for Nexus {
             }
             10 => self.settings_view(window, cx),
             FOUNDRY_SECTION => self.foundry_view(cx),
+            STAR_CHART_SECTION => self.star_chart_view(cx),
             _ => self.companion_preview(cx),
         };
         if self.core.full_page {

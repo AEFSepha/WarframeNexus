@@ -116,7 +116,9 @@ impl Nexus {
                     .flex_col()
                     .gap_1()
                     .children(
-                        (0..7)
+                        (0..4)
+                            .chain(std::iter::once(crate::STAR_CHART_SECTION))
+                            .chain(4..7)
                             .chain(std::iter::once(crate::FOUNDRY_SECTION))
                             .chain(7..10)
                             .map(nav_button),
