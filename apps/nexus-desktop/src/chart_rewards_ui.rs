@@ -22,7 +22,7 @@ impl Nexus {
         let mut root = panel(t).p_3().gap_2().child(
             div()
                 .text_lg()
-                .child(choose("Награды миссии", "Mission rewards")),
+                .child(choose("Исходные награды миссии", "Base mission rewards")),
         );
         if self.farm.steel_path {
             if node.id.starts_with("TauNode")
@@ -38,8 +38,8 @@ impl Nexus {
             root = root.child(div().text_xs().text_color(rgb(t.muted)).child(format!(
                     "{} · {}",
                     choose(
-                        "Строки опубликованной таблицы DE / WFCD; шанс за отдельный бросок",
-                        "DE / WFCD published rows; chance per reward roll"
+                        "Таблица DE / WFCD · базовые шансы; награды событий могут отличаться",
+                        "DE / WFCD · base odds; event rewards may differ"
                     ),
                     data.mission_table_at
                         .map(|at| crate::i18n::text(&crate::live_ui::age(at)))
