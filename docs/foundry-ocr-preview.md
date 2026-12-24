@@ -2,13 +2,22 @@
 
 ## Run
 
-In the standalone Foundry section, use the "Foundry snapshot · experimental" panel.
+In the standalone Foundry section, use the "Foundry import · experimental" panel.
 Choose Ctrl+Alt+F9 or Ctrl+Alt+F10, then explicitly enable the hotkey. Open the
 visible Foundry queue in Warframe, focus that game window, and press the selected
-hotkey once. Return to Nexus to read the recognized text and any clock-like
-time candidates. Verify the item and remaining duration before entering the
-existing manual Foundry form. The opt-in is session-only and can be disabled
-at any time; restarting Nexus does not automatically enable it.
+hotkey once. Return to Nexus. Select one exact catalog item and one clock
+candidate, verify both against the actual game, then confirm the import. The
+clock is interpreted as **remaining** time from the captured timestamp. No write
+occurs before confirmation. If the catalog does not have an exact Russian or
+English craftable name, use the existing manual form instead. Captures expire
+after ten minutes; repeat the snapshot rather than restarting an old countdown.
+The opt-in is session-only and can be disabled at any time.
+
+A confirmed import creates a running job in the existing local ledger, or reuses
+one existing planned batch of that exact item (including its material snapshot).
+It refuses a duplicate running job and multiple planned batches requiring a
+manual choice. The transaction uses the existing profile revision check; it
+does not change game inventory, local ownership, or goal completion.
 
 ## Scope and privacy
 
@@ -23,14 +32,14 @@ at any time; restarting Nexus does not automatically enable it.
   on the verified window only. There is no desktop-wide fallback. A blank
   frame is rejected. Windows OCR is initialized before capture; if unavailable,
   no screenshot is taken.
-* Pixels and recognized text remain in memory; no screenshots, OCR input,
-  output, logs, network uploads or saved job updates are created by the module.
-  The user may disable the hotkey to clear the displayed result.
-* This is a review-only prototype. A clock-like string is not a verified
-  countdown and no Foundry/planner mutation occurs. Duplicate detection,
-  item catalog matching, exact countdown parsing (including localized units),
-  confirmation and deduplicated insertion must be designed/tested before
-  enabling any writes.
+* Pixels and raw recognized text remain in memory. No screenshots, raw OCR
+  logs, or network uploads. Only the explicitly confirmed item ID, remaining
+  clock and capture timestamp enter the existing local ledger; disabling the
+  hotkey clears the review.
+* The title matcher uses full normalized name lines, not fuzzy matches or
+  substrings. Clock candidates require H:MM:SS; localized unit-only displays
+  are unsupported. The module does not automatically pair item and timer.
+  An ambiguous title remains a list of IDs; the user must select explicitly.
 
 ## Compatibility
 
@@ -42,9 +51,8 @@ first, then Windows profile language. Desktop GPU/windowed/exclusive fullscreen
 content can also return black or unsupported frames through PrintWindow.
 For production investigate a supported in-process OCR engine for unpackaged
 Windows 10/11 and Windows.Graphics.Capture's user-approved window-only capture
-if needed. Do not silently downgrade to capturing the whole screen. A test
-fixture with actual Warframe-like localized UI samples is needed before
-automatically mapping names/timers to catalog IDs.
+if needed. Do not silently downgrade to capturing the whole screen. A live test with the installed Win32 build and actual game is still required.
+Do not treat successful synthetic parser tests as proof of in-game capture.
 
 ## References
 

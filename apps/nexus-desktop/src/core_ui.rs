@@ -193,6 +193,7 @@ impl Nexus {
             cx.notify();
         }
         self.live_tick(cx);
+        self.tray_tick(cx);
         let events: Vec<_> = self.core.events.try_iter().collect();
         if events.is_empty() {
             return;

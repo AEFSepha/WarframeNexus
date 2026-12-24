@@ -9,6 +9,11 @@ pub enum ProfileChange {
         item_id: String,
         seconds: Option<u64>,
     },
+    FoundryImport {
+        item_id: String,
+        seconds: u64,
+        captured_at: i64,
+    },
     FoundryAction {
         id: String,
         action: String,
@@ -153,6 +158,17 @@ impl Database {
         match change {
             ProfileChange::FoundryAdd { item_id, seconds } => {
                 crate::foundry::add(&mut tx, &item_id, seconds).await?
+            }
+            ProfileChange::FoundryImport {
+                item_id,
+                seconds,
+                captured_at,
+            } => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)?
+                    .as_secs() as i64;
+                crate::foundry::import_running(&mut tx, &item_id, seconds, captured_at, now)
+                    .await?;
             }
             ProfileChange::FoundryAction { id, action } => {
                 let payload: String =

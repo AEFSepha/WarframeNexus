@@ -6,6 +6,10 @@ use nexus_database::profile::ProfileChange;
 use nexus_domain::profile::{Identity, ProfileView};
 use std::{path::Path, sync::mpsc};
 pub enum ProfileCommand {
+    FoundryMatches {
+        generation: u64,
+        names: Vec<String>,
+    },
     PrepareImport {
         generation: u64,
         path: std::path::PathBuf,
@@ -34,6 +38,10 @@ pub enum ProfileCommand {
     },
 }
 pub enum ProfileEvent {
+    FoundryMatches {
+        generation: u64,
+        matches: Result<Vec<Identity>, String>,
+    },
     Prepared {
         generation: u64,
         preview: Box<ImportPreview>,
@@ -67,7 +75,8 @@ pub async fn handle(
     events: mpsc::Sender<Event>,
 ) {
     let generation = match &command {
-        ProfileCommand::PrepareImport { generation, .. }
+        ProfileCommand::FoundryMatches { generation, .. }
+        | ProfileCommand::PrepareImport { generation, .. }
         | ProfileCommand::ApplyImport { generation, .. }
         | ProfileCommand::ExportCsv { generation }
         | ProfileCommand::Load { generation }
@@ -77,6 +86,10 @@ pub async fn handle(
     };
     let result = async {
         let event = match command {
+            ProfileCommand::FoundryMatches { generation, names } => ProfileEvent::FoundryMatches {
+                generation,
+                matches: db.foundry_matches(&names).await.map_err(|e| e.to_string()),
+            },
             ProfileCommand::PrepareImport { generation, path } => ProfileEvent::Prepared {
                 generation,
                 preview: Box::new(profile_transfer::prepare(db, &path).await?),

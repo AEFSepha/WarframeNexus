@@ -200,7 +200,7 @@ impl Nexus {
                     .id("close")
                     .px_3()
                     .child(crate::library_ui::library_icon("\u{e8bb}"))
-                    .on_click(|_, window, _| window.remove_window()),
+                    .on_click(cx.listener(|this, _, window, cx| this.close_or_tray(window, cx))),
             );
         let workspace =
             div()

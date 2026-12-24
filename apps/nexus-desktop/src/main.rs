@@ -32,6 +32,7 @@ mod search_input;
 mod settings_ui;
 mod shell_ui;
 mod startup_ui;
+mod tray_ui;
 mod updates;
 mod updates_ui;
 
@@ -121,6 +122,7 @@ struct Nexus {
     profile_query: Entity<search_input::TextInput>,
     profile_fields: Vec<Entity<search_input::TextInput>>,
     foundry: foundry_ui::FoundryState,
+    tray: tray_ui::TrayState,
     foundry_duration: Entity<search_input::TextInput>,
     mastery: mastery_ui::MasteryState,
     mastery_fields: Vec<Entity<search_input::TextInput>>,
@@ -432,6 +434,7 @@ impl Nexus {
             profile_query,
             profile_fields,
             foundry: foundry_ui::FoundryState::default(),
+            tray: tray_ui::TrayState::default(),
             foundry_duration,
             mastery: mastery_ui::MasteryState::default(),
             mastery_fields,
