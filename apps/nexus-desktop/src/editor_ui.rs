@@ -1528,7 +1528,7 @@ impl Nexus {
             .child(div().text_xs().text_color(rgb(t.muted)).child(tr(
             "Показано до 48 совпадений; уточни поиск. Ауры/стойки доступны при выборе их слота.",
         )));
-        let workspace = div()
+        let mut workspace = div()
             .flex()
             .flex_col()
             .gap_3()
@@ -1540,8 +1540,19 @@ impl Nexus {
                     .line_height(gpui::px(24.))
                     .child(tr("Моды · выбранная конфигурация")),
             )
-            .child(tr(left))
-            .child(tr(palette.w_full()));
+            .child(tr(left));
+        if nexus_domain::builds::incarnon::tree(&d.item.id).is_some()
+            || nexus_domain::builds::incarnon::enabled(c)
+        {
+            workspace = workspace.child(self.incarnon_panel(
+                &d.item.id,
+                crate::core_ui::name(&d.item),
+                c,
+                true,
+                cx,
+            ));
+        }
+        workspace = workspace.child(tr(palette.w_full()));
         for e in &cap.errors {
             root = root.child(
                 div()

@@ -20,6 +20,8 @@ pub struct ProfileState {
     pub error: Option<String>,
     pub status: String,
     pub editing: Option<(Identity, Owned)>,
+    remove_confirmation: Option<(String, u32, i64)>,
+    removing: Option<(String, u32)>,
     pub query: String,
     pub offset: usize,
     pub only_missing: bool,
@@ -46,6 +48,8 @@ impl Default for ProfileState {
             error: None,
             status: "Ручной локальный учёт · без синхронизации с игрой".into(),
             editing: None,
+            remove_confirmation: None,
+            removing: None,
             query: String::new(),
             offset: 0,
             only_missing: false,
@@ -68,6 +72,7 @@ impl Nexus {
         if self.profile.busy {
             return;
         }
+        self.profile.remove_confirmation = None;
         self.profile.generation += 1;
         self.profile.busy = true;
         self.profile_send(
@@ -81,6 +86,7 @@ impl Nexus {
         if self.core.commands.send(Command::Profile(command)).is_err() {
             self.profile.error = Some("Сервис коллекции недоступен".into());
             self.profile.busy = false;
+            self.profile.removing = None;
         }
         cx.notify();
     }
@@ -110,6 +116,8 @@ impl Nexus {
                 self.profile.view = Some(*view);
                 self.profile.import_preview = None;
                 self.profile.editing = None;
+                self.profile.remove_confirmation = None;
+                self.profile.removing = None;
                 self.profile.offset = 0;
                 self.profile.busy = false;
                 self.profile.error = None;
@@ -125,7 +133,25 @@ impl Nexus {
                 }
                 self.profile.busy = false;
                 self.profile.error = None;
-                self.profile.status = "Сохранено локально · ручной учёт".into();
+                if let Some((id, rank)) = self.profile.removing.take() {
+                    if self
+                        .profile
+                        .editing
+                        .as_ref()
+                        .is_some_and(|(_, item)| item.item_id == id && item.rank == rank)
+                    {
+                        self.profile.editing = None;
+                    }
+                    self.profile.offset = 0;
+                    self.profile.status = crate::i18n::choose(
+                        "Запись удалена из коллекции",
+                        "Collection record removed",
+                    )
+                    .into();
+                } else {
+                    self.profile.status = "Сохранено локально · ручной учёт".into();
+                }
+                self.profile.remove_confirmation = None;
             }
             ProfileEvent::Identity {
                 generation,
@@ -161,6 +187,8 @@ impl Nexus {
                 message,
             } if generation == self.profile.generation => {
                 self.profile.busy = false;
+                self.profile.removing = None;
+                self.profile.remove_confirmation = None;
                 self.foundry.pending = false;
                 self.foundry.ocr.import_failed();
                 self.profile.error = Some(message);
@@ -170,6 +198,7 @@ impl Nexus {
         cx.notify();
     }
     fn edit_owned(&mut self, id: Identity, owned: Owned, cx: &mut Context<Self>) {
+        self.profile.remove_confirmation = None;
         for (index, value) in [
             owned.quantity.to_string(),
             owned.rank.to_string(),
@@ -185,6 +214,7 @@ impl Nexus {
     }
     pub fn open_owned(&mut self, id: String, cx: &mut Context<Self>) {
         self.navigate(5, cx);
+        self.profile.remove_confirmation = None;
         self.profile.identity_generation += 1;
         self.profile_send(
             ProfileCommand::Identity {
@@ -203,6 +233,7 @@ impl Nexus {
             return;
         };
         let revision = view.profile.revision;
+        self.profile.remove_confirmation = None;
         self.profile.generation += 1;
         self.profile.busy = true;
         self.profile.error = None;
@@ -218,6 +249,54 @@ impl Nexus {
     pub fn add_goal(&mut self, identity: Identity, cx: &mut Context<Self>) {
         self.profile_change(ProfileChange::AddGoal { identity }, cx);
         self.navigate(6, cx);
+    }
+    fn request_remove_owned(&mut self, cx: &mut Context<Self>) {
+        if self.profile.busy {
+            return;
+        }
+        if let (Some((_, owned)), Some(view)) = (&self.profile.editing, &self.profile.view)
+            && view
+                .profile
+                .inventory
+                .iter()
+                .any(|entry| entry.item_id == owned.item_id && entry.rank == owned.rank)
+        {
+            self.profile.remove_confirmation =
+                Some((owned.item_id.clone(), owned.rank, view.profile.revision));
+            cx.notify();
+        }
+    }
+    fn confirm_remove_owned(&mut self, cx: &mut Context<Self>) {
+        if self.profile.busy {
+            return;
+        }
+        let Some((item_id, rank, revision)) = self.profile.remove_confirmation.take() else {
+            return;
+        };
+        let valid = self.profile.view.as_ref().is_some_and(|v| {
+            v.profile.revision == revision
+                && v.profile
+                    .inventory
+                    .iter()
+                    .any(|entry| entry.item_id == item_id && entry.rank == rank)
+        }) && self
+            .profile
+            .editing
+            .as_ref()
+            .is_some_and(|(_, entry)| entry.item_id == item_id && entry.rank == rank);
+        if !valid {
+            self.profile.error = Some(
+                crate::i18n::choose(
+                    "Запись изменилась. Выберите её заново.",
+                    "The record changed. Select it again.",
+                )
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
+        self.profile.removing = Some((item_id.clone(), rank));
+        self.profile_change(ProfileChange::RemoveOwned { item_id, rank }, cx);
     }
     fn save_owned(&mut self, cx: &mut Context<Self>) {
         let Some((id, draft)) = &self.profile.editing else {
@@ -685,6 +764,45 @@ impl Nexus {
             editor=editor.child(button(t,false).id("owned-build-status").text_xs().child(tr(format!("Состояние: {}",match owned.build_status.as_str() {"building"=>"изготавливается","ready"=>"готово",_=>"в наличии"}))).on_click(cx.listener(|this,_,_,cx| {if let Some((_,v))=&mut this.profile.editing {v.build_status=match v.build_status.as_str(){"none"=>"building","building"=>"ready",_=>"none"}.into();}cx.notify();})))
                 .child(crate::design_ui::primary(t).id("owned-save").child(tr(if self.profile.busy {"Сохранение…"} else {"Сохранить"})).on_click(cx.listener(|this,_,_,cx|this.save_owned(cx))))
                 .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Смена ранга создаёт отдельную запись; старый вариант сохраняется. Количество 0 оставляет заметку и освоение. Чертежи рецепта учитываются отдельными предметами. Ничего не списывается из игры.")));
+            // The delete action is only shown for a saved inventory row, never for
+            // a new unsaved draft opened from the encyclopedia.
+            if let Some(saved) = self.profile.view.as_ref().and_then(|v| {
+                v.profile
+                    .inventory
+                    .iter()
+                    .find(|row| row.item_id == owned.item_id && row.rank == owned.rank)
+            }) {
+                let confirming = self
+                    .profile
+                    .remove_confirmation
+                    .as_ref()
+                    .is_some_and(|(id, rank, _)| id == &saved.item_id && *rank == saved.rank);
+                let danger = if self.theme == 1 { 0x9b3434 } else { 0xf0a09b };
+                if confirming {
+                    editor = editor.child(panel(t).p_3().gap_2()
+                        .child(div().text_sm().text_color(rgb(danger)).child(crate::i18n::choose("Удалить запись?", "Remove record?")))
+                        .child(div().text_sm().child(tr(identity.name.clone())))
+                        .child(div().text_xs().text_color(rgb(t.muted)).child(format!("{} {} · ×{}", crate::i18n::choose("Ранг", "Rank"), saved.rank, saved.quantity)))
+                        .child(div().text_xs().text_color(rgb(t.muted)).child(crate::i18n::choose("Удаляется вся запись этого ранга: количество, заметка и отметки. Каталог, другие ранги, цели и история мастерства сохраняются. Резервы пересчитаются; при необходимости исправь XP отдельно в Мастерстве.", "The entire record for this rank will be removed, including quantity, note and flags. The catalog, other ranks, goals and mastery history stay intact. Reservations are recalculated; adjust XP separately in Mastery if needed.")))
+                        .child(div().flex().gap_2().flex_wrap()
+                            .child(button(t,false).id("owned-confirm-remove").text_xs().text_color(rgb(danger)).child(crate::i18n::choose("Да, удалить", "Yes, remove"))
+                                .on_click(cx.listener(|this,_,_,cx|this.confirm_remove_owned(cx))))
+                            .child(button(t,false).id("owned-cancel-remove").text_xs().child(crate::i18n::choose("Отмена", "Cancel"))
+                                .on_click(cx.listener(|this,_,_,cx|{this.profile.remove_confirmation=None;cx.notify();})))));
+                } else if !self.profile.busy {
+                    editor = editor.child(
+                        button(t, false)
+                            .id("owned-remove")
+                            .text_xs()
+                            .text_color(rgb(danger))
+                            .child(crate::i18n::choose(
+                                "Удалить запись из коллекции",
+                                "Remove collection record",
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| this.request_remove_owned(cx))),
+                    );
+                }
+            }
             let identity = identity.clone();
             editor = editor.child(
                 button(t, false)

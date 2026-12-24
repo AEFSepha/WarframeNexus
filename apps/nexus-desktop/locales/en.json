@@ -76,6 +76,7 @@
   "Гельминт": "Helminth",
   "Слот {slot}: {} · {}": "Slot {slot}: {} · {}",
   "Инкарнон": "Incarnon",
+  "Эволюции Инкарнона не участвуют в расчёте характеристик": "Incarnon evolutions are not included in stat calculations",
   "Эволюция {}: {}": "Evolution {}: {}",
   "не выбрана": "not selected",
   "Усилитель": "Amp",
