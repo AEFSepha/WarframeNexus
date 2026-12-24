@@ -562,6 +562,90 @@ pub fn percent(p: Option<f64>) -> String {
         None => "—".into(),
     }
 }
+/// Official reward labels identify the exact refinement. A plain "Relic"
+/// is an Intact reward, never a pre-refined drop.
+pub fn relic_aliases(name: &str) -> Option<(String, String)> {
+    if name == "Requiem Eterna Relic" {
+        return Some((name.into(), name.into()));
+    }
+    let (base, quality) = name.rsplit_once(' ')?;
+    if !matches!(
+        base.split_whitespace().next()?,
+        "Lith" | "Meso" | "Neo" | "Axi" | "Requiem" | "Vanguard"
+    ) || base.split_whitespace().count() != 2
+    {
+        return None;
+    }
+    let intact = format!("{base} Relic");
+    let exact = match quality {
+        "Intact" => intact.clone(),
+        "Exceptional" | "Flawless" | "Radiant" => format!("{intact} ({quality})"),
+        _ => return None,
+    };
+    Some((exact, intact))
+}
+
+pub fn relic_index_sources(name: &str, index: &Index) -> Vec<Source> {
+    let Some((exact, intact)) = relic_aliases(name) else {
+        return Vec::new();
+    };
+    let mut rows = index.get(&key(&exact)).cloned().unwrap_or_default();
+    sort(&mut rows);
+    if exact != intact
+        && let Some(base) = index.get(&key(&intact))
+    {
+        let mut base = base.clone();
+        sort(&mut base);
+        // Direct refined drops are more relevant than methods to obtain Intact.
+        rows.extend(base);
+    }
+    rows
+}
+
+/// The game catalogue repeats the locations of the base relic on all refinement
+/// records. Keep these as explicitly Intact rewards; do not infer direct refined drops.
+fn relic_catalog_sources(data: &Value) -> Vec<Source> {
+    let Some((exact, intact)) = data["name"].as_str().and_then(relic_aliases) else {
+        return Vec::new();
+    };
+    let mut rows = Vec::new();
+    for field in ["drops", "locations"] {
+        for r in data[field].as_array().into_iter().flatten() {
+            let Some(location) = r["location"].as_str().filter(|s| !s.trim().is_empty()) else {
+                continue;
+            };
+            let reward = r["type"].as_str().unwrap_or(&intact);
+            let reward_key = key(reward);
+            if reward_key != key(&exact) && reward_key != key(&intact) {
+                continue;
+            }
+            let scope = if location.contains("Rotation ") || location.contains("Stage ") {
+                SourceScope::CatalogueReward
+            } else {
+                SourceScope::Catalogue
+            };
+            // The value is from the embedded catalogue, not a confirmed live roll.
+            let chance = number(&r["chance"]);
+            if !rows.iter().any(|row: &Source| {
+                row.location == location && key(&row.reward) == reward_key && row.chance == chance
+            }) {
+                rows.push(Source {
+                    location: location.into(),
+                    reward: reward.into(),
+                    chance,
+                    scope,
+                    detail: String::new(),
+                });
+            }
+        }
+    }
+    sort(&mut rows);
+    if exact != intact {
+        rows.sort_by_key(|row| key(&row.reward) != key(&exact));
+    }
+    rows
+}
+
 /// Embedded catalog fallback. Components have generic names (e.g. Neuroptics),
 /// so retain their upstream parent-qualified rewards instead of name matching.
 pub fn sources(data: &Value) -> Vec<Source> {
@@ -573,6 +657,9 @@ pub fn sources(data: &Value) -> Vec<Source> {
         .is_some_and(|s| s.contains("Beginner"))
     {
         return Vec::new();
+    }
+    if data["category"] == "Relics" {
+        return relic_catalog_sources(data);
     }
     let name = data["name"].as_str().unwrap_or("");
     let resource = data["category"] == "Resources"
@@ -623,6 +710,53 @@ pub fn sources(data: &Value) -> Vec<Source> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn relic_sources_distinguish_direct_refinement_and_base_locations() {
+        let data = json!({"category":"Relics","name":"Meso Y2 Radiant","locations":[
+            {"location":"Earth/Test (Defense), Rotation A","chance":12.5}
+        ]});
+        let rows = sources(&data);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].reward, "Meso Y2 Relic");
+        assert_eq!(rows[0].chance, Some(12.5));
+        assert_eq!(rows[0].scope, SourceScope::CatalogueReward);
+        let index = parse(
+            &json!({"missionRewards":{"Earth":{"Test":{"gameMode":"Defense","rewards":{"A":[
+                {"itemName":"Meso Y2 Relic","chance":12.5},
+                {"itemName":"Meso Y2 Relic (Radiant)","chance":3.0}
+            ]}}}}}),
+        )
+        .unwrap();
+        assert_eq!(relic_index_sources("Meso Y2 Intact", &index).len(), 1);
+        let refined = relic_index_sources("Meso Y2 Radiant", &index);
+        assert_eq!(refined.len(), 2);
+        assert!(
+            refined
+                .iter()
+                .any(|r| r.reward == "Meso Y2 Relic (Radiant)" && r.chance == Some(3.0))
+        );
+        assert!(
+            refined
+                .iter()
+                .any(|r| r.reward == "Meso Y2 Relic" && r.chance == Some(12.5))
+        );
+        assert!(relic_index_sources("Void Relic", &index).is_empty());
+        assert_eq!(
+            relic_aliases("Vanguard C1 Radiant").unwrap().0,
+            "Vanguard C1 Relic (Radiant)"
+        );
+        let eterna = sources(
+            &json!({"category":"Relics","name":"Requiem Eterna Relic","vaulted":true,
+            "drops":[{"location":"Kuva Flood","type":"Requiem Eterna Relic","chance":100}]}),
+        );
+        assert_eq!(eterna.len(), 1);
+        assert_eq!(eterna[0].scope, SourceScope::Catalogue);
+        assert_eq!(eterna[0].chance, Some(100.0));
+        assert!(
+            sources(&json!({"category":"Relics","name":"Axi Z99 Intact","vaulted":true}))
+                .is_empty()
+        );
+    }
     #[test]
     fn resource_sources_keep_scope_and_reject_multiroll_probabilities() {
         let index = parse(&json!({

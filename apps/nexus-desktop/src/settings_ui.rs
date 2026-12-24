@@ -9,6 +9,7 @@ use std::path::PathBuf;
 #[serde(default)]
 pub(crate) struct Preferences {
     pub theme: usize,
+    pub overlay: crate::overlay_ui::OverlayPreferences,
     pub interface_font: usize,
     pub language: crate::i18n::Language,
     pub performance: bool,
@@ -25,6 +26,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             theme: 0,
+            overlay: Default::default(),
             interface_font: crate::preview_fonts::DEFAULT_FONT,
             language: crate::i18n::Language::System,
             performance: false,
@@ -75,6 +77,7 @@ impl Nexus {
     pub(crate) fn persist_preferences(&self) -> anyhow::Result<()> {
         let p = Preferences {
             theme: self.theme,
+            overlay: self.overlay.prefs.clone(),
             interface_font: self.preview_font,
             language: crate::i18n::selection(),
             performance: self.performance,
@@ -98,6 +101,7 @@ impl Nexus {
         crate::design_ui::page(t).w_full().gap_4()
             .child(div().text_2xl().line_height(gpui::px(32.)).child(tr("Настройки")))
             .child(self.tray_panel(cx))
+            .child(self.overlay_settings(cx))
             .child(panel(t).gap_3()
             .child(div().text_lg().line_height(gpui::px(24.)).child(tr("Язык интерфейса")))
             .child(div().flex().flex_wrap().gap_2().children([

@@ -30,24 +30,14 @@ fn register_reward_label(
 /// The DE reward tables use 'Lith ... Relic' for Intact and explicit quality for
 /// pre-refined drops. Match only a complete known catalogue family and quality.
 fn relic_alias(name: &str, ru: &str) -> Option<(String, String)> {
-    let (base, quality) = name.rsplit_once(' ')?;
-    if !matches!(
-        base.split_whitespace().next()?,
-        "Lith" | "Meso" | "Neo" | "Axi" | "Requiem"
-    ) || base.split_whitespace().count() != 2
-    {
-        return None;
-    }
-    let suffix = match quality {
-        "Intact" => String::new(),
-        "Exceptional" | "Flawless" | "Radiant" => format!(" ({quality})"),
-        _ => return None,
-    };
-    let alias = nexus_domain::farm::key(&format!("{base} Relic{suffix}"));
+    let (exact, _) = acquisition::relic_aliases(name)?;
+    let alias = nexus_domain::farm::key(&exact);
     let label = if ru.is_empty() {
         String::new()
+    } else if name == "Requiem Eterna Relic" {
+        ru.to_owned()
     } else {
-        format!("{ru} · {quality}")
+        format!("{ru} · {}", name.rsplit_once(' ')?.1)
     };
     Some((alias, label))
 }
@@ -95,7 +85,11 @@ impl Database {
             .await?;
             let mut unique = BTreeMap::new();
             let mut common = BTreeMap::new();
+            let mut relic_ids = BTreeSet::new();
             for (id, name, ru, category) in labels {
+                if category == "Relics" && acquisition::relic_aliases(&name).is_some() {
+                    relic_ids.insert(id.clone());
+                }
                 let key = nexus_domain::farm::key(&name);
                 if snapshot.data.contains_key(&key) {
                     register_reward_label(&mut unique, &mut common, key, id.clone(), ru.clone());
@@ -134,6 +128,10 @@ impl Database {
             // Never fabricate a Library link for this case. Currencies have scoped labels.
             for rewards in chart.mission_rewards.values_mut() {
                 for reward in rewards {
+                    reward.is_relic = reward
+                        .catalog_id
+                        .as_ref()
+                        .is_some_and(|id| relic_ids.contains(id));
                     if reward.localized_name.is_some() {
                         continue;
                     }
@@ -249,6 +247,67 @@ mod tests {
         );
         assert_eq!(rows[0].row.chance, Some(38.72));
         assert_eq!(rows[1].catalog_id, None);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn chart_marks_only_exact_relic_reward_as_relic_route() -> Result<()> {
+        let db = Database::init(
+            sqlx::sqlite::SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let item = |id: &str, name: &str, category: &str, data: serde_json::Value| CatalogItem {
+            id: id.into(),
+            name: name.into(),
+            name_ru: String::new(),
+            category: category.into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data,
+        };
+        db.replace_catalog(
+            &[
+                item(
+                    "SolNode104",
+                    "Fossa",
+                    "Node",
+                    json!({"systemName":"Venus","systemIndex":1}),
+                ),
+                item("Y2Bronze", "Meso Y2 Intact", "Relics", json!({})),
+                item("Y2Platinum", "Meso Y2 Radiant", "Relics", json!({})),
+                item("ordinary", "Some Item", "Misc", json!({})),
+            ],
+            10,
+        )
+        .await?;
+        let raw = json!({"missionRewards":{"Venus":{"Fossa":{"gameMode":"Assassination","rewards":[
+            {"itemName":"Meso Y2 Relic","chance":30},
+            {"itemName":"Meso Y2 Relic (Radiant)","chance":10},
+            {"itemName":"Some Item","chance":60}
+        ]}}}});
+        db.cache(
+            nexus_domain::farm::CACHE_KEY,
+            &nexus_domain::live::Snapshot {
+                fetched_at: 20,
+                data: nexus_domain::farm::parse(&raw).unwrap(),
+            },
+        )
+        .await?;
+        let chart = db.star_chart_data().await?;
+        let rows = &chart.mission_rewards["SolNode104"];
+        for (id, expected) in [
+            ("Y2Bronze", true),
+            ("Y2Platinum", true),
+            ("ordinary", false),
+        ] {
+            let row = rows
+                .iter()
+                .find(|r| r.catalog_id.as_deref() == Some(id))
+                .unwrap();
+            assert_eq!(row.is_relic, expected);
+        }
         Ok(())
     }
     #[tokio::test]

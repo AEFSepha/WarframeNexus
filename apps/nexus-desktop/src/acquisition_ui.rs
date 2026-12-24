@@ -113,8 +113,17 @@ impl Nexus {
         cx: &mut Context<Self>,
     ) -> Div {
         let t = THEMES[self.theme];
-        let rows = acquisition::sources(&item.data);
+        let mut rows = acquisition::sources(&item.data);
         let is_resource = acquisition::is_resource(item);
+        let is_relic = item.category == "Relics";
+        if is_relic
+            && let Some((exact, intact)) = acquisition::relic_aliases(&item.name)
+            && exact != intact
+        {
+            // Keep this priority even for a separately enriched Library card.
+            let exact = acquisition::key(&exact);
+            rows.sort_by_key(|row| acquisition::key(&row.reward) != exact);
+        }
         let guidance = acquisition::resource_guidance(item);
         let mut panel = div()
             .flex()
@@ -135,6 +144,42 @@ impl Nexus {
                         crate::i18n::text(&format!("Где добыть · источников: {}", rows.len()))
                     }),
             );
+        if is_relic {
+            use crate::i18n::choose;
+            if let Some((exact, intact)) = acquisition::relic_aliases(&item.name) {
+                if exact != intact {
+                    let cost = if item.name.ends_with("Exceptional") {
+                        25
+                    } else if item.name.ends_with("Flawless") {
+                        50
+                    } else {
+                        100
+                    };
+                    panel = panel.child(div().text_sm().child(format!("{} {cost}. {}", choose(
+                        "Можно получить базовую реликвию Intact и улучшить её за Отголоски Бездны:",
+                        "You can obtain the base Intact relic and refine it for Void Traces:"
+                    ), choose("Шансы базовой реликвии не являются шансами прямого выпадения улучшенной.", "Base relic chances are not direct refined drop chances."))));
+                }
+                if item.data["vaulted"] == true {
+                    panel = panel.child(div().text_sm().text_color(rgb(t.accent)).child(choose(
+                        "В каталоге отмечена как выведенная из ротации. Строки источника не гарантируют доступность сейчас.",
+                        "Marked vaulted in the catalogue. Listed sources do not guarantee current availability."
+                    )));
+                    if item.data["tradable"] == true {
+                        panel =
+                            panel.child(div().text_xs().text_color(rgb(t.muted)).child(choose(
+                                "Возможен обмен с игроками, у которых она сохранилась.",
+                                "Trading with players who own it may be possible.",
+                            )));
+                    }
+                }
+            } else {
+                panel = panel.child(div().text_sm().child(choose(
+                    "Это общая запись. Выбери конкретную серию и степень улучшения реликвии.",
+                    "This is a generic record. Select a specific relic series and refinement.",
+                )));
+            }
+        }
         if let Some(guidance) = &guidance {
             use crate::i18n::choose;
             let source = if let Some(url) = guidance.official_reference {
@@ -181,12 +226,22 @@ impl Nexus {
                 nexus_domain::foundry::utc(at)
             ))));
         } else {
-            panel = panel.child(div().text_xs().text_color(rgb(t.muted)).child(tr(
-                "Справка каталога WFCD. Полные таблицы загружаются при открытии карточки.",
-            )));
+            panel = panel.child(div().text_xs().text_color(rgb(t.muted)).child(if is_relic {
+                crate::i18n::choose(
+                    "Справка каталога WFCD · не подтверждение текущей ротации",
+                    "WFCD catalogue reference · not confirmation of current rotation",
+                )
+                .to_owned()
+            } else {
+                crate::i18n::text(
+                    "Справка каталога WFCD. Полные таблицы загружаются при открытии карточки.",
+                )
+            }));
         }
         if rows.is_empty() {
-            panel = panel.child(div().text_sm().child(if guidance.is_some() {
+            panel = panel.child(div().text_sm().child(if is_relic {
+                crate::i18n::choose("Подтверждённых мест выпадения в доступных таблицах нет. Nexus не подставляет локации и шансы других реликвий.", "No confirmed drop locations in the available tables. Nexus does not substitute other relics' locations or chances.").to_owned()
+            } else if guidance.is_some() {
                 crate::i18n::choose("Нет отдельной опубликованной таблицы для этого ресурса. Места и способы выше остаются справкой.", "No separate published drop row for this resource. The methods above remain catalogue guidance.").to_owned()
             } else {
                 crate::i18n::text("В доступных таблицах нет точного источника. Это не означает, что предмет нельзя получить: он может продаваться, выдаваться за квест или создаваться из компонентов.")
@@ -219,11 +274,13 @@ impl Nexus {
                             .flex()
                             .gap_3()
                             .justify_between()
-                            .child(div().flex_1().min_w_0().text_sm().child(if is_resource {
-                                source_location(row)
-                            } else {
-                                crate::i18n::text(&row.location)
-                            }))
+                            .child(div().flex_1().min_w_0().text_sm().child(
+                                if is_resource || is_relic {
+                                    source_location(row)
+                                } else {
+                                    crate::i18n::text(&row.location)
+                                },
+                            ))
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -233,20 +290,36 @@ impl Nexus {
                                     } else {
                                         t.muted
                                     }))
-                                    .child(if is_resource {
+                                    .child(if is_resource || is_relic {
                                         resource_chance(row)
                                     } else {
                                         acquisition::percent(row.chance)
                                     }),
                             ),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.muted))
-                            .child(tr(format!("Награда: {}", row.reward))),
-                    );
-                if is_resource {
+                    .child(div().text_xs().text_color(rgb(t.muted)).child(if is_relic {
+                        let label =
+                            acquisition::relic_aliases(&item.name).and_then(|(exact, intact)| {
+                                (exact != intact).then(|| {
+                                    if acquisition::key(&row.reward) == acquisition::key(&intact) {
+                                        crate::i18n::choose(
+                                            "Базовая Intact · улучшить после добычи",
+                                            "Base Intact · refine after obtaining",
+                                        )
+                                    } else {
+                                        crate::i18n::choose("Прямое выпадение", "Direct drop")
+                                    }
+                                })
+                            });
+                        if let Some(label) = label {
+                            format!("{label} · {}", row.reward)
+                        } else {
+                            crate::i18n::text(&format!("Награда: {}", row.reward))
+                        }
+                    } else {
+                        crate::i18n::text(&format!("Награда: {}", row.reward))
+                    }));
+                if is_resource || is_relic {
                     entry = entry.child(
                         div()
                             .text_xs()
@@ -256,7 +329,7 @@ impl Nexus {
                 }
                 if !row.detail.is_empty() {
                     entry = entry.child(div().text_xs().text_color(rgb(t.muted)).child(
-                        if is_resource {
+                        if is_resource || is_relic {
                             source_detail(row)
                         } else {
                             crate::i18n::text(&row.detail)

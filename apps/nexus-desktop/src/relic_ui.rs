@@ -40,6 +40,11 @@ impl RelicSlot {
         self.family
             .iter()
             .find(|r| r.name.ends_with(self.quality.label()))
+            .or_else(|| {
+                self.family
+                    .iter()
+                    .find(|r| r.name == "Requiem Eterna Relic")
+            })
     }
 }
 impl Nexus {
@@ -72,7 +77,16 @@ impl Nexus {
         });
         cx.notify();
     }
+    pub(crate) fn open_relic_from_map(&mut self, id: String, cx: &mut Context<Self>) {
+        self.navigate(2, cx);
+        self.set_relic_workspace(0, cx);
+        self.live.relic_sources_open = false;
+        self.section_scroll[2].set_offset(gpui::Point::default());
+        self.open_relic(id.clone(), cx);
+        self.live.relic_map_requested = Some(id);
+    }
     pub fn open_relic(&mut self, id: String, cx: &mut Context<Self>) {
+        self.live.relic_map_requested = None;
         self.live.relic_generation_detail += 1;
         let slot = &mut self.live.relic_slots[self.live.active_slot];
         slot.family.clear();
@@ -101,6 +115,12 @@ impl Nexus {
         else {
             return;
         };
+        let map_query = self.live.relic_map_requested.as_ref().and_then(|id| {
+            items
+                .iter()
+                .find(|i| &i.id == id)
+                .map(|i| family_name(&i.name).unwrap_or(&i.name).to_owned())
+        });
         let slot = &mut self.live.relic_slots[index];
         if let Some(selected) = items.iter().find(|i| i.id == slot.requested)
             && let Some(q) = Refinement::ALL
@@ -129,6 +149,10 @@ impl Nexus {
                 .unwrap_or_default();
         }
         self.refresh_reward_prices(false, cx);
+        if let Some(query) = map_query {
+            self.live.relic_map_requested = None;
+            self.set_relic_query(query, cx);
+        }
     }
     // The existing analysis tab now also represents the workspace: 0 is the solo catalogue,
     // 1 is squad calculation and 2 is squad rewards. Keep squad choices when returning to solo.
@@ -413,6 +437,7 @@ impl Nexus {
                 .item()
                 .is_some_and(|current| family_name(&current.name).unwrap_or(&current.name) == name);
             let id = first.id.clone();
+            let concrete = nexus_domain::acquisition::relic_aliases(&first.name).is_some();
             let mut card = panel(t).p_2().gap_1().rounded(px(8.));
             if selected {
                 card = card.border_color(gpui::rgba((t.accent << 8) | 0x48));
@@ -447,7 +472,13 @@ impl Nexus {
                                 },
                             ),
                     )
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_relic(id.clone(), cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if concrete {
+                            this.open_relic(id.clone(), cx);
+                        } else {
+                            this.open_full_item(id.clone(), cx);
+                        }
+                    })),
             );
             let choices = Refinement::ALL
                 .into_iter()
@@ -529,25 +560,32 @@ impl Nexus {
                             ))),
                     ),
             );
-            setup = setup.child(div().flex().flex_wrap().gap_1().children(
-                Refinement::ALL.into_iter().enumerate().map(|(index, q)| {
-                    let exists = slot.family.iter().any(|r| r.name.ends_with(q.label()));
-                    crate::design_ui::tab(t, slot.quality == q)
-                        .id(("quality", index))
-                        .text_xs()
-                        .child(tr(if exists {
-                            q.label().to_owned()
-                        } else {
-                            format!("{} · нет данных", q.label())
-                        }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if exists {
-                                this.live.relic_slots[this.live.active_slot].quality = q;
-                                this.refresh_reward_prices(false, cx);
-                            }
-                        }))
-                }),
-            ));
+            if item.name == "Requiem Eterna Relic" {
+                setup = setup.child(div().text_sm().text_color(rgb(t.muted)).child(crate::i18n::choose(
+                    "Особая реликвия без степеней улучшения. Таблица наград неполная: расчёт шансов недоступен.",
+                    "Special relic without refinement levels. Reward table is incomplete: probability calculations unavailable."
+                )));
+            } else {
+                setup = setup.child(div().flex().flex_wrap().gap_1().children(
+                    Refinement::ALL.into_iter().enumerate().map(|(index, q)| {
+                        let exists = slot.family.iter().any(|r| r.name.ends_with(q.label()));
+                        crate::design_ui::tab(t, slot.quality == q)
+                            .id(("quality", index))
+                            .text_xs()
+                            .child(tr(if exists {
+                                q.label().to_owned()
+                            } else {
+                                format!("{} · нет данных", q.label())
+                            }))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if exists {
+                                    this.live.relic_slots[this.live.active_slot].quality = q;
+                                    this.refresh_reward_prices(false, cx);
+                                }
+                            }))
+                    }),
+                ));
+            }
             setup = setup.child(
                 div()
                     .flex()
@@ -571,6 +609,16 @@ impl Nexus {
                         )
                     })
                     .child(
+                        button(t, self.live.relic_sources_open)
+                            .id("relic-acquisition")
+                            .text_xs()
+                            .child(crate::i18n::choose("Где добыть", "Where to get"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.relic_sources_open = !this.live.relic_sources_open;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
                         button(t, false)
                             .id("relic-full-info")
                             .text_xs()
@@ -580,6 +628,9 @@ impl Nexus {
                             })),
                     ),
             );
+            if self.live.relic_sources_open {
+                setup = setup.child(self.acquisition_panel(item, true, cx));
+            }
         } else {
             setup = setup.child(panel(t).child(crate::design_ui::heading(
                 t,

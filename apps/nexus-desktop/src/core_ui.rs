@@ -194,6 +194,7 @@ impl Nexus {
         }
         self.live_tick(cx);
         self.tray_tick(cx);
+        self.overlay_tick(cx);
         let events: Vec<_> = self.core.events.try_iter().collect();
         if events.is_empty() {
             return;
@@ -783,15 +784,16 @@ impl Nexus {
                     ),
             );
         }
-        if item.category == "Relics" {
+        if item.category == "Relics"
+            && nexus_domain::acquisition::relic_aliases(&item.name).is_some()
+        {
             let id = item.id.clone();
             actions = actions.child(
                 crate::library_ui::library_control(theme, true)
                     .id("item-relic-calculate")
                     .child(tr("Рассчитать эту реликвию →"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_relic(id.clone(), cx);
-                        this.navigate(2, cx);
+                        this.open_relic_from_map(id.clone(), cx);
                     })),
             );
         }
