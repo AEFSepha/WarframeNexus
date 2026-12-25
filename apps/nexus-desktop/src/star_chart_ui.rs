@@ -27,6 +27,35 @@ enum SearchKind {
     Resources,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum AccessFilter {
+    #[default]
+    All,
+    Open,
+    Unknown,
+    Locked,
+}
+impl AccessFilter {
+    const ALL: [Self; 4] = [Self::All, Self::Open, Self::Unknown, Self::Locked];
+    fn matches(self, access: &Access) -> bool {
+        matches!(
+            (self, access),
+            (Self::All, _)
+                | (Self::Open, Access::Open)
+                | (Self::Unknown, Access::Unknown)
+                | (Self::Locked, Access::Locked)
+        )
+    }
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => choose("Все", "All"),
+            Self::Open => choose("Доступные", "Open"),
+            Self::Unknown => choose("Не отмечены", "Unmarked"),
+            Self::Locked => choose("Закрытые", "Locked"),
+        }
+    }
+}
+
 pub(crate) struct StarChartState {
     pub(crate) data: Option<ChartData>,
     generation: u64,
@@ -35,6 +64,8 @@ pub(crate) struct StarChartState {
     error: Option<String>,
     query: String,
     kind: SearchKind,
+    access_filter: AccessFilter,
+    events_only: bool,
     group: RegionGroup,
     region: Option<u32>,
     selected_node: Option<String>,
@@ -54,6 +85,8 @@ impl Default for StarChartState {
             error: None,
             query: String::new(),
             kind: SearchKind::Nodes,
+            access_filter: AccessFilter::All,
+            events_only: false,
             group: RegionGroup::Origin,
             region: None,
             selected_node: None,
@@ -279,6 +312,8 @@ impl Nexus {
     }
     pub(crate) fn open_star_chart_node(&mut self, id: String, cx: &mut Context<Self>) {
         self.star_chart.selected_node = Some(id.clone());
+        self.star_chart.access_filter = AccessFilter::All;
+        self.star_chart.events_only = false;
         self.chart_search_kind(SearchKind::Nodes, cx);
         self.star_chart.query.clear();
         self.star_chart.resource = None;
@@ -328,6 +363,8 @@ impl Nexus {
     }
     fn chart_select_resource(&mut self, id: String, cx: &mut Context<Self>) {
         self.star_chart.resource = Some(id.clone());
+        self.star_chart.access_filter = AccessFilter::All;
+        self.star_chart.events_only = false;
         self.chart_search_kind(SearchKind::Nodes, cx);
         self.star_chart.query.clear();
         self.star_chart.region = None;
@@ -393,6 +430,50 @@ impl Nexus {
                 .cloned()
                 .unwrap_or_default()
         }
+    }
+
+    fn chart_node_matches(
+        &self,
+        node: &ChartNode,
+        query: &str,
+        events: &crate::chart_world_events::Projection,
+    ) -> bool {
+        matches_node(query, node)
+            && self
+                .star_chart
+                .access_filter
+                .matches(&self.node_access(node))
+            && (!self.star_chart.events_only || !events.node(&node.id).is_empty())
+    }
+    fn chart_node_filters(&self, t: Theme, cx: &mut Context<Self>) -> Div {
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .child(muted(t, choose("Доступность узлов", "Node availability")));
+        for (index, filter) in AccessFilter::ALL.into_iter().enumerate() {
+            row = row.child(
+                small(t, self.star_chart.access_filter == filter)
+                    .id(("chart-access-filter", index))
+                    .child(filter.label())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.star_chart.access_filter = filter;
+                        this.star_chart.node_offset = 0;
+                        cx.notify();
+                    })),
+            );
+        }
+        row.child(
+            small(t, self.star_chart.events_only)
+                .id("chart-events-only")
+                .child(choose("События снимка", "Snapshot events"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.star_chart.events_only = !this.star_chart.events_only;
+                    this.star_chart.node_offset = 0;
+                    cx.notify();
+                })),
+        )
     }
 
     pub(crate) fn star_chart_view(&self, cx: &mut Context<Self>) -> Div {
@@ -489,11 +570,14 @@ impl Nexus {
                 ),
             ));
         }
-        let marked = data
-            .nodes
-            .iter()
-            .filter(|n| self.node_access(n) == Access::Open)
-            .count();
+        let (mut marked, mut locked, mut unknown) = (0, 0, 0);
+        for node in &data.nodes {
+            match self.node_access(node) {
+                Access::Open => marked += 1,
+                Access::Locked => locked += 1,
+                Access::Unknown => unknown += 1,
+            }
+        }
         root = root.child(
             div()
                 .flex()
@@ -505,9 +589,11 @@ impl Nexus {
                 .child(muted(
                     t,
                     format!(
-                        "{} {marked}/{}",
-                        choose("Доступно вручную:", "Manually open:"),
-                        data.nodes.len()
+                        "{} · {}: {marked} · {}: {locked} · {}: {unknown}",
+                        choose("Ручные отметки", "Manual marks"),
+                        choose("Доступно", "Open"),
+                        choose("Закрыто", "Locked"),
+                        choose("Не отмечено", "Unmarked")
                     ),
                 )),
         );
@@ -617,6 +703,7 @@ impl Nexus {
         } else {
             ""
         };
+        root = root.child(self.chart_node_filters(t, cx));
         root = root.child(self.chart_map(data, selected_resource, query, &events, cx));
         if self.farm.steel_path {
             root = root.child(muted(t, choose("Уровни Стального пути: обычные миссии +100, Арчвинг +50, Тау 170–175; особые варианты могут отличаться. Отметки доступа отдельные, шансы без подтверждения не переносим.","Steel Path levels: standard +100, Archwing +50, Tau 170–175; special variants may differ. Separate access marks; unverified odds are not carried over.")));
@@ -680,7 +767,11 @@ impl Nexus {
             }
             drill = drill.child(self.chart_rewards_view(data, node, cx));
         }
-        if selected_region.is_some() || !query.trim().is_empty() {
+        if selected_region.is_some()
+            || !query.trim().is_empty()
+            || self.star_chart.access_filter != AccessFilter::All
+            || self.star_chart.events_only
+        {
             drill = drill.child(self.chart_node_list(
                 data,
                 selected_region,
@@ -985,13 +1076,16 @@ impl Nexus {
             let selected = self.star_chart.region == Some(id);
             let resource_match =
                 resource.is_none_or(|r| r.regions.iter().any(|ev| ev.region == id));
-            let query_match = query.trim().is_empty()
+            let filter_active = !query.trim().is_empty()
+                || self.star_chart.access_filter != AccessFilter::All
+                || self.star_chart.events_only;
+            let query_match = !filter_active
                 || data
                     .nodes
                     .iter()
-                    .any(|n| n.region == id && matches_node(query, n));
+                    .any(|n| n.region == id && self.chart_node_matches(n, query, events));
             let highlighted =
-                resource_match && query_match && (resource.is_some() || !query.trim().is_empty());
+                resource_match && query_match && (resource.is_some() || filter_active);
             let (x, y) = if origin {
                 if let Some((_, x, y)) = slots.iter().find(|(name, _, _)| *name == region.name_en) {
                     (*x, *y)
@@ -1256,7 +1350,9 @@ impl Nexus {
         let matches: Vec<_> = data
             .nodes
             .iter()
-            .filter(|n| region.is_none_or(|r| r.id == n.region) && matches_node(query, n))
+            .filter(|n| {
+                region.is_none_or(|r| r.id == n.region) && self.chart_node_matches(n, query, events)
+            })
             .collect();
         let start = self
             .star_chart
@@ -1536,5 +1632,25 @@ impl Nexus {
             }
         }
         detail
+    }
+}
+
+#[cfg(test)]
+mod access_filter_tests {
+    use super::*;
+    #[test]
+    fn accessibility_filters_keep_unknown_separate() {
+        for access in [Access::Open, Access::Unknown, Access::Locked] {
+            assert!(AccessFilter::All.matches(&access));
+            assert_eq!(AccessFilter::Open.matches(&access), access == Access::Open);
+            assert_eq!(
+                AccessFilter::Unknown.matches(&access),
+                access == Access::Unknown
+            );
+            assert_eq!(
+                AccessFilter::Locked.matches(&access),
+                access == Access::Locked
+            );
+        }
     }
 }

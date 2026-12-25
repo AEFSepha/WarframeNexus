@@ -6,6 +6,7 @@ mod builds_mods_ui;
 mod builds_ui;
 mod chart_rewards_ui;
 mod chart_world_events;
+mod companion_ui;
 mod comparison_ui;
 mod core_ui;
 mod design_ui;

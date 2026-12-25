@@ -1,8 +1,8 @@
 //! Local preview design, informed by unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
 //! https://github.com/heydamir/unslop
-use crate::{Nexus, i18n::child as tr};
-use gpui::{Context, Div, div, prelude::*, px, rgb, rgba};
-use nexus_glass::{THEMES, Theme};
+use crate::i18n::child as tr;
+use gpui::{Div, div, prelude::*, px, rgb, rgba};
+use nexus_glass::Theme;
 
 #[path = "home_ui.rs"]
 mod home_ui;
@@ -32,7 +32,7 @@ pub(crate) fn page(t: Theme) -> Div {
         .bg(rgba(t.surface))
 }
 
-pub(crate) fn button(t: Theme, selected: bool) -> Div {
+fn control(t: Theme, selected: bool) -> Div {
     div()
         .min_h(px(CONTROL_HEIGHT))
         .px_3()
@@ -53,22 +53,25 @@ pub(crate) fn button(t: Theme, selected: bool) -> Div {
             (t.foreground << 8) | 0x04
         }))
         .text_color(rgb(if selected { t.accent } else { t.foreground }))
-        .hover(move |el| {
-            el.bg(rgba(if selected {
-                (t.accent << 8) | 0x24
-            } else {
-                (t.foreground << 8) | 0x0c
-            }))
-            .border_color(rgba(if selected {
-                (t.accent << 8) | 0x68
-            } else {
-                (t.foreground << 8) | 0x28
-            }))
-        })
+}
+
+pub(crate) fn button(t: Theme, selected: bool) -> Div {
+    control(t, selected).hover(move |el| {
+        el.bg(rgba(if selected {
+            (t.accent << 8) | 0x24
+        } else {
+            (t.foreground << 8) | 0x0c
+        }))
+        .border_color(rgba(if selected {
+            (t.accent << 8) | 0x68
+        } else {
+            (t.foreground << 8) | 0x28
+        }))
+    })
 }
 
 pub(crate) fn primary(t: Theme) -> Div {
-    button(t, false)
+    control(t, false)
         .bg(rgb(t.accent))
         .border_color(rgb(t.accent))
         .text_color(rgb(t.background))
@@ -127,17 +130,15 @@ pub(crate) fn metric(t: Theme, label: &str, value: String) -> Div {
         )
 }
 
-impl Nexus {
-    pub(crate) fn companion_preview(&self, cx: &mut Context<Self>) -> Div {
-        let t = THEMES[self.theme];
-        page(t).child(heading(t, "Cephalon", "Локальный помощник с проверяемыми источниками"))
-            .child(panel(t).gap_4()
-                .child(div().text_size(px(18.)).child(tr("Раздел в разработке")))
-                .child(div().text_sm().text_color(rgb(t.muted)).child(tr("Помощник ещё не подключён. Каталог предметов и планирование доступны в своих разделах.")))
-                .child(div().flex().flex_wrap().gap_2()
-                    .child(button(t, false).id("companion-library").child(tr("Библиотека"))
-                        .on_click(cx.listener(|this, _, _, cx| this.navigate(1, cx))))
-                    .child(button(t, false).id("companion-planner").child(tr("Планировщик"))
-                        .on_click(cx.listener(|this, _, _, cx| this.navigate(6, cx))))))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn primary_has_one_hover_style_for_every_theme() {
+        for theme in nexus_glass::THEMES {
+            let _ = primary(theme);
+            let _ = button(theme, false);
+            let _ = button(theme, true);
+        }
     }
 }

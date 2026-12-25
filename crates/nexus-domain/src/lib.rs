@@ -2,6 +2,7 @@
 pub mod acquisition;
 pub mod builds;
 pub mod catalog;
+pub mod companion;
 pub mod comparison;
 pub mod editor;
 pub mod editor_comparison;

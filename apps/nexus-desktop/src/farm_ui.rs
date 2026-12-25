@@ -146,6 +146,13 @@ impl Nexus {
                     })),
             )
     }
+    pub(crate) fn open_farm_routes(&mut self, cx: &mut Context<Self>) {
+        self.farm.opened = true;
+        self.farm.load_saved();
+        self.navigate(6, cx);
+        cx.notify();
+    }
+
     pub(crate) fn farm_panel(&self, view: &ProfileView, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let missing: BTreeMap<_, _> = view
