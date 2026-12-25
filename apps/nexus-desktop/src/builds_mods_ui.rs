@@ -138,13 +138,14 @@ impl Nexus {
             .unwrap_or(crate::i18n::choose("Неизвестный мод", "Unknown mod"))
             .to_owned()
     }
-    fn mod_art(&self, m: &Value) -> Option<std::path::PathBuf> {
+    fn mod_art(&self, m: &Value, detail: bool) -> Option<std::path::PathBuf> {
         let id = m["uniqueName"].as_str()?;
-        self.builds
-            .assets
-            .get(id)
-            .and_then(|a| a.path.clone())
-            .or_else(|| self.core.thumbnails.get(id).cloned())
+        self.image_path(id, detail).or_else(|| {
+            self.builds
+                .assets
+                .get(id)
+                .and_then(|asset| asset.path.clone())
+        })
     }
     fn build_hover(&mut self, slot: String, entered: bool, cx: &mut Context<Self>) {
         self.builds.hover_epoch = self.builds.hover_epoch.wrapping_add(1);
@@ -251,9 +252,10 @@ impl Nexus {
                     )
                 }),
         );
-        if let Some(path) = self.mod_art(m) {
+        if let Some(path) = self.mod_art(m, true) {
             card = card.child(
                 img(path)
+                    .image_cache(&self.art_cache)
                     .w_full()
                     .h(px(124.))
                     .flex_shrink_0()
@@ -409,9 +411,10 @@ impl Nexus {
                 };
                 cx.notify();
             }));
-        if let Some(path) = self.mod_art(m).filter(|_| filled) {
+        if let Some(path) = self.mod_art(m, false).filter(|_| filled) {
             tile = tile.child(
                 img(path)
+                    .image_cache(&self.art_cache)
                     .absolute()
                     .top(px(7.))
                     .left(px(8.))
@@ -570,15 +573,8 @@ impl Nexus {
                     .text_color(rgb(0xe7cd85))
                     .child(tr(b.item_name.to_uppercase())),
             );
+            equipment = equipment.child(self.item_image(&b.item_id, 116.));
             if let Some(asset) = self.builds.assets.get(&b.item_id) {
-                if let Some(path) = &asset.path {
-                    equipment = equipment.child(
-                        img(path.clone())
-                            .w_full()
-                            .h(px(115.))
-                            .object_fit(ObjectFit::Contain),
-                    );
-                }
                 equipment = equipment.child(
                     div()
                         .text_size(px(10.))
@@ -652,9 +648,10 @@ impl Nexus {
                             };
                         cx.notify();
                     }));
-                if let Some(path) = self.mod_art(m) {
+                if let Some(path) = self.mod_art(m, false) {
                     arcane = arcane.child(
                         img(path)
+                            .image_cache(&self.art_cache)
                             .w(px(57.))
                             .h(px(57.))
                             .object_fit(ObjectFit::Contain),

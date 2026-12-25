@@ -305,16 +305,15 @@ impl Service {
                 }
             };
             let _ = events.send(Event::Builds(event));
-            if let (Some((generation, slug, ids)), Some(directory)) =
+            if let (Some((generation, slug, ids)), Some(_directory)) =
                 (artwork, &self.image_directory)
             {
                 for id in ids {
                     if let Ok(item) = self.db.item(&id).await {
-                        let path = if let Some(name) = item.data["imageName"].as_str() {
-                            crate::cache_image(&self.http, directory, name).await.ok()
-                        } else {
-                            None
-                        };
+                        // Publish mod identity and localized metadata immediately.
+                        // Actual artwork follows the visible-item queue, not a blocking
+                        // per-build network loop.
+                        let path = None;
                         let name = if item.name_ru.is_empty() {
                             item.name
                         } else {

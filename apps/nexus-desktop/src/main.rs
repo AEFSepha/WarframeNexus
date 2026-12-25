@@ -117,6 +117,7 @@ struct Nexus {
     quick_search_focus_pending: bool,
     compact: bool,
     core: CoreState,
+    art_cache: Entity<media_ui::ArtworkCache>,
     comparison: comparison_ui::ComparisonState,
     builds: builds_ui::BuildsState,
     editor: editor_ui::EditorState,
@@ -460,6 +461,7 @@ impl Nexus {
             quick_search_focus_pending: false,
             compact: false,
             core: CoreState::new(),
+            art_cache: media_ui::ArtworkCache::new(cx),
             comparison: comparison_ui::ComparisonState::default(),
             builds: builds_ui::BuildsState::default(),
             editor: editor_ui::EditorState::default(),
@@ -602,7 +604,8 @@ impl Render for Nexus {
             window.focus(&self.search.focus_handle(cx), cx);
         }
         self.sync_economy_field(cx);
-        self.request_visible_images();
+        self.begin_image_frame();
+        self.art_cache.update(cx, |cache, _| cache.advance());
         let theme = THEMES[self.theme];
         if self.icon_theme != Some(self.theme) {
             match app_icon::WindowIcon::apply(window, theme) {
@@ -623,6 +626,7 @@ impl Render for Nexus {
                 .chain(self.profile_fields.iter())
                 .chain(self.mastery_fields.iter())
                 .chain(std::iter::once(&self.builds_query))
+                .chain(std::iter::once(&self.companion_query))
                 .chain(std::iter::once(&self.update_source_input))
                 .chain(std::iter::once(&self.editor_item_query))
                 .chain(std::iter::once(&self.editor_mod_query))
@@ -641,39 +645,42 @@ impl Render for Nexus {
             }
         }
         if self.updates.preparing {
+            self.request_visible_images();
             return self.update_preparation_view().into_any_element();
         }
         if self.startup.visible() {
+            self.request_visible_images();
             return self.startup_view(window, cx).into_any_element();
         }
-        let mut content = match self.section {
-            0 => self.home_view(cx),
-            1 => self.catalogue(cx),
-            2 => self.relic_view(cx),
-            3 => self.world_view(cx),
-            4 => self.market_view(cx),
-            5 => self.collection_view(cx),
-            6 => self.planner_view(cx),
-            7 => self.builds_view(cx),
-            8 => {
-                if self.editor.active {
-                    self.editor_view(cx)
-                } else {
-                    self.editor_library_view(cx)
+        let content = if self.comparison.open {
+            self.comparison_view(cx)
+        } else if self.core.full_page {
+            self.full_item_view(cx)
+        } else {
+            match self.section {
+                0 => self.home_view(cx),
+                1 => self.catalogue(cx),
+                2 => self.relic_view(cx),
+                3 => self.world_view(cx),
+                4 => self.market_view(cx),
+                5 => self.collection_view(cx),
+                6 => self.planner_view(cx),
+                7 => self.builds_view(cx),
+                8 => {
+                    if self.editor.active {
+                        self.editor_view(cx)
+                    } else {
+                        self.editor_library_view(cx)
+                    }
                 }
+                10 => self.settings_view(window, cx),
+                FOUNDRY_SECTION => self.foundry_view(cx),
+                STAR_CHART_SECTION => self.star_chart_view(cx),
+                _ => self.companion_preview(cx),
             }
-            10 => self.settings_view(window, cx),
-            FOUNDRY_SECTION => self.foundry_view(cx),
-            STAR_CHART_SECTION => self.star_chart_view(cx),
-            _ => self.companion_preview(cx),
         };
-        if self.core.full_page {
-            content = self.full_item_view(cx);
-        }
-        if self.comparison.open {
-            content = self.comparison_view(cx);
-        }
         let main = self.shell(content, window, cx).into_any_element();
+        self.request_visible_images();
         self.reveal_main(main, window, cx)
     }
 }

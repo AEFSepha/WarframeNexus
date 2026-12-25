@@ -1,7 +1,7 @@
 use crate::Nexus;
 use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
-use gpui::{Context, Div, ScrollHandle, Task, div, img, prelude::*, px, rgb, rgba};
+use gpui::{Context, Div, ScrollHandle, Task, div, prelude::*, px, rgb, rgba};
 use nexus_data_sync::{Command, Event};
 use nexus_domain::catalog::{CatalogItem, CatalogStats};
 use std::{
@@ -39,7 +39,11 @@ pub struct CoreState {
     pub pending_visit: Option<(u64, String)>,
     pub thumbnails: std::collections::BTreeMap<String, PathBuf>,
     pub small_thumbnails: std::collections::BTreeMap<String, PathBuf>,
-    pub image_batch: Vec<(String, Option<String>, Option<String>)>,
+    pub image_batch: Vec<crate::media_ui::ImageRequest>,
+    pub image_demand: std::cell::RefCell<Vec<crate::media_ui::ImageDemand>>,
+    pub image_recency: std::collections::BTreeMap<String, u64>,
+    pub image_sources: std::collections::BTreeMap<String, (Option<String>, Option<String>)>,
+    pub image_clock: u64,
     pub image_batch_time: std::time::Instant,
     pub result_scroll: ScrollHandle,
     pub preview_scroll: ScrollHandle,
@@ -90,6 +94,10 @@ impl CoreState {
             thumbnails: Default::default(),
             small_thumbnails: Default::default(),
             image_batch: Vec::new(),
+            image_demand: Default::default(),
+            image_recency: Default::default(),
+            image_sources: Default::default(),
+            image_clock: 0,
             image_batch_time: std::time::Instant::now(),
             result_scroll: ScrollHandle::new(),
             preview_scroll: ScrollHandle::new(),
@@ -359,12 +367,19 @@ impl Nexus {
                 }
                 Event::Image {
                     id,
+                    source,
                     path,
                     thumbnail,
                 } => {
                     if let Some(thumbnail) = thumbnail {
                         self.core.small_thumbnails.insert(id.clone(), thumbnail);
+                    } else {
+                        self.core.small_thumbnails.remove(&id);
                     }
+                    self.core
+                        .image_recency
+                        .insert(id.clone(), self.core.image_clock);
+                    self.core.image_sources.insert(id.clone(), source);
                     if self
                         .core
                         .selected
@@ -659,14 +674,8 @@ impl Nexus {
                     .text_color(rgb(theme.muted))
                     .child(tr(category_name(&item.category).to_owned())),
             );
-            if let Some(path) = &self.core.image {
-                card = card.child(
-                    img(path.clone())
-                        .w_full()
-                        .h(px(if full { 160. } else { 120. }))
-                        .object_fit(gpui::ObjectFit::Contain),
-                );
-            }
+            // Reserve the portrait's size while it is being loaded.
+            card = card.child(self.item_image(&item.id, 120.));
         }
         let mut actions = div()
             .flex()

@@ -23,6 +23,8 @@ impl Nexus {
         let nav_button = |index: usize| {
             crate::library_ui::library_control(t, self.section == index)
                 .id(("dock", index))
+                .tab_index(0)
+                .focus_visible(move |el| el.border_color(rgb(t.accent)))
                 .justify_start()
                 .w_full()
                 .h(px(crate::design_ui::CONTROL_HEIGHT))
@@ -45,6 +47,8 @@ impl Nexus {
                 } else {
                     div()
                         .font_family("Segoe MDL2 Assets")
+                        .w(px(20.))
+                        .flex_shrink_0()
                         .text_size(px(18.))
                         .text_color(rgb(if self.section == index {
                             t.accent
@@ -58,6 +62,8 @@ impl Nexus {
                     el.child(
                         div()
                             .whitespace_nowrap()
+                            .min_w_0()
+                            .truncate()
                             .text_sm()
                             .opacity(label_opacity)
                             .child(tr(if index == 3 {
@@ -70,6 +76,13 @@ impl Nexus {
                     )
                 })
                 .tooltip(move |_, cx| cx.new(|_| NavTooltip(SECTIONS[index])).into())
+                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                        this.close_quick_search(cx);
+                        this.navigate_sidebar(index, cx);
+                        cx.stop_propagation();
+                    }
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.close_quick_search(cx);
                     this.navigate_sidebar(index, cx);
@@ -204,149 +217,174 @@ impl Nexus {
                     .child(crate::library_ui::library_icon("\u{e8bb}"))
                     .on_click(cx.listener(|this, _, window, cx| this.close_or_tray(window, cx))),
             );
-        let workspace =
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(header)
-                .when(self.quick_search.is_some(), |el| {
-                    let mut results = panel(t)
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(tr(crate::i18n::choose("Быстрый поиск", "Quick search")))
-                                .child(
-                                    button(t, false)
-                                        .id("close-quick-search")
-                                        .child("×")
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.close_quick_search(cx)
-                                        })),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(rgba(t.border))
-                                .bg(rgba(t.surface))
-                                .child(tr(self.search.clone())),
-                        );
-                    if self.core.searching {
-                        results = results.child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(t.muted))
-                                .child(tr(crate::i18n::choose("Поиск…", "Searching…"))),
-                        );
-                    } else if self.core.query.trim().is_empty() {
-                        results = results.child(div().text_sm().text_color(rgb(t.muted)).child(
-                            tr(crate::i18n::choose(
-                                "Введите название предмета",
-                                "Enter an item name",
-                            )),
-                        ));
-                    } else if self.core.items.is_empty() {
-                        results = results.child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(t.muted))
-                                .child(tr(crate::i18n::choose("Ничего не найдено", "No results"))),
-                        );
-                    } else {
-                        results =
-                            results.child(
-                                div().flex().flex_col().gap_1().children(
-                                    self.core.items.iter().take(5).enumerate().map(
-                                        |(index, item)| {
-                                            let item_id = item.id.clone();
-                                            button(t, false)
-                                                .id(("quick-search-result", index))
-                                                .justify_start()
-                                                .child(div().flex_1().min_w_0().child(tr(
-                                                    crate::core_ui::name(item).to_owned(),
-                                                )))
-                                                .child(crate::library_ui::library_icon("\u{e72a}"))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.close_quick_search(cx);
-                                                    this.navigate(1, cx);
-                                                    this.open_full_item(item_id.clone(), cx);
-                                                }))
-                                        },
+        let workspace = div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(header)
+            .when(self.quick_search.is_some(), |el| {
+                let mut results = panel(t)
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(tr(crate::i18n::choose("Быстрый поиск", "Quick search")))
+                            .child(
+                                button(t, false)
+                                    .id("close-quick-search")
+                                    .child("×")
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.close_quick_search(cx)),
                                     ),
-                                ),
-                            );
-                    }
-                    el.child(results)
-                })
-                .when(
-                    self.section != 10 && self.updates.available.is_some(),
-                    |el| {
-                        el.child(
-                            button(t, true)
-                                .id("update-notice")
-                                .child(tr("Доступна новая версия Nexus · открыть обновления →"))
-                                .on_click(cx.listener(|this, _, _, cx| this.navigate(10, cx))),
-                        )
-                    },
-                )
-                .when(
-                    self.section != 0
-                        && self.section != crate::FOUNDRY_SECTION
-                        && (self.section != 9 || self.core.full_page)
-                        && self.foundry_ready() > 0,
-                    |el| {
-                        el.child(
-                            button(t, true)
-                                .id("foundry-notification")
-                                .text_sm()
-                                .child(tr(format!(
-                                    "Кузница: готово {} · открыть →",
-                                    self.foundry_ready()
-                                )))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.open_ready_foundry(cx);
-                                })),
-                        )
-                    },
-                )
-                .child(
-                    div()
-                        .id("content")
-                        .track_scroll(if self.comparison.open {
-                            &self.comparison.outer_scroll
-                        } else if self.core.full_page {
-                            &self.core.full_outer_scroll
+                            ),
+                    )
+                    .child(
+                        div()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(rgba(t.border))
+                            .bg(rgba(t.surface))
+                            .child(tr(self.search.clone())),
+                    );
+                if self.core.searching {
+                    results = results.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.muted))
+                            .child(tr(crate::i18n::choose("Поиск…", "Searching…"))),
+                    );
+                } else if self.core.query.trim().is_empty() {
+                    results = results.child(div().text_sm().text_color(rgb(t.muted)).child(tr(
+                        crate::i18n::choose("Введите название предмета", "Enter an item name"),
+                    )));
+                } else if self.core.items.is_empty() {
+                    results = results.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.muted))
+                            .child(tr(crate::i18n::choose("Ничего не найдено", "No results"))),
+                    );
+                } else {
+                    results = results.child(
+                        div().flex().flex_col().gap_1().children(
+                            self.core
+                                .items
+                                .iter()
+                                .take(5)
+                                .enumerate()
+                                .map(|(index, item)| {
+                                    let item_id = item.id.clone();
+                                    button(t, false)
+                                        .id(("quick-search-result", index))
+                                        .justify_start()
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .child(tr(crate::core_ui::name(item).to_owned())),
+                                        )
+                                        .child(crate::library_ui::library_icon("\u{e72a}"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.close_quick_search(cx);
+                                            this.navigate(1, cx);
+                                            this.open_full_item(item_id.clone(), cx);
+                                        }))
+                                }),
+                        ),
+                    );
+                }
+                el.child(results)
+            })
+            .when(
+                self.section != 10 && self.updates.available.is_some(),
+                |el| {
+                    el.child(
+                        button(t, true)
+                            .id("update-notice")
+                            .child(tr("Доступна новая версия Nexus · открыть обновления →"))
+                            .on_click(cx.listener(|this, _, _, cx| this.navigate(10, cx))),
+                    )
+                },
+            )
+            .child(
+                div()
+                    .id("content")
+                    .track_scroll(if self.comparison.open {
+                        &self.comparison.outer_scroll
+                    } else if self.core.full_page {
+                        &self.core.full_outer_scroll
+                    } else {
+                        &self.section_scroll[self.section]
+                    })
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_y_scroll()
+                    .overflow_x_hidden()
+                    .child(tr(content.with_animation(
+                        ("section-enter", self.transition),
+                        Animation::new(std::time::Duration::from_millis(if self.performance {
+                            1
                         } else {
-                            &self.section_scroll[self.section]
-                        })
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .overflow_y_scroll()
-                        .overflow_x_hidden()
-                        .child(tr(content.with_animation(
-                            ("section-enter", self.transition),
-                            Animation::new(std::time::Duration::from_millis(if self.performance {
-                                1
+                            220
+                        }))
+                        .with_easing(gpui::ease_out_quint()),
+                        |el, delta| el.opacity(delta),
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_xs()
+                            .text_color(rgb(t.muted))
+                            .child(tr(if self.compact {
+                                format!("Nexus · {} предметов · Ctrl+K", self.core.stats.count)
                             } else {
-                                220
-                            }))
-                            .with_easing(gpui::ease_out_quint()),
-                            |el, delta| el.opacity(delta),
-                        ))),
-                )
-                .child(div().text_xs().text_color(rgb(t.muted)).child(tr(format!(
-                    "NEXUS CORE · {} предметов · Ctrl+K — поиск · F11 — полный экран",
-                    self.core.stats.count
-                ))));
+                                format!(
+                                    "Nexus · {} предметов · Ctrl+K — поиск · F11 — полный экран",
+                                    self.core.stats.count
+                                )
+                            })),
+                    )
+                    .when(
+                        self.section != 0
+                            && self.section != crate::FOUNDRY_SECTION
+                            && (self.section != 9 || self.core.full_page)
+                            && self.foundry_ready() > 0,
+                        |footer| {
+                            footer.child(
+                                button(t, true)
+                                    .id("foundry-notification")
+                                    .min_h(px(28.))
+                                    .px_2()
+                                    .py_1()
+                                    .text_xs()
+                                    .tab_index(0)
+                                    .focus_visible(move |el| el.border_color(rgb(t.accent)))
+                                    .child(tr(format!(
+                                        "Кузница: готово {} →",
+                                        self.foundry_ready()
+                                    )))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.open_ready_foundry(cx)),
+                                    ),
+                            )
+                        },
+                    ),
+            );
         div()
             .id("nexus-root")
             .key_context("Nexus")

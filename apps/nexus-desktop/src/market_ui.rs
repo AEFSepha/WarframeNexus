@@ -831,9 +831,11 @@ impl Nexus {
                 }));
             }
         } else {
-            details=details.child(panel(t).min_h(px(216.)).justify_center().gap_4()
-                .child(heading(t,"Ордера выбранного предмета","Выбери предмет в каталоге слева"))
-                .child(div().text_sm().text_color(rgb(t.muted)).child(tr("Здесь появятся цены продавцов и покупателей, фильтры и готовая команда для сообщения игроку"))));
+            details = details.child(panel(t).gap_2().child(heading(
+                t,
+                "Предложения Market",
+                "Выбери предмет слева, чтобы увидеть цены продавцов и покупателей",
+            )));
         }
         root.child(
             div()

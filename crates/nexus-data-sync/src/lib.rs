@@ -123,6 +123,7 @@ pub enum Event {
     },
     Image {
         id: String,
+        source: (Option<String>, Option<String>),
         path: PathBuf,
         thumbnail: Option<PathBuf>,
     },
@@ -137,6 +138,7 @@ pub enum Event {
 pub struct Http {
     client: reqwest::Client,
     next_request: Arc<Mutex<tokio::time::Instant>>,
+    next_image_request: Arc<Mutex<tokio::time::Instant>>,
     images: Arc<media::ImageLocks>,
 }
 impl Http {
@@ -152,6 +154,7 @@ impl Http {
                 .timeout(Duration::from_secs(60))
                 .build()?,
             next_request: Arc::new(Mutex::new(tokio::time::Instant::now())),
+            next_image_request: Arc::new(Mutex::new(tokio::time::Instant::now())),
             images: Default::default(),
         })
     }
@@ -160,7 +163,9 @@ impl Http {
     }
     pub(crate) async fn get_image(&self, url: &str) -> Result<Vec<u8>> {
         {
-            let mut next = self.next_request.lock().await;
+            // Thumbnail downloads use CDN infrastructure and must not queue data
+            // synchronisation (catalogue/Market/World) behind scrolling.
+            let mut next = self.next_image_request.lock().await;
             tokio::time::sleep_until(*next).await;
             *next = tokio::time::Instant::now() + Duration::from_millis(350);
         }
@@ -588,8 +593,6 @@ pub fn start_with_language(
                                                     }
                                                 }
                                             }
-                                            let image =
-                                                item.data["imageName"].as_str().map(str::to_owned);
                                             let _ = events.send(Event::Detail {
                                                 generation,
                                                 item: Box::new(item.clone()),
@@ -603,26 +606,6 @@ pub fn start_with_language(
                                                 generation,
                                                 item: Box::new(item),
                                             });
-                                            if let Some(name) = image {
-                                                match cache_image(&http, &dir, &name).await {
-                                                    Ok(path) => {
-                                                        let _ = events.send(Event::Image {
-                                                            id,
-                                                            path,
-                                                            thumbnail: None,
-                                                        });
-                                                    }
-                                                    Err(e) => {
-                                                        let _ = events.send(Event::Error {
-                                                            operation: "image",
-                                                            generation: Some(generation),
-                                                            message: format!(
-                                                                "Изображение недоступно: {e:#}"
-                                                            ),
-                                                        });
-                                                    }
-                                                }
-                                            }
                                         }
                                         Err(e) => {
                                             let _ = events.send(Event::Error {

@@ -26,7 +26,6 @@ pub struct EditorState {
     pub delete_confirm: Option<String>,
     pub deleting: Option<String>,
     pub library_offset: Point<Pixels>,
-    pub requested_images: std::collections::BTreeSet<String>,
     pub pending_open: Option<(String, Option<Value>, Option<Draft>)>,
     pub active: bool,
     pub library: bool,
@@ -219,7 +218,6 @@ impl Nexus {
         self.editor.arcane_query.clear();
         self.editor_arcane_query
             .update(cx, |i, cx| i.set_text(String::new(), cx));
-        self.editor.requested_images.clear();
         self.editor.source = copy;
         self.editor.pending = pending;
         self.editor.selected = Some("normal-0".into());
@@ -440,42 +438,7 @@ impl Nexus {
             }
             _ => {}
         }
-        self.editor_images(cx);
         cx.notify();
-    }
-    fn editor_images(&mut self, cx: &mut Context<Self>) {
-        let ids = self
-            .editor
-            .draft
-            .as_ref()
-            .map(|d| {
-                d.configs
-                    .iter()
-                    .flat_map(|c| c["slots"].as_object().into_iter().flat_map(|o| o.values()))
-                    .filter_map(|p| {
-                        let m = &p["mod"];
-                        Some((
-                            m["uniqueName"].as_str()?.to_owned(),
-                            m["imageName"].as_str()?.to_owned(),
-                        ))
-                    })
-                    .collect::<std::collections::BTreeMap<_, _>>()
-            })
-            .unwrap_or_default();
-        for (id, name) in ids {
-            if self.builds.assets.get(&id).is_none_or(|a| a.path.is_none())
-                && self.editor.requested_images.insert(id.clone())
-            {
-                self.editor_send(
-                    EditorCommand::Image {
-                        generation: self.editor.generation,
-                        id,
-                        name,
-                    },
-                    cx,
-                );
-            }
-        }
     }
     fn editor_delete(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.editor.saving
@@ -555,7 +518,6 @@ impl Nexus {
                 self.editor.error = Some(e);
             }
         }
-        self.editor_images(cx);
         cx.notify();
     }
     pub(crate) fn editor_drag(&self, source: Option<String>, placed: Value) -> Option<DragMod> {
@@ -680,6 +642,7 @@ impl Nexus {
                         .map(|(i, (cat, ru, en))| {
                             crate::design_ui::tab(t, self.editor.item_category == cat)
                                 .id(("editor-equipment-category", i))
+                                .px_2()
                                 .text_xs()
                                 .child(crate::i18n::choose(ru, en))
                                 .on_click(cx.listener(move |this, _, _, cx| {

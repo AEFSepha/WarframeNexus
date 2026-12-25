@@ -106,7 +106,10 @@ impl Nexus {
                 ),
         );
         root=root.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Ручной планировщик: не управляет игрой. Одна запись — одна партия рецепта. Запуск таймера не списывает ресурсы; завершение не выдаёт предмет и не закрывает цель. Сверяй изменения коллекции вручную.")));
-        root = root.child(self.foundry_ocr_panel(cx));
+        let ocr_at_top = self.foundry.ocr.present_at_top();
+        if ocr_at_top {
+            root = root.child(self.foundry_ocr_panel(cx));
+        }
         if let Some(error) = &self.profile.error {
             root = root.child(div().text_color(rgb(t.accent)).child(tr(error.clone())));
         }
@@ -155,13 +158,16 @@ impl Nexus {
             );
         }
         root = root.child(
-            button(t, false)
+            crate::design_ui::primary(t)
                 .id("foundry-pick")
+                .self_start()
                 .child(tr("Выбрать рецепт в энциклопедии →"))
                 .on_click(cx.listener(|this, _, _, cx| this.navigate(1, cx))),
         );
         let Some(view) = &self.profile.view else {
-            return root.child(tr("Открываем кузницу…"));
+            return root
+                .child(tr("Открываем кузницу…"))
+                .when(!ocr_at_top, |el| el.child(self.foundry_ocr_panel(cx)));
         };
         let jobs = view.profile.foundry.as_deref().unwrap_or_default();
         let current = now();
@@ -225,7 +231,15 @@ impl Nexus {
                         .text_lg()
                         .line_height(gpui::px(24.))
                         .text_color(rgb(t.accent))
-                        .child(tr(format!("{} × {} · {state}", j.name, j.output))),
+                        .child(tr(format!(
+                            "{} × {} · {state}",
+                            view.profile
+                                .identities
+                                .iter()
+                                .find(|i| i.id == j.item_id)
+                                .map_or(j.name.as_str(), |i| i.name.as_str()),
+                            j.output
+                        ))),
                 )
                 .child(div().text_xs().child(tr(format!(
                     "Одна партия · {} с · {}",
@@ -354,7 +368,9 @@ impl Nexus {
                 }),
             ));
         }
-        root=root.child(tr(paging)).child(div().text_lg().line_height(gpui::px(24.)).child(tr("Материалы запланированных партий")))
+        root=root.when(filtered.len() > 20, |el| el.child(tr(paging)))
+            .when(!ocr_at_top, |el| el.child(self.foundry_ocr_panel(cx)))
+            .child(div().text_lg().line_height(gpui::px(24.)).child(tr("Материалы запланированных партий")))
             .child(div().text_xs().text_color(rgb(t.muted)).child(tr("Прямые компоненты снимков рецептов и кредиты. Запущенные партии исключены. Остаток — после резервов целей; очередь не создаёт вторых резервов и не раскрывает вложенные рецепты. Общая потребность чертежей без расходования берётся по максимуму.")));
         let needs = &view.foundry_needs;
         let offset = self
@@ -398,7 +414,7 @@ impl Nexus {
                     })),
             );
         }
-        root.child(tr(paging))
+        root.when(needs.len() > 25, |el| el.child(tr(paging)))
     }
 }
 

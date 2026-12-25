@@ -38,14 +38,11 @@ impl Nexus {
             .w(px(if self.compact { 96. } else { 176. }))
             .h(px(if self.compact { 96. } else { 176. }))
             .flex_shrink_0();
-        let path = self
-            .core
-            .image
-            .as_ref()
-            .or_else(|| self.core.thumbnails.get(&item.id));
+        let path = self.image_path(&item.id, true);
         if let Some(path) = path {
             visual = visual.child(
-                img(path.clone())
+                img(path)
+                    .image_cache(&self.art_cache)
                     .size_full()
                     .object_fit(gpui::ObjectFit::Contain),
             );

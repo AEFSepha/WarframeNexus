@@ -75,7 +75,7 @@ pub(crate) fn primary(t: Theme) -> Div {
         .bg(rgb(t.accent))
         .border_color(rgb(t.accent))
         .text_color(rgb(t.background))
-        .hover(move |el| el.bg(rgba((t.accent << 8) | 0xdd)))
+        .hover(move |el| el.border_color(rgba((t.foreground << 8) | 0x80)))
 }
 
 pub(crate) fn tab(t: Theme, selected: bool) -> Div {
@@ -133,6 +133,29 @@ pub(crate) fn metric(t: Theme, label: &str, value: String) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn primary_text_meets_contrast_for_every_theme() {
+        fn luminance(color: u32) -> f64 {
+            [(16, 0.2126), (8, 0.7152), (0, 0.0722)]
+                .iter()
+                .map(|(shift, weight)| {
+                    let v = f64::from((color >> shift) & 255) / 255.;
+                    weight
+                        * if v <= 0.04045 {
+                            v / 12.92
+                        } else {
+                            ((v + 0.055) / 1.055).powf(2.4)
+                        }
+                })
+                .sum()
+        }
+        for t in nexus_glass::THEMES {
+            let a = luminance(t.accent);
+            let b = luminance(t.background);
+            assert!((a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5, "{}", t.name);
+        }
+    }
+
     #[test]
     fn primary_has_one_hover_style_for_every_theme() {
         for theme in nexus_glass::THEMES {

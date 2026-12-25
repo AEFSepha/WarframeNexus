@@ -264,6 +264,14 @@ fn ready_first(jobs: &[Job], current: i64) -> Vec<&Job> {
     active
 }
 
+fn preview_columns(compact: bool, active: usize) -> u16 {
+    if compact {
+        1
+    } else {
+        active.clamp(1, MAX_PREVIEW_ROWS) as u16
+    }
+}
+
 fn active_goals(goals: &[Goal]) -> Vec<&Goal> {
     let mut active: Vec<_> = goals.iter().filter(|g| g.active && !g.completed).collect();
     active.sort_by_key(|g| (g.priority, g.id));
@@ -306,7 +314,7 @@ fn summary(t: Theme, name: String, description: String) -> Div {
 }
 fn link(t: Theme, text: &str) -> Div {
     button(t, false)
-        .min_h(px(30.))
+        .min_h(px(28.))
         .text_xs()
         .py_1()
         .child(format!("{text} →"))
@@ -502,12 +510,6 @@ impl Nexus {
         let jobs = view.profile.foundry.as_deref().unwrap_or_default();
         let active = ready_first(jobs, current);
         let planned = jobs.iter().filter(|j| j.state == "planned").count();
-        if ready > 0 {
-            result = result.child(div().text_color(rgb(t.accent)).text_lg().child(format!(
-                "{}: {ready}",
-                choose("Таймеры завершились", "Timers finished")
-            )));
-        }
         if active.is_empty() {
             return result.child(muted(
                 t,
@@ -528,7 +530,8 @@ impl Nexus {
         result = result.child(muted(
             t,
             format!(
-                "{}: {} · {}: {planned}",
+                "{}: {ready} · {}: {} · {}: {planned}",
+                choose("Готово по таймеру", "Timers elapsed"),
                 choose("В работе", "In progress"),
                 active.len().saturating_sub(ready),
                 choose("В плане", "Planned")
@@ -536,7 +539,7 @@ impl Nexus {
         ));
         let mut list = div()
             .grid()
-            .grid_cols(if self.compact { 1 } else { 3 })
+            .grid_cols(preview_columns(self.compact, active.len()))
             .gap_3();
         for job in active.iter().take(MAX_PREVIEW_ROWS) {
             let job_ready = job.ready(current);
@@ -545,7 +548,17 @@ impl Nexus {
                     .items_start()
                     .child(summary(
                         t,
-                        format!("{} ×{}", crate::i18n::text(&job.name), job.output),
+                        format!(
+                            "{} ×{}",
+                            crate::i18n::text(
+                                view.profile
+                                    .identities
+                                    .iter()
+                                    .find(|i| i.id == job.item_id)
+                                    .map_or(job.name.as_str(), |i| i.name.as_str())
+                            ),
+                            job.output
+                        ),
                         if job_ready {
                             choose("Проверь готовность в игре", "Verify completion in game").into()
                         } else {
@@ -1007,6 +1020,15 @@ mod tests {
             vec![1, 2]
         );
     }
+    #[test]
+    fn foundry_preview_uses_only_as_many_columns_as_jobs() {
+        assert_eq!(preview_columns(false, 0), 1);
+        assert_eq!(preview_columns(false, 1), 1);
+        assert_eq!(preview_columns(false, 2), 2);
+        assert_eq!(preview_columns(false, 9), 3);
+        assert_eq!(preview_columns(true, 3), 1);
+    }
+
     #[test]
     fn ready_preview_never_includes_claimed_or_planned_jobs() {
         let job = |id: &str, state: &str, ends_at| Job {

@@ -203,9 +203,9 @@ impl Nexus {
                     let mut p=panel(t).gap_2().child(title(choose("Уточни предмет","Choose the item")));
                     if items.is_empty(){p=p.child(hint(t,choose("Нет совпадений. Попробуй точное название на русском или английском.","No matches. Try an exact Russian or English name.")));}
                     for item in items {
-                        let id=item.id.clone();
+                        let id=item.item.id.clone();
                         p=p.child(button(t,false).id(format!("cephalon-item-{id}")).tab_index(0)
-                        .child(format!("{} · {}",crate::core_ui::name(item),crate::core_ui::category_name(&item.category)))
+                        .child(format!("{} · {}",item.label(crate::i18n::is_english()),crate::core_ui::category_name(&item.item.category)))
                         .on_click(cx.listener(move|this,_,_,cx|this.companion_request(Query::Target(id.clone()),cx))));
                     } p
                 },

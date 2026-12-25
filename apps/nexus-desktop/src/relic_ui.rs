@@ -489,13 +489,28 @@ impl Nexus {
                         .find(|item| item.name.ends_with(q.label()))
                         .map(|item| {
                             let id = item.id.clone();
+                            let keyboard_id = id.clone();
                             button(t, slot.item().is_some_and(|current| current.id == id))
                                 .id(("relic-refinement", index * 4 + quality_index))
                                 .min_h(px(28.))
                                 .px_2()
                                 .py_1()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .tab_index(0)
+                                .focus_visible(move |el| el.border_color(rgb(t.accent)))
                                 .text_xs()
                                 .child(tr(q.label()))
+                                .on_key_down(cx.listener(
+                                    move |this, event: &gpui::KeyDownEvent, _, cx| {
+                                        if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                                        {
+                                            this.open_relic(keyboard_id.clone(), cx);
+                                            cx.stop_propagation();
+                                        }
+                                    },
+                                ))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.open_relic(id.clone(), cx)
                                 }))
@@ -503,7 +518,7 @@ impl Nexus {
                 })
                 .collect::<Vec<_>>();
             if !choices.is_empty() {
-                card = card.child(div().flex().flex_wrap().gap_1().children(choices));
+                card = card.child(div().grid().grid_cols(2).gap_1().children(choices));
             }
             list = list.child(card);
         }
@@ -644,67 +659,69 @@ impl Nexus {
                 },
             )));
         }
-        setup = setup.child(
-            div()
-                .flex()
-                .gap_2()
-                .flex_wrap()
-                .child(
-                    button(t, false)
-                        .id("ev-platform")
-                        .text_xs()
-                        .child(tr(format!("Платформа: {}", PLATFORMS[self.live.platform])))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.live.platform = (this.live.platform + 1) % PLATFORMS.len();
-                            this.live.reward_quotes.clear();
-                            this.live.orders = None;
-                            this.live.order_generation += 1;
-                            this.refresh_reward_prices(false, cx);
-                        })),
-                )
-                .child(
-                    button(t, self.live.crossplay)
-                        .id("ev-crossplay")
-                        .text_xs()
-                        .child(tr("Crossplay"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.live.crossplay = !this.live.crossplay;
-                            this.live.reward_quotes.clear();
-                            this.live.orders = None;
-                            this.live.order_generation += 1;
-                            this.refresh_reward_prices(false, cx);
-                        })),
-                )
-                .child(
-                    button(t, false)
-                        .id("ev-method")
-                        .text_xs()
-                        .child(tr(self.live.price_method.label()))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.live.price_method =
-                                if this.live.price_method == PriceMethod::MedianSell {
-                                    PriceMethod::BestBuy
-                                } else {
-                                    PriceMethod::MedianSell
-                                };
-                            this.live.reward_quotes.clear();
-                            this.refresh_reward_prices(false, cx);
-                        })),
-                )
-                .child(
-                    button(t, false)
-                        .id("ev-refresh")
-                        .text_xs()
-                        .child(tr(if self.live.price_loading {
-                            "Цены загружаются…"
-                        } else {
-                            "Обновить цены"
-                        }))
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.refresh_reward_prices(true, cx)),
-                        ),
-                ),
-        );
+        setup = setup.when(slot.item().is_some(), |setup| {
+            setup.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        button(t, false)
+                            .id("ev-platform")
+                            .text_xs()
+                            .child(tr(format!("Платформа: {}", PLATFORMS[self.live.platform])))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.platform = (this.live.platform + 1) % PLATFORMS.len();
+                                this.live.reward_quotes.clear();
+                                this.live.orders = None;
+                                this.live.order_generation += 1;
+                                this.refresh_reward_prices(false, cx);
+                            })),
+                    )
+                    .child(
+                        button(t, self.live.crossplay)
+                            .id("ev-crossplay")
+                            .text_xs()
+                            .child(tr("Crossplay"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.crossplay = !this.live.crossplay;
+                                this.live.reward_quotes.clear();
+                                this.live.orders = None;
+                                this.live.order_generation += 1;
+                                this.refresh_reward_prices(false, cx);
+                            })),
+                    )
+                    .child(
+                        button(t, false)
+                            .id("ev-method")
+                            .text_xs()
+                            .child(tr(self.live.price_method.label()))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.live.price_method =
+                                    if this.live.price_method == PriceMethod::MedianSell {
+                                        PriceMethod::BestBuy
+                                    } else {
+                                        PriceMethod::MedianSell
+                                    };
+                                this.live.reward_quotes.clear();
+                                this.refresh_reward_prices(false, cx);
+                            })),
+                    )
+                    .child(
+                        button(t, false)
+                            .id("ev-refresh")
+                            .text_xs()
+                            .child(tr(if self.live.price_loading {
+                                "Цены загружаются…"
+                            } else {
+                                "Обновить цены"
+                            }))
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.refresh_reward_prices(true, cx)),
+                            ),
+                    ),
+            )
+        });
         let mut calc = div().flex().flex_col().gap_3();
         let mut reward_view = div().flex().flex_col().gap_3();
         let current_quotes = self
@@ -754,8 +771,10 @@ impl Nexus {
             .collect();
         match distributions {
             Err(e) => {
-                calc = calc.child(div().text_color(rgb(t.accent)).child(tr(e)));
-                reward_view = reward_view.child(panel(t).child(tr(e)));
+                if slot.item().is_some() {
+                    calc = calc.child(div().text_color(rgb(t.accent)).child(tr(e)));
+                    reward_view = reward_view.child(panel(t).child(tr(e)));
+                }
             }
             Ok(rows) => {
                 let prices = |ducats: bool| {
@@ -1289,7 +1308,9 @@ impl Nexus {
                         .flex()
                         .flex_col()
                         .gap_4()
-                        .when(!self.compact, |el| el.flex_1().min_h_0())
+                        .when(!self.compact, |el| {
+                            el.flex_1().min_h_0().overflow_y_scroll()
+                        })
                         .when(self.compact, |el| el.w_full())
                         .min_w_0()
                         .child(setup.flex_shrink_0())
@@ -1297,10 +1318,8 @@ impl Nexus {
                         .child(
                             div()
                                 .id("relic-analysis-scroll")
-                                .when(!self.compact, |el| {
-                                    el.flex_1().min_h_0().overflow_y_scroll()
-                                })
-                                .when(self.compact, |el| el.w_full())
+                                .w_full()
+                                .flex_shrink_0()
                                 .child(analysis),
                         ),
                 ),

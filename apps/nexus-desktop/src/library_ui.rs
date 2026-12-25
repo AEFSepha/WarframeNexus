@@ -318,6 +318,7 @@ impl Nexus {
         let t = THEMES[self.theme];
         let id = item.id.clone();
         let full = id.clone();
+        let keyboard_id = id.clone();
         let compare = item.clone();
         let owned = self
             .profile
@@ -333,14 +334,10 @@ impl Nexus {
             .when(grid, |el| el.w_full().h(px(128.)))
             .when(!grid, |el| el.size(px(56.)).flex_shrink_0())
             .bg(rgba(0));
-        if let Some(path) = self
-            .core
-            .small_thumbnails
-            .get(&item.id)
-            .or_else(|| self.core.thumbnails.get(&item.id))
-        {
+        if let Some(path) = self.image_path(&item.id, false) {
             visual = visual.child(
-                img(path.clone())
+                img(path)
+                    .image_cache(&self.art_cache)
                     .w_full()
                     .h_full()
                     .object_fit(gpui::ObjectFit::Contain),
@@ -360,7 +357,7 @@ impl Nexus {
             .gap_2()
             .min_w_0()
             .flex_1()
-            .when(grid, |el| el.w_full().h(px(88.)).flex_shrink_0())
+            .when(grid, |el| el.w_full().h(px(80.)).gap_1().flex_shrink_0())
             .child(
                 div()
                     .text_xs()
@@ -388,10 +385,12 @@ impl Nexus {
             .hover(move |style| style.bg(rgba((t.foreground << 8) | 0x08)))
             .bg(rgba(0))
             .border_0()
-            .p_4()
-            .gap_3()
+            .p_3()
+            .gap_2()
             .flex()
             .id(("library-item", index))
+            .tab_index(0)
+            .focus_visible(move |el| el.border_1().border_color(rgb(t.accent)))
             .active(|style| style.opacity(0.72))
             .w_full()
             .min_w_0()
@@ -400,6 +399,16 @@ impl Nexus {
             .when(!grid, |el| el.flex_row().items_center().gap_3())
             .child(tr(visual))
             .child(tr(title))
+            .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    if grid {
+                        this.open_full_item(keyboard_id.clone(), cx);
+                    } else {
+                        this.select_item(keyboard_id.clone(), cx);
+                    }
+                    cx.stop_propagation();
+                }
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if grid {
                     this.open_full_item(id.clone(), cx)

@@ -68,6 +68,9 @@ pub(crate) fn foreground_game_handle() -> Option<usize> {
     None
 }
 impl FoundryOcrState {
+    pub(crate) fn present_at_top(&self) -> bool {
+        !matches!(self.status, Status::Off)
+    }
     pub(crate) fn overlay_shortcut(&self) -> String {
         if self.service.is_some() && !matches!(self.status, Status::Off | Status::Starting) {
             format!(
@@ -374,7 +377,7 @@ impl Nexus {
                 "Enable the hotkey, then press it in the active Warframe window. One window snapshot, local OCR; no background capture, saved images or data uploads. Select the matching item and time; no timer is created until you confirm.",
             )))
             .child(keys)
-            .child(button(t, active).id("foundry-ocr-toggle").child(if active {
+            .child(button(t, active).id("foundry-ocr-toggle").self_start().child(if active {
                 choose("Выключить горячую клавишу", "Disable hotkey")
             } else {
                 choose("Включить горячую клавишу", "Enable hotkey")
@@ -403,8 +406,8 @@ impl Nexus {
                 let hints = time_hints(text);
                 if state.saved {
                     card = card.child(div().text_color(rgb(t.accent)).child(choose(
-                        "Таймер добавлен. Проверь очередь ниже.",
-                        "Timer imported. Check the queue below.",
+                        "Таймер добавлен. Проверь очередь.",
+                        "Timer imported. Check the queue.",
                     )));
                 } else {
                     card = card.child(div().text_sm().child(choose(

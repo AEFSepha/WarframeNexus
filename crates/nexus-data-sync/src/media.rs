@@ -158,7 +158,8 @@ async fn cached_request(
             }
         }
     }
-    let path = remote_path(dir, request.2.as_deref()?);
+    let url = request.2.as_deref().filter(|url| image_url(url))?;
+    let path = remote_path(dir, url);
     http.images.validated(&path).await.then_some(path)
 }
 fn catalog_name(name: &str) -> bool {
@@ -215,13 +216,17 @@ fn valid_cached(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_IMAGE_BYTES)
         && std::fs::read(path).is_ok_and(|bytes| valid_image(&bytes))
 }
-async fn download_image(http: &Http, url: &str) -> Result<Vec<u8>> {
-    let bytes = http.get_image(url).await?;
-    tokio::task::spawn_blocking(move || {
+/// A successful bounded decode is required once before any cache write.
+struct ValidatedImage(Vec<u8>);
+impl ValidatedImage {
+    fn new(bytes: Vec<u8>) -> Result<Self> {
         ensure!(valid_image(&bytes), "Invalid image payload");
-        Ok(bytes)
-    })
-    .await?
+        Ok(Self(bytes))
+    }
+}
+async fn download_image(http: &Http, url: &str) -> Result<ValidatedImage> {
+    let bytes = http.get_image(url).await?;
+    tokio::task::spawn_blocking(move || ValidatedImage::new(bytes)).await?
 }
 
 // A small, bounded metadata memo avoids decoding the same validated file for
@@ -251,8 +256,15 @@ impl ValidationMemo {
         })
     }
     fn record(&mut self, path: PathBuf, stamp: ImageStamp) {
-        if self.files.len() >= 2048 {
-            self.files.clear();
+        if self.files.len() >= 4096
+            && !self.files.contains_key(&path)
+            && let Some(oldest) = self
+                .files
+                .iter()
+                .min_by_key(|(_, (_, checked))| *checked)
+                .map(|(key, _)| key.clone())
+        {
+            self.files.remove(&oldest);
         }
         self.files.insert(path, (stamp, std::time::Instant::now()));
     }
@@ -261,33 +273,50 @@ impl ValidationMemo {
 // Derived list art never replaces an original. At 384 physical pixels it
 // covers 128-logical-pixel catalogue cards even at up to 250% DPI.
 const THUMB_EDGE: u32 = 384;
+const DETAIL_EDGE: u32 = 1024;
+#[cfg(test)]
 fn list_thumbnail(path: &Path) -> Option<PathBuf> {
+    derived_thumbnail(path, THUMB_EDGE, &mut None)
+}
+fn derived_thumbnail(
+    path: &Path,
+    edge: u32,
+    decoded: &mut Option<image::DynamicImage>,
+) -> Option<PathBuf> {
     let stamp = ImageStamp::read(path)?;
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut hash);
     stamp.hash(&mut hash);
     let output = path
         .parent()?
-        .join("thumb-v1")
+        .join(if edge == THUMB_EDGE {
+            "thumb-v1"
+        } else {
+            "detail-v1"
+        })
         .join(format!("{:016x}.png", hash.finish()));
     // Existing derived art must still be readable; unlike originals it can
     // always be regenerated locally without another network request.
     if let Ok((w, h)) = image::image_dimensions(&output)
         && w > 0
         && h > 0
-        && w <= THUMB_EDGE
-        && h <= THUMB_EDGE
+        && w <= edge
+        && h <= edge
         && valid_cached(&output)
     {
         return Some(output);
     }
-    let (w, h) = image::ImageReader::open(path)
+    let reader = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
-        .ok()?
-        .into_dimensions()
         .ok()?;
-    if w <= THUMB_EDGE && h <= THUMB_EDGE {
+    // Never hand animated containers to the renderer: it would decode every frame.
+    let static_container = matches!(
+        reader.format(),
+        Some(image::ImageFormat::Png | image::ImageFormat::Jpeg)
+    );
+    let (w, h) = reader.into_dimensions().ok()?;
+    if w <= edge && h <= edge && static_container {
         return None;
     }
     let mut reader = image::ImageReader::open(path)
@@ -299,8 +328,16 @@ fn list_thumbnail(path: &Path) -> Option<PathBuf> {
     limits.max_image_height = Some(4096);
     limits.max_alloc = Some(80 * 1024 * 1024);
     reader.limits(limits);
-    let image = reader.decode().ok()?;
-    let small = image.thumbnail(THUMB_EDGE, THUMB_EDGE);
+    // List and detail derivatives from the same source share a single decode.
+    if decoded.is_none() {
+        *decoded = Some(reader.decode().ok()?);
+    }
+    let image = decoded.as_ref()?;
+    let small = if w <= edge && h <= edge {
+        image.clone()
+    } else {
+        image.thumbnail(edge, edge)
+    };
     // Refuse to associate a preview with a source that changed mid-read.
     if ImageStamp::read(path) != Some(stamp) {
         return None;
@@ -328,16 +365,88 @@ fn list_thumbnail(path: &Path) -> Option<PathBuf> {
     }
     Some(output)
 }
-async fn emit_image(events: &std::sync::mpsc::Sender<crate::Event>, id: String, path: PathBuf) {
-    let source = path.clone();
-    let thumbnail = tokio::task::spawn_blocking(move || list_thumbnail(&source))
-        .await
-        .ok()
-        .flatten();
+/// Prepared display derivatives are shared by all aliases of the same original.
+#[derive(Clone)]
+struct PreparedImage {
+    path: PathBuf,
+    thumbnail: Option<PathBuf>,
+}
+struct PreparedStamp {
+    source: ImageStamp,
+    detail: ImageStamp,
+    small: Option<ImageStamp>,
+    image: PreparedImage,
+    checked: std::time::Instant,
+}
+impl PreparedStamp {
+    fn valid(&self, source: ImageStamp) -> bool {
+        self.source == source
+            && ImageStamp::read(&self.image.path) == Some(self.detail)
+            && self.image.thumbnail.as_deref().and_then(ImageStamp::read) == self.small
+            && self.checked.elapsed() < std::time::Duration::from_secs(600)
+    }
+}
+async fn prepare_image(http: &Http, source: PathBuf) -> Option<PreparedImage> {
+    // A cached image can be requested by dozens of different UI keys. Serialize
+    // derivative creation by the source file, not by an individual tile.
+    let _guard = http.images.acquire(&source).await;
+    let prepared = http.images.prepared.clone();
+    tokio::task::spawn_blocking(move || {
+        let stamp = ImageStamp::read(&source)?;
+        if let Ok(cache) = prepared.lock()
+            && let Some(entry) = cache.get(&source)
+            && entry.valid(stamp)
+        {
+            return Some(entry.image.clone());
+        }
+        let mut decoded = None;
+        let thumbnail = derived_thumbnail(&source, THUMB_EDGE, &mut decoded);
+        let path =
+            derived_thumbnail(&source, DETAIL_EDGE, &mut decoded).unwrap_or_else(|| source.clone());
+        let detail = ImageStamp::read(&path)?;
+        let small = thumbnail.as_deref().and_then(ImageStamp::read);
+        if ImageStamp::read(&source) != Some(stamp) {
+            return None;
+        }
+        let image = PreparedImage { path, thumbnail };
+        if let Ok(mut cache) = prepared.lock() {
+            if cache.len() >= 4096
+                && !cache.contains_key(&source)
+                && let Some(oldest) = cache
+                    .iter()
+                    .min_by_key(|(_, item)| item.checked)
+                    .map(|(key, _)| key.clone())
+            {
+                cache.remove(&oldest);
+            }
+            cache.insert(
+                source,
+                PreparedStamp {
+                    source: stamp,
+                    detail,
+                    small,
+                    image: image.clone(),
+                    checked: std::time::Instant::now(),
+                },
+            );
+        }
+        Some(image)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+fn emit_image(
+    events: &std::sync::mpsc::Sender<crate::Event>,
+    request: Request,
+    image: PreparedImage,
+) {
+    let (id, item, url) = request;
     let _ = events.send(crate::Event::Image {
         id,
-        path,
-        thumbnail,
+        source: (item, url),
+        path: image.path,
+        thumbnail: image.thumbnail,
     });
 }
 
@@ -348,6 +457,7 @@ type ImageLock = std::sync::Arc<tokio::sync::Mutex<Option<std::time::Instant>>>;
 pub(super) struct ImageLocks {
     entries: tokio::sync::Mutex<std::collections::BTreeMap<PathBuf, ImageLock>>,
     memo: std::sync::Arc<std::sync::Mutex<ValidationMemo>>,
+    prepared: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<PathBuf, PreparedStamp>>>,
 }
 impl ImageLocks {
     async fn validated(&self, path: &Path) -> bool {
@@ -391,7 +501,7 @@ impl ImageLocks {
 async fn cache_file<F, Fut>(http: &Http, path: PathBuf, download: F) -> Result<PathBuf>
 where
     F: FnOnce() -> Fut,
-    Fut: std::future::Future<Output = Result<Vec<u8>>>,
+    Fut: std::future::Future<Output = Result<ValidatedImage>>,
 {
     if http.images.validated(&path).await {
         return Ok(path);
@@ -408,7 +518,6 @@ where
         let bytes = download().await?;
         let path = path.clone();
         tokio::task::spawn_blocking(move || {
-            ensure!(valid_image(&bytes), "Неверный размер изображения");
             std::fs::create_dir_all(path.parent().expect("image cache directory"))?;
             static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let temporary = path.with_extension(format!(
@@ -416,7 +525,7 @@ where
                 std::process::id(),
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
-            std::fs::write(&temporary, bytes)?;
+            std::fs::write(&temporary, bytes.0)?;
             // An existing invalid cache file may prevent rename on Windows.
             if path.is_file()
                 && !valid_cached(&path)
@@ -437,6 +546,14 @@ where
     }
     .await;
     *failure = result.is_err().then(std::time::Instant::now);
+    // The newly written bytes have already passed bounded decoding. Subsequent
+    // keys can reuse that validation until metadata changes.
+    if let Ok(path) = &result
+        && let Some(stamp) = ImageStamp::read(path)
+        && let Ok(mut memo) = http.images.memo.lock()
+    {
+        memo.record(path.clone(), stamp);
+    }
     result
 }
 pub(super) async fn cache_catalog(http: &Http, dir: &Path, name: &str) -> Result<PathBuf> {
@@ -464,42 +581,106 @@ pub(super) async fn cache_catalog(http: &Http, dir: &Path, name: &str) -> Result
 }
 
 pub(super) type Request = (String, Option<String>, Option<String>);
+const REQUEST_LIMIT: usize = 96;
+const PROBE_SLOTS: usize = 4;
+const DOWNLOAD_SLOTS: usize = 4;
+
 #[derive(Default)]
 struct Queue {
-    pending: std::collections::VecDeque<Request>,
-    active: std::collections::BTreeSet<String>,
-    finished: std::collections::BTreeMap<String, Option<std::time::Instant>>,
+    desired: Vec<Request>,
+    checking: std::collections::BTreeSet<Request>,
+    missing: std::collections::BTreeSet<Request>,
+    downloading: std::collections::BTreeSet<Request>,
+    finished: std::collections::BTreeMap<Request, Option<std::time::Instant>>,
 }
 impl Queue {
     fn replace(&mut self, requests: Vec<Request>) {
-        let mut seen = std::collections::BTreeSet::new();
-        let requests: Vec<_> = requests
+        let mut keys = std::collections::BTreeSet::new();
+        self.desired = requests
             .into_iter()
-            .take(96)
-            .filter(|r| seen.insert(r.0.clone()))
+            .filter(|r| keys.insert(r.0.clone()))
+            .take(REQUEST_LIMIT)
             .collect();
-        self.finished.retain(|key, failure| {
-            seen.contains(key)
+        self.missing.retain(|r| self.desired.contains(r));
+        self.finished.retain(|r, failure| {
+            self.desired.contains(r)
                 && failure.is_none_or(|t| t.elapsed() < std::time::Duration::from_secs(60))
         });
-        self.pending = requests
-            .into_iter()
-            .filter(|r| !self.active.contains(&r.0) && !self.finished.contains_key(&r.0))
-            .collect();
+        self.downloading.retain(|r| self.desired.contains(r));
     }
-    fn next(&mut self) -> Option<Request> {
-        if self.active.len() >= 4 {
+    fn next_probe(&mut self) -> Option<Request> {
+        if self.checking.len() >= PROBE_SLOTS {
             return None;
         }
-        let request = self.pending.pop_front()?;
-        self.active.insert(request.0.clone());
-        Some(request)
+        let r = self
+            .desired
+            .iter()
+            .find(|r| {
+                !self.checking.contains(*r)
+                    && !self.missing.contains(*r)
+                    && !self.downloading.contains(*r)
+                    && !self.finished.contains_key(*r)
+            })?
+            .clone();
+        self.checking.insert(r.clone());
+        Some(r)
     }
-    fn finish(&mut self, key: String, success: bool) {
-        self.active.remove(&key);
-        self.pending.retain(|r| r.0 != key);
+    fn finish_probe(&mut self, request: &Request, hit: bool) -> bool {
+        self.checking.remove(request);
+        if !self.desired.contains(request) {
+            return false;
+        }
+        if hit {
+            self.finished.insert(request.clone(), None);
+        } else {
+            self.missing.insert(request.clone());
+        }
+        true
+    }
+    fn next_download(&mut self) -> Option<Request> {
+        if self.downloading.len() >= DOWNLOAD_SLOTS {
+            return None;
+        }
+        let r = self
+            .desired
+            .iter()
+            .find(|r| {
+                self.missing.contains(*r)
+                    && !self.downloading.contains(*r)
+                    && !self.finished.contains_key(*r)
+            })?
+            .clone();
+        self.missing.remove(&r);
+        self.downloading.insert(r.clone());
+        Some(r)
+    }
+    fn finish_download(&mut self, request: &Request, hit: bool) -> bool {
+        self.downloading.remove(request);
+        if !self.desired.contains(request) {
+            return false;
+        }
         self.finished
-            .insert(key, (!success).then(std::time::Instant::now));
+            .insert(request.clone(), (!hit).then(std::time::Instant::now));
+        true
+    }
+}
+async fn fetch_request(
+    db: &nexus_database::Database,
+    http: &Http,
+    dir: &Path,
+    request: &Request,
+) -> Option<PathBuf> {
+    let path = if let Some(name) = ability_image_name(&request.0) {
+        cache_catalog(http, dir, name).await.ok()
+    } else if let Some(id) = &request.1 {
+        cache_item(db, http, dir, id).await
+    } else {
+        None
+    };
+    match (path, request.2.as_deref()) {
+        (Some(path), _) => Some(path),
+        (_, Some(url)) => cache_remote(http, dir, url).await.ok(),
+        _ => None,
     }
 }
 pub(super) fn start_queue(
@@ -511,44 +692,73 @@ pub(super) fn start_queue(
     let (sender, mut receiver) = tokio::sync::watch::channel(Vec::new());
     tokio::spawn(async move {
         let mut queue = Queue::default();
-        let mut tasks = tokio::task::JoinSet::new();
+        let mut probes = tokio::task::JoinSet::new();
+        let mut downloads = tokio::task::JoinSet::new();
+        let mut handles: std::collections::BTreeMap<Request, tokio::task::AbortHandle> =
+            Default::default();
         loop {
-            while let Some((key, id, url)) = queue.next() {
+            while let Some(request) = queue.next_probe() {
                 let (db, http, dir) = (db.clone(), http.clone(), dir.clone());
-                tasks.spawn(async move {
-                    let path = if let Some(name) = ability_image_name(&key) {
-                        cache_catalog(&http, &dir, name).await.ok()
-                    } else if let Some(id) = id {
-                        cache_item(&db, &http, &dir, &id).await
-                    } else {
-                        None
+                probes.spawn(async move {
+                    let image = match cached_request(&db, &http, &dir, &request).await {
+                        Some(path) => prepare_image(&http, path).await,
+                        None => None,
                     };
-                    let path = match (path, url) {
-                        (Some(path), _) => Some(path),
-                        (_, Some(url)) => cache_remote(&http, &dir, &url).await.ok(),
-                        _ => None,
-                    };
-                    (key, path)
+                    (request, image)
                 });
+            }
+            while let Some(request) = queue.next_download() {
+                let (db, http, dir) = (db.clone(), http.clone(), dir.clone());
+                let key = request.clone();
+                let handle = downloads.spawn(async move {
+                    let image = match fetch_request(&db, &http, &dir, &request).await {
+                        Some(path) => prepare_image(&http, path).await,
+                        None => None,
+                    };
+                    (request, image)
+                });
+                handles.insert(key, handle);
             }
             tokio::select! {
                 biased;
                 change = receiver.changed() => {
                     if change.is_err() { break; }
-                    let requests = receiver.borrow_and_update().clone();
-                    // Disk hits bypass occupied network slots, including offline timeouts.
-                    for request in requests.iter().take(96) {
-                        if let Some(path) = cached_request(&db, &http, &dir, request).await {
-                            queue.finished.insert(request.0.clone(), None);
-                            emit_image(&events, request.0.clone(), path).await;
-                        }
-                    }
-                    queue.replace(requests);
+                    queue.replace(receiver.borrow_and_update().clone());
+                    // Abort only obsolete network work; filesystem probes are cheap and
+                    // bounded, and cache writes use independent atomic temporary files.
+                    handles.retain(|request, task| {
+                        if queue.desired.contains(request) { true }
+                        else { task.abort(); false }
+                    });
                 }
-                Some(result) = tasks.join_next(), if !tasks.is_empty() => {
-                    if let Ok((id, path)) = result {
-                        queue.finish(id.clone(), path.is_some());
-                        if let Some(path) = path { emit_image(&events, id, path).await; }
+                Some(result) = probes.join_next(), if !probes.is_empty() => {
+                    if let Ok((request, image)) = result {
+                        if queue.finish_probe(&request, image.is_some())
+                            && let Some(image) = image
+                        { emit_image(&events, request, image); }
+                    } else {
+                        // A panicking worker should not permanently consume a slot.
+                        queue.checking.clear();
+                    }
+                }
+                Some(result) = downloads.join_next_with_id(), if !downloads.is_empty() => {
+                    match result {
+                        Ok((id, (request, image))) => {
+                            // A rapid A -> B -> A route may have created a replacement
+                            // worker for the same key before an obsolete join completes.
+                            if handles.get(&request).is_some_and(|handle| handle.id() == id) {
+                                handles.remove(&request);
+                                if queue.finish_download(&request, image.is_some())
+                                    && let Some(image) = image
+                                { emit_image(&events, request, image); }
+                            }
+                        }
+                        Err(error) => {
+                            if let Some(request) = handles.iter().find(|(_, handle)| handle.id() == error.id()).map(|(request, _)| request.clone()) {
+                                handles.remove(&request);
+                                queue.finish_download(&request, false);
+                            }
+                        }
                     }
                 }
             }
@@ -618,24 +828,33 @@ mod tests {
         let req = |id: &str| (id.to_owned(), Some(id.to_owned()), None);
         let mut q = Queue::default();
         q.replace(vec![req("old"), req("stale")]);
-        assert_eq!(q.next().unwrap().0, "old");
+        let old = q.next_probe().unwrap();
+        assert_eq!(old.0, "old");
+        assert!(q.finish_probe(&old, false));
+        assert_eq!(q.next_download().unwrap(), old);
         q.replace(vec![
             req("selected"),
             req("selected"),
             req("new"),
             req("old"),
         ]);
-        assert_eq!(q.next().unwrap().0, "selected");
-        assert_eq!(q.next().unwrap().0, "new");
-        assert!(q.next().is_none());
-        q.finish("selected".into(), true);
-        q.replace(vec![req("selected"), req("1"), req("2"), req("3")]);
-        assert_eq!(q.next().unwrap().0, "1");
-        assert_eq!(q.next().unwrap().0, "2");
-        assert!(q.next().is_none());
-        assert_eq!(q.active.len(), 4);
+        let selected = q.next_probe().unwrap();
+        assert_eq!(selected.0, "selected");
+        assert!(q.finish_probe(&selected, true));
+        let next = q.next_probe().unwrap();
+        assert_eq!(next.0, "new");
+        assert!(q.finish_probe(&next, false));
+        assert_eq!(q.next_download().unwrap().0, "new");
+        assert_eq!(q.downloading.len(), 2);
+        // Warm requests have independent slots even with all network slots occupied.
+        q.replace((0..10).map(|i| req(&i.to_string())).collect());
+        assert!(q.downloading.is_empty());
+        for _ in 0..PROBE_SLOTS {
+            assert!(q.next_probe().is_some());
+        }
+        assert!(q.next_probe().is_none());
         q.replace(Vec::new());
-        assert!(q.pending.is_empty());
+        assert!(q.desired.is_empty());
     }
     #[tokio::test]
     async fn shared_cache_downloads_once_and_failures_back_off() -> Result<()> {
@@ -650,7 +869,7 @@ mod tests {
         let download = || async {
             calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-            Ok(test_png())
+            ValidatedImage::new(test_png())
         };
         let (a, b) = tokio::join!(
             cache_file(&http, path.clone(), download),
@@ -751,6 +970,70 @@ mod tests {
         assert!(list_thumbnail(&small).is_none());
         std::fs::remove_dir_all(folder)?;
         Ok(())
+    }
+    #[tokio::test]
+    async fn alias_preview_reuses_bounded_derivatives_and_keeps_original() -> Result<()> {
+        let folder = std::env::temp_dir().join(format!(
+            "nexus-prepared-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&folder)?;
+        let original = folder.join("art.png");
+        image::DynamicImage::new_rgba8(2048, 1024).save(&original)?;
+        let before = std::fs::read(&original)?;
+        let http = Http::new()?;
+        let (a, b) = tokio::join!(
+            prepare_image(&http, original.clone()),
+            prepare_image(&http, original.clone())
+        );
+        let a = a.expect("first preview");
+        let b = b.expect("alias preview");
+        assert_eq!(a.path, b.path);
+        assert_eq!(a.thumbnail, b.thumbnail);
+        assert_eq!(image::image_dimensions(&a.path)?, (1024, 512));
+        assert_eq!(
+            image::image_dimensions(a.thumbnail.as_ref().unwrap())?,
+            (384, 192)
+        );
+        assert_eq!(http.images.prepared.lock().unwrap().len(), 1);
+        assert_eq!(std::fs::read(&original)?, before);
+        // Even a small GIF is given a single static PNG derivative rather than
+        // asking GPUI to decode arbitrary numbers of animation frames.
+        let gif = folder.join("animated.gif");
+        image::DynamicImage::new_rgba8(24, 16).save_with_format(&gif, image::ImageFormat::Gif)?;
+        let art = prepare_image(&http, gif.clone()).await.expect("static art");
+        assert_ne!(art.path, gif);
+        assert_eq!(image::image_dimensions(&art.path)?, (24, 16));
+        assert_eq!(
+            image::guess_format(&std::fs::read(&art.path)?)?,
+            image::ImageFormat::Png
+        );
+        std::fs::remove_dir_all(folder)?;
+        Ok(())
+    }
+    #[test]
+    fn disk_probe_progress_is_independent_of_all_occupied_download_slots() {
+        let req = |id: usize| (id.to_string(), Some(id.to_string()), None);
+        let mut q = Queue::default();
+        q.replace((0..12).map(req).collect());
+        for _ in 0..DOWNLOAD_SLOTS {
+            let item = q.next_probe().unwrap();
+            assert!(q.finish_probe(&item, false));
+            assert_eq!(q.next_download().unwrap(), item);
+        }
+        assert_eq!(q.downloading.len(), DOWNLOAD_SLOTS);
+        assert!(q.next_download().is_none());
+        let warm = q.next_probe().unwrap();
+        assert_eq!(warm.0, "4");
+        assert!(q.finish_probe(&warm, true));
+        assert!(q.finished.contains_key(&warm));
+        assert_eq!(q.downloading.len(), DOWNLOAD_SLOTS);
+        q.replace(vec![req(4), req(9)]);
+        assert!(q.downloading.is_empty());
+        assert_eq!(q.next_probe().unwrap().0, "9");
     }
     #[test]
     fn accepts_provider_images_only() {

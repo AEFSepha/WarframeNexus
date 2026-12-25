@@ -31,8 +31,39 @@ pub struct Relic {
     pub ducats: Option<f64>,
     pub quote_at: Option<i64>,
 }
+pub struct SearchChoice {
+    pub item: CatalogItem,
+    pub parent_names: Vec<(String, String)>,
+}
+impl SearchChoice {
+    pub fn label(&self, english: bool) -> String {
+        let item = if english || self.item.name_ru.is_empty() {
+            &self.item.name
+        } else {
+            &self.item.name_ru
+        };
+        let parents = self
+            .parent_names
+            .iter()
+            .map(|(en, ru)| {
+                if english || ru.is_empty() {
+                    en.as_str()
+                } else {
+                    ru.as_str()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" / ");
+        if parents.is_empty() {
+            item.clone()
+        } else {
+            format!("{parents} · {item}")
+        }
+    }
+}
+
 pub enum Answer {
-    Choices(Vec<CatalogItem>),
+    Choices(Vec<SearchChoice>),
     Target(Box<Target>),
     Relics {
         rows: Vec<Relic>,
@@ -76,12 +107,14 @@ pub async fn answer(
                 return Ok(Answer::Choices(vec![]));
             }
             let mut items = db.search(&text, "", 0).await?;
+            let mut alternatives = vec![normalized.clone()];
             // Common accusative ending in questions, e.g. Нову Прайм → Нова Прайм.
             // Alternatives are never selected automatically.
             if let Some((first, rest)) = normalized.split_once(' ')
                 && let Some(stem) = first.strip_suffix('у')
             {
                 let alternative = format!("{stem}а {rest}");
+                alternatives.push(alternative.clone());
                 for candidate in db.search(&alternative, "", 0).await? {
                     if !items.iter().any(|i| i.id == candidate.id) {
                         items.push(candidate);
@@ -92,13 +125,31 @@ pub async fn answer(
                 (
                     !([&i.name, &i.name_ru]
                         .iter()
-                        .any(|n| normalize(n) == normalized)),
+                        .any(|n| alternatives.contains(&normalize(n)))),
                     i.name.len(),
                     i.name.clone(),
                 )
             });
             items.truncate(8);
-            Ok(Answer::Choices(items))
+            let mut choices = Vec::with_capacity(items.len());
+            for item in items {
+                let mut parent_names = Vec::new();
+                if item.category == "Components" {
+                    for id in item.data["parentUniqueNames"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_str())
+                        .take(3)
+                    {
+                        if let Ok(parent) = db.item(id).await {
+                            parent_names.push((parent.name, parent.name_ru));
+                        }
+                    }
+                }
+                choices.push(SearchChoice { item, parent_names });
+            }
+            Ok(Answer::Choices(choices))
         }
         Query::Target(id) => {
             let item = db.item(&id).await?;
@@ -257,7 +308,13 @@ mod tests {
             "Warframes",
             json!({"components":[{"uniqueName":"part","itemCount":2}]}),
         );
-        let part = item("part", "Test Part", "Деталь", "Components", json!({}));
+        let part = item(
+            "part",
+            "Test Part",
+            "Деталь",
+            "Components",
+            json!({"parentUniqueNames":["frame"]}),
+        );
         let relic = item(
             "relic",
             "Lith T1 Intact",
@@ -266,7 +323,8 @@ mod tests {
             json!({"rewards":[{"item":{"uniqueName":"part","name":"Test Part"},"chance":25.0},{"item":{"uniqueName":"/Lotus/Types/Recipes/Components/FormaBlueprint","name":"Forma Blueprint"},"chance":75.0}]}),
         );
         db.replace_catalog(&[target, part, relic], 1).await?;
-        let identity = db.profile_identity("part").await?;
+        let mut identity = db.profile_identity("part").await?;
+        identity.name = "Test Part".into();
         db.change_profile(
             0,
             ProfileChange::Save {
@@ -286,6 +344,27 @@ mod tests {
             panic!("target")
         };
         assert_eq!(answer.view.plan.missing.get("part"), Some(&1));
+        assert_eq!(
+            answer
+                .view
+                .profile
+                .identities
+                .iter()
+                .find(|i| i.id == "part")
+                .unwrap()
+                .name,
+            "Деталь"
+        );
+        assert_eq!(
+            db.profile()
+                .await?
+                .identities
+                .iter()
+                .find(|i| i.id == "part")
+                .unwrap()
+                .name,
+            "Test Part"
+        );
         assert_eq!(db.profile().await?.revision, before.revision);
         assert!(db.profile().await?.goals.is_empty());
         let Answer::Choices(items) =
@@ -293,7 +372,15 @@ mod tests {
         else {
             panic!("search")
         };
-        assert!(items.iter().any(|i| i.id == "frame"));
+        assert_eq!(items.first().map(|i| i.item.id.as_str()), Some("frame"));
+        let Answer::Choices(parts) =
+            super::answer(&db, Query::Search("Test Part".into()), 0, false).await?
+        else {
+            panic!("parts")
+        };
+        let part = parts.iter().find(|i| i.item.id == "part").unwrap();
+        assert_eq!(part.label(false), "Нова Прайм · Деталь");
+        assert_eq!(part.label(true), "Nova Prime · Test Part");
         let identity = db.profile_identity("frame").await?;
         db.change_profile(before.revision, ProfileChange::AddGoal { identity })
             .await?;

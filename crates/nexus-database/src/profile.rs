@@ -505,7 +505,16 @@ impl Database {
         Ok((self.profile_view_from(profile).await?, id))
     }
 
-    async fn profile_view_from(&self, profile: Profile) -> Result<ProfileView> {
+    async fn profile_view_from(&self, mut profile: Profile) -> Result<ProfileView> {
+        // Refresh display names in the read-only view by exact catalogue ID; the
+        // persisted profile (and imported labels if the catalogue is unavailable) is untouched.
+        let current_names: BTreeMap<String, String> = sqlx::query("SELECT items.id, CASE WHEN items.name_ru <> '' THEN items.name_ru ELSE items.name END AS display_name FROM items JOIN user_items ON user_items.id=items.id")
+            .fetch_all(&self.pool).await?.into_iter().map(|row| (row.get("id"), row.get("display_name"))).collect();
+        for identity in &mut profile.identities {
+            if let Some(name) = current_names.get(&identity.id) {
+                identity.name.clone_from(name);
+            }
+        }
         let mut recipes = BTreeMap::new();
         let mut planner_sources = BTreeMap::new();
         let mut planner_resource_guidance = BTreeMap::new();
