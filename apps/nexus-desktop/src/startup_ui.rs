@@ -19,6 +19,7 @@ pub(crate) struct StartupState {
     pub failures: usize,
     pub status: String,
     catalog_progress: f32,
+    preparing_views: bool,
     pub sources: Vec<(&'static str, bool)>,
     finished_at: Option<Instant>,
     reveal_started: Option<Instant>,
@@ -35,6 +36,7 @@ impl Default for StartupState {
             failures: 0,
             status: "Открываем сохранённые данные…".into(),
             catalog_progress: 0.,
+            preparing_views: false,
             sources: Vec::new(),
             finished_at: None,
             reveal_started: None,
@@ -80,10 +82,12 @@ impl StartupState {
     fn message(&self, has_cache: bool) -> &'static str {
         if !self.ready {
             "Запускаем Nexus…"
+        } else if !self.finished && self.preparing_views {
+            "Подготавливаем разделы…"
         } else if !self.finished {
             match self.online {
                 Some(true) => "Обновляем данные…",
-                Some(false) => "Открываем сохранённые данные…",
+                Some(false) => "Проверяем источники и сохранённые данные…",
                 None => "Проверяем обновления…",
             }
         } else if self.online == Some(false) {
@@ -116,7 +120,12 @@ impl StartupState {
         } else {
             self.catalog_progress
         };
-        (((others as f32 + catalog) / 5. * 100.).floor() as u32).min(99)
+        let resolved = if self.preparing_views {
+            (others as f32 + catalog).max(5.)
+        } else {
+            others as f32 + catalog
+        };
+        ((resolved / 6. * 100.).floor() as u32).min(99)
     }
     pub fn event(&mut self, event: StartupEvent) {
         match event {
@@ -133,9 +142,15 @@ impl StartupState {
                 self.status = if online {
                     "Источники доступны · обновляем данные"
                 } else {
-                    "Источники недоступны · открываем сохранённые данные"
+                    "Проверяем источники независимо · используем сохранённые данные при сбое"
                 }
                 .into();
+            }
+            StartupEvent::PreparingViews { offline } => {
+                self.preparing_views = true;
+                self.online = Some(!offline);
+                self.status =
+                    "Подготавливаем разделы из полученных снимков и локальной базы".into();
             }
             StartupEvent::Step { label, success } => {
                 if !self.sources.iter().any(|(name, _)| *name == label) {
@@ -155,6 +170,7 @@ impl StartupState {
                 );
             }
             StartupEvent::Finished { offline, failures } => {
+                self.online = Some(!offline);
                 self.finished = true;
                 self.finished_at = Some(Instant::now());
                 self.failures = failures;
@@ -462,32 +478,39 @@ mod tests {
     }
     #[test]
     fn source_progress_is_monotonic_and_failure_does_not_claim_success() {
-        let mut s = StartupState::default();
+        let mut s = StartupState {
+            ready: true,
+            ..Default::default()
+        };
         s.event(StartupEvent::CatalogProgress {
             completed: 10,
             total: 20,
         });
-        assert_eq!(s.percent(), 10);
+        assert_eq!(s.percent(), 8);
         s.event(StartupEvent::Step {
             label: "Состояние мира",
             success: true,
         });
-        assert_eq!(s.percent(), 30);
+        assert_eq!(s.percent(), 25);
         s.event(StartupEvent::Step {
             label: "Состояние мира",
             success: true,
         });
-        assert_eq!(s.percent(), 30);
+        assert_eq!(s.percent(), 25);
         s.event(StartupEvent::CatalogProgress {
             completed: 1,
             total: 20,
         });
-        assert_eq!(s.percent(), 30);
+        assert_eq!(s.percent(), 25);
         s.event(StartupEvent::Step {
             label: "Каталог и переводы",
             success: false,
         });
-        assert_eq!(s.percent(), 40);
+        assert_eq!(s.percent(), 33);
+        s.event(StartupEvent::PreparingViews { offline: false });
+        assert_eq!(s.percent(), 83);
+        assert!(!s.finished);
+        assert_eq!(s.message(true), "Подготавливаем разделы…");
         s.event(StartupEvent::Finished {
             offline: false,
             failures: 1,

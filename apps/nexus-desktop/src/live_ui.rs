@@ -688,7 +688,9 @@ impl Nexus {
                 if !refreshing {
                     self.live.market_error = None;
                 }
-                self.market_search_now(cx);
+                if self.startup.finished {
+                    self.market_search_now(cx);
+                }
                 if self
                     .live
                     .relic_slots

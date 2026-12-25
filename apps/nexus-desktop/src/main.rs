@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod acquisition_ui;
 mod app_icon;
@@ -127,6 +127,8 @@ struct Nexus {
     editor_helminth_query: Entity<search_input::TextInput>,
     editor_riven_fields: Vec<Entity<search_input::TextInput>>,
     builds_query: Entity<search_input::TextInput>,
+    companion_query: Entity<search_input::TextInput>,
+    companion: companion_ui::State,
     live: live_ui::LiveState,
     profile: profile_ui::ProfileState,
     profile_query: Entity<search_input::TextInput>,
@@ -203,6 +205,18 @@ impl Nexus {
             |this, _, event: &search_input::Changed, cx| {
                 this.star_chart_query_changed(event.0.clone(), cx);
             },
+        ));
+        let companion_query = cx.new(|cx| {
+            let mut input = search_input::TextInput::new(cx);
+            input.placeholder =
+                crate::i18n::choose("Как получить Нова Прайм?", "How to get Nova Prime?").into();
+            input.clearable = true;
+            input.prominent = true;
+            input
+        });
+        live_subscriptions.push(cx.subscribe(
+            &companion_query,
+            |this, _, _: &search_input::Submitted, cx| this.companion_submit(cx),
         ));
         let builds_query = cx.new(|cx| {
             let mut input = search_input::TextInput::new(cx);
@@ -456,6 +470,8 @@ impl Nexus {
             editor_helminth_query,
             editor_riven_fields,
             builds_query,
+            companion_query,
+            companion: Default::default(),
             live: live_ui::LiveState::default(),
             profile: profile_ui::ProfileState::default(),
             profile_query,

@@ -16,6 +16,7 @@ use std::{
 #[derive(Debug)]
 pub enum StartupEvent {
     Network(bool),
+    PreparingViews { offline: bool },
     CatalogProgress { completed: usize, total: usize },
     Step { label: &'static str, success: bool },
     Finished { offline: bool, failures: usize },
@@ -25,6 +26,8 @@ const SOURCES: &[&str] = &[
     "https://cdn.jsdelivr.net/gh/WFCD/warframe-items@master/data/json/Warframes.json",
     "https://api.warframe.market/v2/items",
     "https://api.warframestat.us/pc?language=ru",
+    "https://api.warframe.com/cdn/worldState.php",
+    "https://api.arsenyx.com/builds?sort=newest&page=1&limit=1",
 ];
 impl Http {
     async fn probe(&self, url: &str, timeout: Duration) -> bool {
@@ -106,6 +109,104 @@ async fn forward_live_job(
     }
     Ok(())
 }
+// Materialize the initial sections *after* all source updates have settled.
+// Generation zero is reserved for startup; interactive commands start at one.
+// No orders for an arbitrary Market item or full community-build corpus are loaded.
+async fn prepare_views(
+    db: &Database,
+    live: &live::Service,
+    events: &mpsc::Sender<Event>,
+) -> Result<()> {
+    let library = async {
+        let (items, shortcuts, names) = tokio::join!(
+            db.search_library(nexus_database::library::LibraryShelf::All, "", "", 0),
+            db.library_shortcuts(),
+            db.display_names(),
+        );
+        let _ = events.send(Event::Results {
+            generation: 0,
+            items: items?,
+        });
+        let _ = events.send(Event::Library {
+            state: shortcuts?,
+            favorite_finished: false,
+        });
+        let _ = events.send(Event::DisplayNames(names?));
+        Ok::<(), anyhow::Error>(())
+    };
+    let profile = async {
+        match db.profile_view().await {
+            Ok(view) => {
+                let _ = events.send(Event::Profile(crate::profile::ProfileEvent::View {
+                    generation: 0,
+                    view: Box::new(view),
+                }));
+                Ok(())
+            }
+            Err(error) => {
+                let _ = events.send(Event::Profile(crate::profile::ProfileEvent::Error {
+                    generation: 0,
+                    message: format!("{error:#}"),
+                }));
+                Err(error)
+            }
+        }
+    };
+    let editor = async {
+        match db.local_builds().await {
+            Ok(builds) => {
+                let _ = events.send(Event::Editor(crate::editor::EditorEvent::List {
+                    generation: 0,
+                    builds,
+                }));
+                Ok(())
+            }
+            Err(error) => {
+                let _ = events.send(Event::Editor(crate::editor::EditorEvent::Error {
+                    generation: 0,
+                    operation: "list",
+                    message: format!("{error:#}"),
+                }));
+                Err(error)
+            }
+        }
+    };
+    let chart = async {
+        let result = db.star_chart_data().await.map_err(|e| format!("{e:#}"));
+        let error = result.as_ref().err().cloned();
+        let _ = events.send(Event::StarChart {
+            generation: 0,
+            result,
+        });
+        if let Some(error) = error {
+            bail!("{error}");
+        }
+        Ok(())
+    };
+    let relics = refresh_live(
+        live,
+        live::LiveCommand::RelicSearch {
+            generation: 0,
+            query: String::new(),
+            offset: 0,
+        },
+        events,
+    );
+    let market = refresh_live(
+        live,
+        live::LiveCommand::MarketSearch {
+            generation: 0,
+            query: String::new(),
+            offset: 0,
+        },
+        events,
+    );
+    let (a, b, c, d, e, f) = tokio::join!(library, profile, editor, chart, relics, market);
+    for result in [a, b, c, d, e, f] {
+        result?;
+    }
+    Ok(())
+}
 // Guards also release on cancellation, so manual refresh cannot remain permanently locked.
 struct SyncGuard(Arc<AtomicBool>);
 impl Drop for SyncGuard {
@@ -150,14 +251,29 @@ pub(crate) async fn run(
             refreshing: false,
         }));
     }
-    let online =
+    if let Err(error) = builds.startup_cache(&events).await {
+        eprintln!("Сохранённый снимок билдов недоступен: {error:#}");
+    }
+    // A probe is advisory, never a global gate: DE may still be reachable
+    // when the community APIs are blocked. Only explicit test-offline skips HTTP.
+    let online_hint =
         !offline_override && sources_available(&http, SOURCES, Duration::from_secs(5)).await;
-    let _ = events.send(Event::Startup(StartupEvent::Network(online)));
-    if !online {
+    let _ = events.send(Event::Startup(StartupEvent::Network(online_hint)));
+    if offline_override {
         acquisition.defer_refresh().await;
+        let _ = events.send(Event::Startup(StartupEvent::PreparingViews {
+            offline: true,
+        }));
+        let views = bounded(
+            "Разделы приложения",
+            Duration::from_secs(45),
+            prepare_views(&db, &live, &events),
+            &events,
+        )
+        .await;
         let _ = events.send(Event::Startup(StartupEvent::Finished {
             offline: true,
-            failures: 0,
+            failures: usize::from(!views),
         }));
         return;
     }
@@ -183,7 +299,7 @@ pub(crate) async fn run(
     let results = tokio::join!(
         bounded(
             "Каталог и переводы",
-            Duration::from_secs(75),
+            Duration::from_secs(if online_hint { 75 } else { 35 }),
             catalog,
             &events
         ),
@@ -215,11 +331,11 @@ pub(crate) async fn run(
         bounded(
             "Билды сообщества",
             Duration::from_secs(20),
-            builds.refresh_startup(),
+            builds.refresh_startup(&events),
             &events
         )
     );
-    let failures = [results.0, results.1, results.2, results.3, results.4]
+    let source_failures = [results.0, results.1, results.2, results.3, results.4]
         .into_iter()
         .filter(|ok| !*ok)
         .count();
@@ -230,9 +346,18 @@ pub(crate) async fn run(
             message: "Каталог не обновился. Доступны данные прошлого обновления.".into(),
         });
     }
+    let offline = !online_hint && source_failures == 5;
+    let _ = events.send(Event::Startup(StartupEvent::PreparingViews { offline }));
+    let views = bounded(
+        "Разделы приложения",
+        Duration::from_secs(45),
+        prepare_views(&db, &live, &events),
+        &events,
+    )
+    .await;
     let _ = events.send(Event::Startup(StartupEvent::Finished {
-        offline: false,
-        failures,
+        offline,
+        failures: source_failures + usize::from(!views),
     }));
 }
 
@@ -355,6 +480,21 @@ mod tests {
             },
         )
         .await?;
+        let query = nexus_domain::builds::Query::default();
+        let key = format!("community-builds-v1:{}", builds::list_url(&query)?);
+        db.cache(
+            &key,
+            &Snapshot {
+                data: nexus_domain::builds::Page {
+                    builds: vec![],
+                    total: 0,
+                    page: 1,
+                    limit: 24,
+                },
+                fetched_at: live::now(),
+            },
+        )
+        .await?;
         let http = Http::new()?;
         let acq = acquisition::Service::new(db.clone(), http.clone());
         let flag = Arc::new(AtomicBool::new(true));
@@ -383,6 +523,44 @@ mod tests {
         assert!(events.iter().any(|e| matches!(
             e,
             Event::Startup(StartupEvent::Finished { offline: true, .. })
+        )));
+        let finish = events
+            .iter()
+            .position(|e| matches!(e, Event::Startup(StartupEvent::Finished { .. })))
+            .unwrap();
+        let initial = &events[..finish];
+        assert!(initial.iter().any(|e| matches!(
+            e,
+            Event::Profile(crate::profile::ProfileEvent::View { generation: 0, .. })
+        )));
+        assert!(initial.iter().any(|e| matches!(
+            e,
+            Event::Editor(crate::editor::EditorEvent::List { generation: 0, .. })
+        )));
+        assert!(
+            initial
+                .iter()
+                .any(|e| matches!(e, Event::Results { generation: 0, .. }))
+        );
+        assert!(initial.iter().any(|e| matches!(e, Event::Library { .. })));
+        assert!(initial.iter().any(|e| matches!(
+            e,
+            Event::StarChart {
+                generation: 0,
+                result: Ok(_)
+            }
+        )));
+        assert!(initial.iter().any(|e| matches!(
+            e,
+            Event::Live(live::LiveEvent::RelicResults { generation: 0, .. })
+        )));
+        assert!(initial.iter().any(|e| matches!(
+            e,
+            Event::Live(live::LiveEvent::MarketResults { generation: 0, .. })
+        )));
+        assert!(initial.iter().any(|e| matches!(
+            e,
+            Event::Builds(crate::builds::BuildEvent::List { generation: 0, .. })
         )));
         assert!(!events.iter().any(|e| matches!(e, Event::Synced(_))));
         assert_eq!(db.stats().await?.last_sync, Some(123));

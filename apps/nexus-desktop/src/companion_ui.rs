@@ -1,543 +1,394 @@
-//! Cephalon: bounded, read-only next steps; visual language from Unslop
-//! by Damir Sokolovsky (@heydamir), CC BY 4.0.
+//! Local question-led Cephalon.
 use crate::{
-    Nexus, STAR_CHART_SECTION,
+    Nexus,
     design_ui::{button, heading, panel, primary},
     i18n::choose,
     planner_ui::planner_item_label,
 };
-use gpui::{Context, Div, div, prelude::*, px, rgb, rgba};
-use nexus_data_sync::live::now;
+use gpui::{Context, Div, div, prelude::*, px, rgb};
+use nexus_data_sync::{
+    Command,
+    companion::{Answer, Query},
+    live::now,
+};
 use nexus_domain::{
     companion::{self, Evidence},
-    farm::Access,
-    profile::ProfileView,
+    editor_comparison::Key,
 };
 use nexus_glass::{THEMES, Theme};
-use std::collections::BTreeSet;
 
-fn meta(t: Theme, text: impl Into<String>) -> Div {
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Mode {
+    #[default]
+    Idle,
+    Acquire,
+    Relics,
+    Now,
+    Build,
+}
+#[derive(Default)]
+pub(crate) struct State {
+    mode: Mode,
+    pub generation: u64,
+    pub busy: bool,
+    pub answer: Option<Result<Answer, String>>,
+}
+fn hint(t: Theme, text: impl Into<String>) -> Div {
     div()
         .text_sm()
-        .line_height(px(20.))
         .text_color(rgb(t.muted))
+        .line_height(px(20.))
         .child(text.into())
 }
-fn title(t: Theme, text: impl Into<String>) -> Div {
+fn title(text: impl Into<String>) -> Div {
     div()
-        .text_size(px(18.))
-        .line_height(px(24.))
-        .text_color(rgb(t.foreground))
+        .text_size(px(20.))
+        .line_height(px(28.))
         .child(text.into())
 }
-fn row(t: Theme) -> Div {
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap_3()
-        .min_w_0()
-        .py_3()
-        .border_t_1()
-        .border_color(rgba((t.foreground << 8) | 0x14))
-}
-fn text_group(t: Theme, name: String, note: String) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .gap_1()
-        .child(div().line_clamp(2).child(name))
-        .when(!note.is_empty(), |el| el.child(meta(t, note)))
-}
-fn access_label(access: &Access) -> &'static str {
-    match access {
-        Access::Open => choose("Отмечено доступным", "Marked open"),
-        Access::Unknown => choose("Доступность не отмечена", "Access unmarked"),
-        Access::Locked => choose("Отмечено закрытым", "Marked locked"),
+fn question(text: &str) -> (Mode, String) {
+    let text = text.trim().trim_end_matches('?').trim();
+    let lower = text.to_lowercase();
+    for prefix in [
+        "как получить ",
+        "где добыть ",
+        "где найти ",
+        "how to get ",
+        "where to farm ",
+        "where to get ",
+    ] {
+        if lower.starts_with(prefix) {
+            return (Mode::Acquire, text[prefix.len()..].trim().to_owned());
+        }
     }
-}
-fn goal_name(view: &ProfileView, item_id: &str) -> String {
-    if view.recipes.contains_key(item_id) {
-        return planner_item_label(view, item_id);
+    if lower.contains("реликви") || lower.contains("relic") {
+        return (Mode::Relics, String::new());
     }
-    view.profile
-        .identities
-        .iter()
-        .find(|i| i.id == item_id)
-        .map(|i| crate::i18n::text(&i.name))
-        .unwrap_or_else(|| planner_item_label(view, item_id))
+    if lower.contains("билд") || lower.contains("конфигураци") || lower.contains("build")
+    {
+        return (Mode::Build, String::new());
+    }
+    if lower.contains("что делать") || lower.contains("сейчас") || lower.contains("what now")
+    {
+        return (Mode::Now, String::new());
+    }
+    (Mode::Acquire, text.to_owned())
 }
-fn snapshot_age(at: i64, current: i64) -> String {
+fn age(at: i64) -> String {
     format!(
         "{} {} {}",
         choose("Снимок:", "Snapshot:"),
-        current.saturating_sub(at).max(0) / 60,
+        now().saturating_sub(at).max(0) / 60,
         choose("мин назад", "min ago")
     )
 }
-
+fn evidence_text(e: Evidence<'_>) -> String {
+    match e {
+        Evidence::Node { node, access } => format!(
+            "{} · {} · {} · {}",
+            node.node,
+            node.area,
+            node.mode,
+            if access == nexus_domain::farm::Access::Open {
+                choose("доступ открыт", "marked open")
+            } else {
+                choose("доступ не отмечен", "access unmarked")
+            }
+        ),
+        Evidence::Region { area, .. } => format!(
+            "{}: {area}",
+            choose("Регион по каталогу", "Catalogue region")
+        ),
+        Evidence::SteelPath => choose(
+            "Для Стального пути источник не подтверждён.",
+            "Steel Path source not verified.",
+        )
+        .into(),
+        Evidence::Details => choose("Подробности в карточке предмета.", "See item details.").into(),
+    }
+}
 impl Nexus {
+    fn companion_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        self.companion.generation += 1;
+        self.companion.mode = mode;
+        self.companion.answer = None;
+        self.companion.busy = false;
+        if mode == Mode::Relics {
+            self.companion_request(Query::Relics, cx);
+        }
+        cx.notify();
+    }
+    fn companion_request(&mut self, query: Query, cx: &mut Context<Self>) {
+        self.companion.generation += 1;
+        self.companion.answer = None;
+        self.companion.busy = true;
+        if self
+            .core
+            .commands
+            .send(Command::Companion {
+                generation: self.companion.generation,
+                query,
+                platform: self.live.platform,
+                crossplay: self.live.crossplay,
+            })
+            .is_err()
+        {
+            self.companion.busy = false;
+            self.companion.answer = Some(Err(choose(
+                "Локальная база недоступна",
+                "Local database unavailable",
+            )
+            .into()));
+        }
+        cx.notify();
+    }
+    pub(crate) fn companion_submit(&mut self, cx: &mut Context<Self>) {
+        let q = self.companion_query.read(cx).text().to_owned();
+        if q.trim().is_empty() {
+            return;
+        }
+        let (mode, term) = question(&q);
+        self.companion_mode(mode, cx);
+        if mode == Mode::Acquire && !term.is_empty() {
+            self.companion_request(Query::Search(term), cx);
+        }
+    }
     pub(crate) fn companion_preview(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let current = now();
-        let mut root = div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(
-                div()
-                    .p_2()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(heading(
-                        t,
-                        "Cephalon",
-                        choose(
-                            "Локальный помощник по твоим целям и источникам",
-                            "Local assistant for your goals and sources",
-                        ),
-                    ))
-                    .child(
-                        button(t, false)
-                            .id("cephalon-refresh")
-                            .tab_index(0)
-                            .focus_visible(move |el| el.border_color(rgb(t.accent)))
-                            .child(if self.profile.busy {
-                                choose("Обновление…", "Refreshing…")
-                            } else {
-                                choose("Обновить учёт", "Refresh records")
-                            })
-                            .when(self.profile.busy, |el| el.opacity(0.55))
-                            .on_click(cx.listener(|this, _, _, cx| this.profile_load(cx))),
-                    ),
-            )
-            .child(meta(
-                t,
-                choose(
-                    "Использует локальный учёт и сохранённые источники. Ничего не списывает.",
-                    "Uses local records and saved sources. Nothing is consumed.",
-                ),
-            ));
-        if self.profile.busy || self.profile.error.is_some() {
-            root = root.child(panel(t).p_3().child(meta(t, if self.profile.busy {
-                choose("Обновляю данные профиля; ниже последний успешно загруженный учёт.", "Refreshing profile; the last successfully loaded records are shown below.")
-            } else {
-                choose("Последний запрос профиля не удался. Проверь данные в коллекции перед действиями.", "The latest profile request failed. Check Collection before taking action.")
-            })));
-        }
-        let Some(view) = self.profile.view.as_ref() else {
-            return root.child(
-                panel(t)
-                    .child(title(
-                        t,
-                        choose("Профиль ещё не загружен", "Profile not loaded yet"),
-                    ))
-                    .child(meta(
-                        t,
-                        choose(
-                            "Для персональных подсказок нужен локальный учёт.",
-                            "Local records are required for personal recommendations.",
-                        ),
-                    ))
-                    .child(
-                        button(t, false)
-                            .id("cephalon-empty-collection")
-                            .tab_index(0)
-                            .focus_visible(move |el| el.border_color(rgb(t.accent)))
-                            .child(choose("Коллекция", "Collection"))
-                            .on_click(cx.listener(|this, _, _, cx| this.navigate(5, cx))),
-                    ),
+        let modes = [
+            (
+                Mode::Acquire,
+                choose("Как получить предмет?", "How do I get an item?"),
+            ),
+            (
+                Mode::Relics,
+                choose("Какую реликвию открыть?", "Which relic should I open?"),
+            ),
+            (
+                Mode::Now,
+                choose("Что делать сейчас?", "What should I do now?"),
+            ),
+            (
+                Mode::Build,
+                choose("Сравнить мои билды", "Compare my builds"),
+            ),
+        ];
+        let mut shortcuts = div().flex().flex_wrap().gap_2();
+        for (i, (mode, label)) in modes.into_iter().enumerate() {
+            shortcuts = shortcuts.child(
+                button(t, self.companion.mode == mode)
+                    .id(("cephalon-mode", i))
+                    .tab_index(0)
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.companion_mode(mode, cx))),
             );
+        }
+        let mut root=div().w_full().flex().flex_col().gap_4()
+            .child(heading(t,"Cephalon",choose("Локальный помощник Тэнно","Your local Tenno assistant")))
+            .child(panel(t).gap_3().child(title(choose("Чем помочь?","How can I help?")))
+            .child(div().flex().items_center().gap_2().child(div().flex_1().min_w_0().child(self.companion_query.clone()))
+            .child(primary(t).id("cephalon-ask").tab_index(0).child(choose("Спросить","Ask")).on_click(cx.listener(|this,_,_,cx|this.companion_submit(cx)))))
+            .child(shortcuts)
+            .child(hint(t,choose("Четыре поддерживаемых сценария. Вопросы не отправляются в сеть; ответы строятся по локальной коллекции и сохранённым данным.","Four supported workflows. Questions stay offline; answers use local collection and cached data."))));
+        if self.companion.busy {
+            return root.child(panel(t).child(hint(
+                t,
+                choose("Проверяю локальные данные…", "Checking local records…"),
+            )));
+        }
+        if let Some(result) = &self.companion.answer {
+            root=root.child(match result {
+                Err(e)=>panel(t).child(title(choose("Не удалось ответить","Could not answer"))).child(hint(t,e.clone())),
+                Ok(Answer::Choices(items))=>{
+                    let mut p=panel(t).gap_2().child(title(choose("Уточни предмет","Choose the item")));
+                    if items.is_empty(){p=p.child(hint(t,choose("Нет совпадений. Попробуй точное название на русском или английском.","No matches. Try an exact Russian or English name.")));}
+                    for item in items {
+                        let id=item.id.clone();
+                        p=p.child(button(t,false).id(format!("cephalon-item-{id}")).tab_index(0)
+                        .child(format!("{} · {}",crate::core_ui::name(item),crate::core_ui::category_name(&item.category)))
+                        .on_click(cx.listener(move|this,_,_,cx|this.companion_request(Query::Target(id.clone()),cx))));
+                    } p
+                },
+                Ok(Answer::Target(a))=>{
+                    let view=&a.view;
+                    let mut p=panel(t).gap_3().child(title(format!("{} {}",choose("Как получить:","How to obtain:"),crate::core_ui::name(&a.item))));
+                    if let Some(goal)=view.plan.goals.iter().find(|g|g.goal.id==a.goal) {
+                        if !goal.issues.is_empty(){p=p.child(hint(t,choose("Рецепт неполный: расчёт отсутствующих компонентов ненадёжен.","Recipe incomplete; missing components cannot be reliably calculated.")));}
+                        else {
+                            p=p.child(hint(t,format!("×{} · {}",goal.goal.quantity,choose("с учётом отмеченной коллекции и резервов других целей","uses recorded collection and existing goal reserves"))));
+                            let missing:Vec<_>=goal.needs.iter().filter(|n|n.leaf&&n.missing>0).collect();
+                            if missing.is_empty(){p=p.child(title(choose("По сохранённому учёту всё необходимое есть.","Recorded requirements are covered.")));}
+                            for (i,n) in missing.iter().take(12).enumerate() {
+                                let id=n.id.clone();
+                                let source=if let Some(s)=view.planner_sources.get(&n.id).and_then(|v|v.first()) {
+                                    let probability=s.chance.map(|v|format!(" · {v:.2}% ({})",choose("по таблице источника","source table"))).unwrap_or_default();
+                                    let stamp=view.planner_source_times.get(&n.id).map(|(at,_)|format!(" · {}",age(*at))).unwrap_or_default();
+                                    format!("{} · {}{}{}",s.location,s.detail,probability,stamp)
+                                } else {evidence_text(companion::evidence(&n.id,&view.farm,&self.farm.constraints,false))};
+                                p=p.child(div().flex().items_center().gap_3().child(div().flex_1().min_w_0().child(format!("{} ×{}",planner_item_label(view,&n.id),n.missing)).child(hint(t,source)))
+                                .when(n.id!=nexus_database::profile::CREDITS,|row|row.child(button(t,false).id(("cephalon-part",i)).child(choose("Источники","Sources")).on_click(cx.listener(move|this,_,_,cx|this.open_full_item(id.clone(),cx))))));
+                            }
+                            if missing.len()>12{p=p.child(hint(t,format!("{} {}",choose("Ещё компонентов:","More components:"),missing.len()-12)));}
+                        }
+                    }
+                    if let Some((price,at))=a.price{p=p.child(hint(t,format!("Market · {price:.1} Pt · {} · {}",choose("медиана онлайн-продавцов","online sellers median"),age(at))));}
+                    else {p=p.child(hint(t,choose("Сохранённой цены покупки нет. Можно проверить в Market.","No cached purchase price. Check Market.")));}
+                    let id=a.item.id.clone(); let mut actions=div().flex().flex_wrap().gap_2().child(button(t,false).id("cephalon-target-detail").child(choose("Карточка предмета","Item details")).on_click(cx.listener(move|this,_,_,cx|this.open_full_item(id.clone(),cx))));
+                    if let Some(market)=&a.market {let market=market.clone(); actions=actions.child(button(t,false).id("cephalon-target-market").child("Market").on_click(cx.listener(move|this,_,_,cx|this.market_open(market.clone(),cx))));}
+                    p.child(actions).child(hint(t,choose("Расчёт ознакомительный. Цель не добавлена, ресурсы не списаны.","Preview only. No goal added and no resources consumed.")))
+                },
+                Ok(Answer::Relics{rows,considered,total,incomplete})=>{
+                    let mut p=panel(t).gap_3().child(title(choose("Реликвии из твоей коллекции","Relics from your collection")))
+                    .child(hint(t,format!("{} {considered}/{total} · {} {incomplete} · {}",choose("Проверено","Checked"),choose("неполных таблиц:","incomplete tables:"),choose("одиночный заход; сначала шанс на недостающую деталь цели","solo opening; ranked by chance of a missing goal reward first"))));
+                    if rows.is_empty(){p=p.child(hint(t,choose("Нет отмеченных доступных реликвий с полной таблицей. Добавь их в коллекцию.","No recorded available relics with complete rewards. Add them in Collection.")));}
+                    for (i,r) in rows.iter().take(12).enumerate(){
+                        let id=r.item.id.clone();
+                        let pt=r.platinum.map(|v|format!("{v:.1} Pt")).unwrap_or_else(||choose("Pt: неполные цены","Pt: incomplete prices").into());
+                        let dc=r.ducats.map(|v|format!("{v:.1} {}",choose("дукатов","ducats"))).unwrap_or_else(||choose("дукаты: нет полной оценки","ducats: incomplete").into());
+                        let stamp=r.quote_at.filter(|_|r.platinum.is_some()).map(|at|format!(" · {}",age(at))).unwrap_or_default();
+                        p=p.child(div().flex().items_center().gap_3().child(div().flex_1().min_w_0().child(format!("{} ×{}",crate::core_ui::name(&r.item),r.owned)).child(hint(t,format!("{} {:.1}% · {pt} · {dc}{stamp}",choose("Для целей:","Goal reward:"),r.goal_chance*100.))))
+                        .child(button(t,false).id(("cephalon-relic",i)).child(choose("Открыть","Open")).on_click(cx.listener(move|this,_,_,cx|this.open_relic_from_map(id.clone(),cx)))));
+                    }
+                    p.child(hint(t,choose("Pt и дукаты — ожидаемое среднее при известных всех наградах, не гарантированный доход.","Pt and ducats are expected means only with complete reward values, not guaranteed income.")))
+                }
+            });
+        } else {
+            root = match self.companion.mode {
+                Mode::Now => root.child(self.companion_next(cx)),
+                Mode::Build => root.child(self.companion_builds(cx)),
+                Mode::Acquire => root.child(hint(
+                    t,
+                    choose(
+                        "Напиши название предмета, например «Нова Прайм» или «Nova Prime».",
+                        "Enter an item name, e.g. Nova Prime.",
+                    ),
+                )),
+                _ => root,
+            };
+        }
+        root
+    }
+    fn companion_next(&self, cx: &mut Context<Self>) -> Div {
+        let t = THEMES[self.theme];
+        let p = panel(t)
+            .gap_3()
+            .child(title(choose("Следующее действие", "Next action")));
+        let Some(view) = self.profile.view.as_ref() else {
+            return p.child(hint(
+                t,
+                choose("Дождись загрузки профиля.", "Wait for the local profile."),
+            ));
         };
-        let jobs = view.profile.foundry.as_deref().unwrap_or(&[]);
-        let ready = companion::ready_jobs(jobs, current);
-        let goals = companion::active_goals(&view.plan);
-        let hints = companion::missing(
+        if let Some(job) =
+            companion::ready_jobs(view.profile.foundry.as_deref().unwrap_or(&[]), now()).first()
+        {
+            return p
+                .child(title(crate::i18n::text(&job.name)))
+                .child(hint(
+                    t,
+                    choose(
+                        "Таймер кузницы завершён. Проверь готовность в игре.",
+                        "Foundry timer has elapsed. Confirm in game.",
+                    ),
+                ))
+                .child(
+                    primary(t)
+                        .id("cephalon-ready")
+                        .child(choose("Кузница", "Foundry"))
+                        .on_click(cx.listener(|this, _, _, cx| this.open_ready_foundry(cx))),
+                );
+        }
+        if let Some(m) = companion::missing(
             &view.plan,
             &view.farm,
             &self.farm.constraints,
             self.farm.steel_path,
-        );
-        let total_missing = view
-            .plan
-            .missing
-            .iter()
-            .filter(|(id, q)| id.as_str() != nexus_database::profile::CREDITS && **q > 0)
-            .count();
-        let failed = goals.iter().filter(|g| !g.issues.is_empty()).count();
-
-        let next = if !ready.is_empty() {
-            choose(
-                "Проверь готовые предметы в кузнице",
-                "Check ready items in Foundry",
-            )
-        } else if failed > 0 {
-            choose("Проверь зависимости целей", "Check goal dependencies")
-        } else if !hints.is_empty() {
-            choose(
-                "Посмотри недостающие компоненты",
-                "Review missing components",
-            )
-        } else if goals.is_empty() {
-            choose("Выбери свою следующую цель", "Choose your next goal")
-        } else {
-            choose(
-                "Проверь текущие цели в планировщике",
-                "Review your goals in Planner",
-            )
-        };
-        let action = if !ready.is_empty() {
-            crate::FOUNDRY_SECTION
-        } else if goals.is_empty() {
-            1
-        } else {
-            6
-        };
-        let lead = panel(t)
-            .p_4()
-            .gap_2()
-            .border_color(rgba((t.accent << 8) | 0x40))
-            .child(meta(t, choose("Следующий шаг", "Next step")))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .justify_between()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(24.))
-                            .line_height(px(32.))
-                            .child(next),
-                    )
-                    .child(
-                        primary(t)
-                            .id("cephalon-primary")
-                            .tab_index(0)
-                            .focus_visible(move |el| el.border_color(rgb(t.foreground)))
-                            .child(match action {
-                                crate::FOUNDRY_SECTION => {
-                                    choose("Готовые таймеры →", "Ready timers →")
-                                }
-                                1 => choose("Выбрать предмет", "Choose an item"),
-                                _ => choose("Планировщик →", "Planner →"),
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if action == crate::FOUNDRY_SECTION {
-                                    this.open_ready_foundry(cx);
-                                } else {
-                                    this.navigate(action, cx);
-                                }
-                            })),
+        )
+        .first()
+        {
+            let id = m.id.to_owned();
+            return p
+                .child(title(format!(
+                    "{} ×{}",
+                    planner_item_label(view, &id),
+                    m.quantity
+                )))
+                .child(hint(
+                    t,
+                    choose(
+                        "Недостающий компонент активной цели.",
+                        "Missing component of an active goal.",
                     ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_4()
-                    .child(meta(
-                        t,
-                        format!(
-                            "{}: {}",
-                            choose("Готовых таймеров", "Ready timers"),
-                            ready.len()
+                ))
+                .child(hint(t, evidence_text(m.evidence.clone())))
+                .child(
+                    button(t, false)
+                        .id("cephalon-next-item")
+                        .child(choose("Где добыть", "Where to get"))
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.open_full_item(id.clone(), cx)),
                         ),
-                    ))
-                    .child(meta(
-                        t,
-                        format!(
-                            "{}: {}",
-                            choose("Активных целей", "Active goals"),
-                            goals.len()
-                        ),
-                    ))
-                    .child(meta(
-                        t,
-                        format!(
-                            "{}: {total_missing}",
-                            choose("Недостающих типов", "Missing types")
-                        ),
-                    )),
-            );
-        root = root.child(lead);
-
-        let has_ready = !ready.is_empty();
-        let mut queue = panel(t).gap_2().child(
-            div()
+                );
+        }
+        p.child(hint(t,choose("Нет подтверждённого срочного действия по твоим целям. Выбери цель или посмотри активные события.","No verified urgent action for your goals. Pick a target or review active events."))).child(div().flex().gap_2().child(button(t,false).id("cephalon-next-goal").child(choose("Планировщик","Planner")).on_click(cx.listener(|this,_,_,cx|this.open_farm_routes(cx)))).child(button(t,false).id("cephalon-next-world").child(choose("Мир","World")).on_click(cx.listener(|this,_,_,cx|this.navigate(3,cx)))))
+    }
+    fn companion_builds(&self, cx: &mut Context<Self>) -> Div {
+        let t = THEMES[self.theme];
+        let mut p=panel(t).gap_3().child(title(choose("Выбери конфигурации одного предмета","Select builds for the same item"))).child(hint(t,choose("Сравнение использует реальный расчёт конструктора. Разные варианты и режимы атаки не смешиваются.","Uses actual builder calculations; variants and attack modes are not mixed.")));
+        for draft in self.editor.saved.iter().take(25) {
+            let mut list = div()
                 .flex()
                 .flex_wrap()
-                .justify_between()
                 .items_center()
                 .gap_2()
-                .child(title(t, choose("Кузница", "Foundry")))
-                .child(
-                    button(t, false)
-                        .id("cephalon-foundry")
-                        .text_xs()
-                        .tab_index(0)
-                        .focus_visible(move |el| el.border_color(rgb(t.accent)))
-                        .child(if has_ready {
-                            choose("Готовые →", "Ready →")
-                        } else {
-                            choose("Очередь →", "Queue →")
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if has_ready {
-                                this.open_ready_foundry(cx);
-                            } else {
-                                this.open_foundry(cx);
-                            }
-                        })),
-                ),
-        );
-        if ready.is_empty() {
-            let running = jobs.iter().filter(|j| j.state == "running").count();
-            queue = queue.child(meta(
-                t,
-                format!(
-                    "{}: {running}",
-                    choose(
-                        "В процессе; нет завершённых таймеров",
-                        "In progress; no ready timers"
-                    )
-                ),
-            ));
-        } else {
-            for job in ready.iter().take(3) {
-                queue = queue.child(
-                    row(t).child(text_group(
-                        t,
-                        format!(
-                            "{} ×{}",
-                            if view.recipes.contains_key(&job.item_id) {
-                                planner_item_label(view, &job.item_id)
-                            } else {
-                                crate::i18n::text(&job.name)
-                            },
-                            job.output
-                        ),
-                        choose(
-                            "Таймер завершён в Nexus; проверь игру",
-                            "Nexus timer ended; check the game",
-                        )
-                        .into(),
-                    )),
-                );
-            }
-            if ready.len() > 3 {
-                queue = queue.child(meta(
-                    t,
-                    format!("{}: {}", choose("Ещё", "More"), ready.len() - 3),
+                .child(format!(
+                    "{} · {}",
+                    draft.title,
+                    crate::core_ui::name(&draft.item)
                 ));
-            }
-        }
-        let mut goals_panel = panel(t)
-            .gap_2()
-            .child(title(t, choose("Приоритетные цели", "Priority goals")));
-        if goals.is_empty() {
-            goals_panel = goals_panel.child(meta(
-                t,
-                choose(
-                    "Нет рассчитанных активных целей",
-                    "No calculated active goals",
-                ),
-            ));
-        }
-        for g in goals.iter().take(3) {
-            let count = g
-                .needs
-                .iter()
-                .filter(|n| n.leaf && n.missing > 0)
-                .map(|n| n.id.as_str())
-                .collect::<BTreeSet<_>>()
-                .len();
-            let note = if !g.issues.is_empty() {
-                choose(
-                    "Расчёт неполный: проверь рецепт",
-                    "Incomplete calculation: check recipe",
-                )
-                .to_owned()
-            } else if count == 0 {
-                choose("По расчёту нехватки нет", "No calculated shortage").into()
-            } else {
-                format!(
-                    "{}: {count}",
-                    choose("Недостающих позиций", "Missing component types")
-                )
-            };
-            let id = g.goal.id;
-            goals_panel = goals_panel.child(
-                row(t)
-                    .child(text_group(
-                        t,
-                        format!("{} ×{}", goal_name(view, &g.goal.item_id), g.goal.quantity),
-                        note,
-                    ))
-                    .child(
-                        button(t, false)
-                            .id(("cephalon-goal", id as u64))
-                            .tab_index(0)
-                            .focus_visible(move |el| el.border_color(rgb(t.accent)))
-                            .child(choose("Цель →", "Goal →"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.profile.planner_goal = Some(id);
-                                this.navigate(6, cx);
-                                this.section_scroll[6].set_offset(gpui::point(px(0.), px(0.)));
-                            })),
-                    ),
-            );
-        }
-        root = root.child(
-            div()
-                .grid()
-                .grid_cols(if self.compact { 1 } else { 2 })
-                .gap_3()
-                .child(queue)
-                .child(goals_panel),
-        );
-
-        let mut farm = panel(t).gap_3().child(div().flex().flex_wrap().items_center().justify_between().gap_2()
-            .child(title(t, choose("Что добывать", "What to farm")))
-            .child(meta(t, if self.farm.steel_path { choose("Стальной путь", "Steel Path") } else { choose("Обычный режим", "Normal mode") })))
-            .child(meta(t, if self.farm.steel_path {
-                choose("Отдельные таблицы Стального пути пока не подтверждены. Обычные шансы не переносим.", "Separate Steel Path tables are unverified. Normal-mode chances are not carried over.")
-            } else {
-                choose("Первые недостающие типы по приоритету целей. Количество — общая нехватка после резервов, не обещание добычи.", "First missing types by goal priority. Quantity is the total remaining after reservations, not promised yield.")
-            }));
-        if hints.is_empty() {
-            farm = farm.child(meta(
-                t,
-                choose(
-                    "Нет подтверждённых недостающих компонентов в рассчитанных целях.",
-                    "No confirmed missing components in calculated goals.",
-                ),
-            ));
-        }
-        for (index, hint) in hints.iter().enumerate() {
-            let (note, node) = match &hint.evidence {
-                Evidence::Node { node, access } => (
-                    format!(
-                        "{} · {} ({}) · {}",
-                        choose("Таблица наград DE / WFCD", "DE / WFCD reward table"),
-                        node.node,
-                        node.area,
-                        access_label(access)
-                    ),
-                    node.node_id.clone(),
-                ),
-                Evidence::Region { area, access } => (
-                    format!(
-                        "{}: {} · {}",
-                        choose(
-                            "Подсказка каталога (не шанс узла)",
-                            "Catalogue hint (not node chance)"
-                        ),
-                        crate::live_ui::world_word(area),
-                        access_label(access)
-                    ),
-                    None,
-                ),
-                Evidence::Details => (
-                    choose(
-                        "Доступный узел не подтверждён.",
-                        "No confirmed accessible node.",
-                    )
-                    .to_owned(),
-                    None,
-                ),
-                Evidence::SteelPath => (String::new(), None),
-            };
-            let item_id = hint.id.to_owned();
-            let mut line = row(t)
-                .child(text_group(
-                    t,
-                    format!("{} ×{}", planner_item_label(view, hint.id), hint.quantity),
-                    note,
-                ))
-                .child(
-                    button(t, false)
-                        .id(("cephalon-acquisition", index))
-                        .tab_index(0)
-                        .focus_visible(move |el| el.border_color(rgb(t.accent)))
-                        .child(if self.farm.steel_path {
-                            choose("Справка", "Reference")
-                        } else {
-                            choose("Где добыть", "Where to get")
-                        })
+            for (index, c) in draft.configs.iter().enumerate() {
+                let id = draft.id.clone();
+                let key = Key::from_draft(draft, index);
+                list = list.child(
+                    button(t, self.editor.compare_selection.contains(&key))
+                        .id(format!("cephalon-build-{id}-{index}"))
+                        .child(c["label"].as_str().unwrap_or("—").to_owned())
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_full_item(item_id.clone(), cx);
-                            this.core.detail_tab = 1;
-                        })),
-                );
-            if let Some(node) = node {
-                line = line.child(
-                    button(t, false)
-                        .id(("cephalon-node", index))
-                        .tab_index(0)
-                        .focus_visible(move |el| el.border_color(rgb(t.accent)))
-                        .child(choose("Карта →", "Chart →"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_star_chart_node(node.clone(), cx)
+                            this.toggle_saved_comparison(&id, index, cx)
                         })),
                 );
             }
-            farm = farm.child(line);
+            p = p.child(list);
         }
-        farm = farm.child(div().flex().flex_wrap().gap_2()
-            .child(button(t, false).id("cephalon-routes").tab_index(0).focus_visible(move |el| el.border_color(rgb(t.accent))).child(choose("Все маршруты", "All routes"))
-                .on_click(cx.listener(|this, _, _, cx| this.open_farm_routes(cx))))
-            .child(button(t, false).id("cephalon-chart").tab_index(0).focus_visible(move |el| el.border_color(rgb(t.accent))).child(choose("Звёздная карта", "Star chart"))
-                .on_click(cx.listener(|this, _, _, cx| this.navigate(STAR_CHART_SECTION, cx)))))
-            .child(meta(t, view.farm.fetched_at.map(|at| snapshot_age(at, current)).unwrap_or_else(
-                || choose("Структурированного снимка таблиц нет; подсказки каталога остаются справочными.", "No structured table snapshot; catalogue hints remain reference information.").into())));
-        root = root.child(farm);
-
-        let world_snapshot = self
-            .live
-            .world
-            .as_ref()
-            .map(|s| {
-                let server = s.data["timestamp"]
-                    .as_str()
-                    .and_then(nexus_domain::live::timestamp);
-                let stale = s.stale(current, 660)
-                    || server.is_none_or(|at| {
-                        s.fetched_at.saturating_sub(at) > 180 || at > current.saturating_add(60)
-                    });
-                let status = if stale {
-                    choose(
-                        "Устарел; доступность не подтверждена",
-                        "Stale; availability unconfirmed",
-                    )
-                } else if self.live.world_error.is_some() {
-                    choose("Не удалось обновить", "Refresh failed")
-                } else {
-                    choose("Последний снимок", "Last snapshot")
-                };
-                format!("{status} · {}", snapshot_age(s.fetched_at, current))
-            })
-            .unwrap_or_else(|| choose("Нет полного снимка", "No full snapshot").into());
-        let enabled = self.overlay.prefs.enabled;
-        root.child(panel(t).gap_2().child(title(t, choose("Источники и инструменты", "Sources and tools")))
-            .child(row(t).child(text_group(t, "WarframeStat.us".into(), world_snapshot))
-                .child(button(t, false).id("cephalon-world").tab_index(0).focus_visible(move |el| el.border_color(rgb(t.accent))).child(choose("Мир →", "World →"))
-                    .on_click(cx.listener(|this, _, _, cx| this.navigate(3, cx)))))
-            .child(row(t).child(text_group(t, choose("Игровой оверлей", "Game overlay").into(), if enabled {
-                choose("Включён в настройках; работу в игре нужно проверить", "Enabled in Settings; in-game behavior still needs verification").into()
-            } else {
-                choose("Выключен; включается только по желанию", "Off; enable only if wanted").into()
-            })).child(button(t, false).id("cephalon-overlay").tab_index(0).focus_visible(move |el| el.border_color(rgb(t.accent))).child(choose("Настройки →", "Settings →"))
-                .on_click(cx.listener(|this, _, _, cx| this.navigate(10, cx)))))
-            .child(meta(t, choose("Cephalon не использует облачный ИИ. Сведения основаны на текущих локальных данных; отсутствие источника не заменяется догадкой.", "Cephalon does not use cloud AI. Advice is based on current local data; missing evidence is never replaced with a guess."))))
+        if self.editor.saved.is_empty() {
+            p = p.child(hint(
+                t,
+                choose(
+                    "Сохрани хотя бы две конфигурации в конструкторе.",
+                    "Save at least two configurations in the builder.",
+                ),
+            ));
+        }
+        if self.editor.saved.len() > 25 {
+            p = p.child(hint(
+                t,
+                choose(
+                    "Показано 25 билдов. Полный список в конструкторе.",
+                    "Showing 25 builds. Full list in the builder.",
+                ),
+            ));
+        }
+        p.child(self.build_compare_panel(cx))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn supported_questions_route_locally() {
+        assert!(question("Как получить Нова Прайм?") == (Mode::Acquire, "Нова Прайм".into()));
+        assert!(question("Какую реликвию выгоднее открыть?").0 == Mode::Relics);
+        assert!(question("Что делать сейчас?").0 == Mode::Now);
+        assert!(question("Почему мой билд слабее?").0 == Mode::Build);
     }
 }

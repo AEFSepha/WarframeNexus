@@ -98,7 +98,7 @@ impl Service {
         if query.search.is_empty() {
             let url = list_url(query)?;
             return self
-                .fetch(&url, force, |b| builds::parse_page(b, query))
+                .fetch(&url, force, false, |b| builds::parse_page(b, query))
                 .await;
         }
         // Arsenyx ranks text matches before the requested sort. Collect every
@@ -126,7 +126,7 @@ impl Service {
             let result = async {
                 let url = list_url(&source)?;
                 let (mut full, mut warning) = self
-                    .fetch(&url, force, |b| builds::parse_page(b, &source))
+                    .fetch(&url, force, false, |b| builds::parse_page(b, &source))
                     .await?;
                 let pages = full.data.total.div_ceil(24);
                 ensure!(pages <= 500, "Слишком много совпадений; уточни запрос");
@@ -134,7 +134,7 @@ impl Service {
                     source.page = page;
                     let url = list_url(&source)?;
                     let (next, w) = self
-                        .fetch(&url, force, |b| builds::parse_page(b, &source))
+                        .fetch(&url, force, false, |b| builds::parse_page(b, &source))
                         .await?;
                     ensure!(
                         next.data.total == full.data.total,
@@ -181,6 +181,7 @@ impl Service {
         &self,
         url: &str,
         force: bool,
+        invalidate_inaccessible: bool,
         parse: impl FnOnce(&[u8]) -> Result<T, String>,
     ) -> Result<(Snapshot<T>, Option<String>)> {
         let key = format!("community-builds-v1:{url}");
@@ -211,7 +212,7 @@ impl Service {
                     .filter_map(|cause| cause.downcast_ref::<reqwest::Error>())
                     .filter_map(|e| e.status())
                     .any(|s| matches!(s.as_u16(), 403 | 404 | 410));
-                if inaccessible {
+                if inaccessible && invalidate_inaccessible {
                     self.db.remove_cache(&key).await?;
                     return Err(e);
                 }
@@ -258,7 +259,7 @@ impl Service {
                     ensure!(builds::valid_slug(&slug), "Неверный адрес билда");
                     let url = format!("https://api.arsenyx.com/builds/{slug}?view=0");
                     let (snapshot, warning) = self
-                        .fetch(&url, force, |b| builds::parse_detail(b, &slug))
+                        .fetch(&url, force, true, |b| builds::parse_detail(b, &slug))
                         .await?;
                     artwork = Some((
                         generation,
@@ -346,8 +347,36 @@ impl Service {
             }));
         }
     }
-    pub(crate) async fn refresh_startup(&self) -> Result<()> {
-        let (_, warning) = self.listing(&Query::default(), true).await?;
+    /// Publish the default list from the previously saved snapshot without any HTTP.
+    pub(crate) async fn startup_cache(&self, events: &mpsc::Sender<Event>) -> Result<()> {
+        let query = Query::default();
+        let key = format!("community-builds-v1:{}", list_url(&query)?);
+        if let Some(snapshot) = self
+            .db
+            .cached::<Page>(&key)
+            .await?
+            .filter(|s| !s.stale(now(), 86400))
+        {
+            let _ = events.send(Event::Builds(BuildEvent::List {
+                generation: 0,
+                query,
+                snapshot,
+                warning: Some("Сохранённый снимок билдов".into()),
+            }));
+        }
+        Ok(())
+    }
+
+    /// The start screen waits for this default page, not just for writing the DB.
+    pub(crate) async fn refresh_startup(&self, events: &mpsc::Sender<Event>) -> Result<()> {
+        let query = Query::default();
+        let (snapshot, warning) = self.listing(&query, true).await?;
+        let _ = events.send(Event::Builds(BuildEvent::List {
+            generation: 0,
+            query,
+            snapshot,
+            warning: warning.clone(),
+        }));
         if let Some(warning) = warning {
             anyhow::bail!("{warning}");
         }
@@ -424,12 +453,12 @@ mod cache_tests {
         let service = Service::new(db.clone(), Http::new()?);
         let q = Query::default();
         let (snapshot, warning) = service
-            .fetch(&url, false, |b| builds::parse_page(b, &q))
+            .fetch(&url, false, true, |b| builds::parse_page(b, &q))
             .await?;
         assert!(warning.is_none());
         assert_eq!(snapshot.data.total, 0);
         let (cached, _) = service
-            .fetch(&url, false, |_| {
+            .fetch(&url, false, true, |_| {
                 panic!("Fresh cache must not parse another response")
             })
             .await?;
@@ -437,7 +466,7 @@ mod cache_tests {
         assert_eq!(cached.fetched_at, snapshot.fetched_at);
         assert!(
             service
-                .fetch::<Page>(&url, true, |b| builds::parse_page(b, &q))
+                .fetch::<Page>(&url, true, true, |b| builds::parse_page(b, &q))
                 .await
                 .is_err()
         );
@@ -450,6 +479,55 @@ mod cache_tests {
         drop(service);
         drop(db);
         let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn list_cache_survives_provider_access_error() -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let url = format!("http://{}/builds", listener.local_addr()?);
+        let worker = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut b = [0; 4096];
+            let _ = socket.read(&mut b);
+            socket
+                .write_all(
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+        });
+        let dir = std::env::temp_dir().join(format!(
+            "nexus-build-list-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir)?;
+        let db = Database::open(&dir.join("test.sqlite3")).await?;
+        let key = format!("community-builds-v1:{url}");
+        let snapshot = Snapshot {
+            fetched_at: now(),
+            data: Page {
+                builds: vec![],
+                total: 0,
+                page: 1,
+                limit: 24,
+            },
+        };
+        db.cache(&key, &snapshot).await?;
+        let service = Service::new(db.clone(), Http::new()?);
+        let (actual, warning) = service
+            .fetch(&url, true, false, |b| {
+                builds::parse_page(b, &Query::default())
+            })
+            .await?;
+        assert_eq!(actual.fetched_at, snapshot.fetched_at);
+        assert!(warning.is_some());
+        assert!(db.cached::<Page>(&key).await?.is_some());
+        worker.join().unwrap();
+        drop(service);
+        drop(db);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        std::fs::remove_dir_all(dir)?;
         Ok(())
     }
 }

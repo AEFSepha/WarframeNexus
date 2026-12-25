@@ -78,7 +78,12 @@ fn delta(
 }
 
 impl Nexus {
-    fn toggle_saved_comparison(&mut self, id: &str, index: usize, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_saved_comparison(
+        &mut self,
+        id: &str,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
         let Some(draft) = self.editor.saved.iter().find(|d| d.id == id) else {
             return;
         };
@@ -137,7 +142,7 @@ impl Nexus {
         cx.notify();
     }
 
-    pub(super) fn build_compare_panel(&self, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn build_compare_panel(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let items = self.editor.compare_selection.items();
         let mut root = panel(t).gap_3().child(

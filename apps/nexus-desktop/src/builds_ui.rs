@@ -209,7 +209,7 @@ impl Nexus {
             } => match operation {
                 "list" if generation == self.builds.generation => {
                     self.builds.loading = false;
-                    self.builds.snapshot = None;
+                    // Keep the last successfully loaded page for the same query.
                     self.builds.error = Some(message);
                 }
                 "detail" if generation == self.builds.detail_generation => {

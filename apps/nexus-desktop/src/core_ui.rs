@@ -201,8 +201,33 @@ impl Nexus {
         }
         for event in events {
             match event {
+                Event::Companion { generation, result }
+                    if generation == self.companion.generation =>
+                {
+                    self.companion.busy = false;
+                    self.companion.answer = Some(result);
+                }
                 Event::DisplayNames(names) => crate::i18n::set_item_names(names),
                 Event::Startup(event) => {
+                    // The Windows GUI has no console; retain source outcomes in startup.log.
+                    match &event {
+                        nexus_data_sync::startup::StartupEvent::Step { label, success } => {
+                            crate::diagnostics::note(&format!(
+                                "Startup source: {label} · success={success}"
+                            ));
+                        }
+                        nexus_data_sync::startup::StartupEvent::PreparingViews { offline } => {
+                            crate::diagnostics::note(&format!(
+                                "Startup views: preparing · offline={offline}"
+                            ));
+                        }
+                        nexus_data_sync::startup::StartupEvent::Finished { offline, failures } => {
+                            crate::diagnostics::note(&format!(
+                                "Startup finished · offline={offline} · failures={failures}"
+                            ));
+                        }
+                        _ => {}
+                    }
                     match &event {
                         nexus_data_sync::startup::StartupEvent::Step {
                             label: "Состояние мира",
@@ -217,6 +242,19 @@ impl Nexus {
                             success: true,
                         } if self.section == crate::STAR_CHART_SECTION => {
                             self.load_star_chart(true, cx);
+                        }
+                        nexus_data_sync::startup::StartupEvent::Step {
+                            label: "Билды сообщества",
+                            success: false,
+                        } if self.builds.snapshot.is_none() => {
+                            self.builds.loading = false;
+                            self.builds.error = Some(
+                                crate::i18n::choose(
+                                    "Источник билдов недоступен. Повторим при открытии.",
+                                    "Community builds source unavailable. Retry on opening.",
+                                )
+                                .into(),
+                            );
                         }
                         nexus_data_sync::startup::StartupEvent::Finished {
                             offline: true, ..
@@ -249,30 +287,30 @@ impl Nexus {
                     self.startup.status = "Проверяем доступность источников…".into();
                     self.live.world_attempt = nexus_data_sync::live::now();
                     self.core.stats = stats;
-                    let _ = self.core.commands.send(Command::LibraryLoad);
                     self.core.status = self.core.age();
-                    self.search_now(cx);
-
-                    self.profile_load(cx);
-                    self.load_saved_builds(cx);
+                    // Network startup publishes initial views after source jobs finish.
                 }
                 Event::Progress(text) => {
                     self.core.status = text;
                     self.core.syncing = true;
                 }
                 Event::Synced(stats) => {
-                    let _ = self.core.commands.send(Command::LibraryLoad);
+                    if self.startup.finished {
+                        let _ = self.core.commands.send(Command::LibraryLoad);
+                    }
                     self.core.stats = stats;
                     self.core.image_batch.clear();
                     self.core.syncing = false;
                     self.core.error = None;
                     self.core.status = self.core.age();
-                    if !self.core.full_page {
-                        self.search_now(cx);
-                    }
-                    self.profile_load(cx);
-                    if self.section == crate::STAR_CHART_SECTION {
-                        self.load_star_chart(true, cx);
+                    if self.startup.finished {
+                        if !self.core.full_page {
+                            self.search_now(cx);
+                        }
+                        self.profile_load(cx);
+                        if self.section == crate::STAR_CHART_SECTION {
+                            self.load_star_chart(true, cx);
+                        }
                     }
                 }
                 Event::Library {

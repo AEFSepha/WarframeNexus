@@ -431,6 +431,25 @@ impl Nexus {
                 )
             });
         root.child(header)
+            .when(self.startup.finished && (self.startup.failures > 0 || self.startup.online == Some(false)), |el| {
+                let failed = self.startup.sources.iter().filter(|(_, ok)| !ok)
+                    .map(|(label, _)| match *label {
+                        "Каталог и переводы" => choose("Каталог", "Catalogue"),
+                        "Каталог Market" => choose("Market", "Market"),
+                        "Состояние мира" => choose("Мир", "World"),
+                        "Таблицы добычи" => choose("Добыча", "Drops"),
+                        "Билды сообщества" => choose("Билды", "Builds"),
+                        _ => choose("Разделы", "Sections"),
+                    }).collect::<Vec<_>>().join(" · ");
+                el.child(panel(t).p_3().gap_1()
+                    .child(div().text_sm().text_color(rgb(t.accent)).child(if self.startup.online == Some(false) {
+                        choose("Источники недоступны · сохранённые данные", "Sources unreachable · saved data")
+                    } else {
+                        choose("Часть источников не обновилась", "Some sources could not refresh")
+                    }))
+                    .when(!failed.is_empty(), |row| row.child(muted(t, failed)))
+                    .child(muted(t, choose("Показаны только полученные либо ранее сохранённые данные. Мир обновляется автоматически.", "Showing received or previously saved data only. World refreshes automatically."))))
+            })
             .child(foundry)
             .child(middle)
             .child(quick)

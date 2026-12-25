@@ -2,6 +2,7 @@ mod media;
 use anyhow::{Context, Result, bail, ensure};
 mod acquisition;
 pub mod builds;
+pub mod companion;
 pub mod editor;
 pub mod live;
 mod planner_prices;
@@ -53,6 +54,12 @@ pub enum Command {
         backup: PathBuf,
         reply: mpsc::Sender<std::result::Result<(), String>>,
     },
+    Companion {
+        generation: u64,
+        query: companion::Query,
+        platform: usize,
+        crossplay: bool,
+    },
     Editor(editor::EditorCommand),
     Builds(builds::BuildCommand),
     Profile(profile::ProfileCommand),
@@ -85,6 +92,10 @@ pub enum Command {
     },
 }
 pub enum Event {
+    Companion {
+        generation: u64,
+        result: std::result::Result<companion::Answer, String>,
+    },
     DisplayNames(Vec<(String, String)>),
     Library {
         state: nexus_database::library::LibraryShortcuts,
@@ -516,6 +527,19 @@ pub fn start_with_language(
                                 }
                             }
                             Command::Sync => spawn_sync(db, http, events, syncing.clone()),
+                            Command::Companion {
+                                generation,
+                                query,
+                                platform,
+                                crossplay,
+                            } => {
+                                tokio::spawn(async move {
+                                    let result = companion::answer(&db, query, platform, crossplay)
+                                        .await
+                                        .map_err(|e| format!("{e:#}"));
+                                    let _ = events.send(Event::Companion { generation, result });
+                                });
+                            }
                             Command::Search {
                                 shelf,
                                 generation,

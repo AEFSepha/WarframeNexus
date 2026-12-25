@@ -467,7 +467,45 @@ impl Database {
         })
     }
     pub async fn profile_view(&self) -> Result<ProfileView> {
-        let profile = self.profile().await?;
+        self.profile_view_from(self.profile().await?).await
+    }
+
+    /// A read-only hypothetical target, allocated after the existing goals.
+    pub async fn target_view(&self, item_id: &str) -> Result<(ProfileView, i64)> {
+        let mut profile = self.profile().await?;
+        if let Some(goal) = profile
+            .goals
+            .iter()
+            .find(|g| g.item_id == item_id && g.active && !g.completed)
+        {
+            let id = goal.id;
+            return Ok((self.profile_view_from(profile).await?, id));
+        }
+        let id = profile
+            .goals
+            .iter()
+            .map(|g| g.id)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .context("Goal ID overflow")?;
+        if !profile.identities.iter().any(|i| i.id == item_id) {
+            profile
+                .identities
+                .push(self.profile_identity(item_id).await?);
+        }
+        profile.goals.push(Goal {
+            id,
+            item_id: item_id.into(),
+            quantity: 1,
+            priority: i64::MAX,
+            active: true,
+            completed: false,
+        });
+        Ok((self.profile_view_from(profile).await?, id))
+    }
+
+    async fn profile_view_from(&self, profile: Profile) -> Result<ProfileView> {
         let mut recipes = BTreeMap::new();
         let mut planner_sources = BTreeMap::new();
         let mut planner_resource_guidance = BTreeMap::new();
