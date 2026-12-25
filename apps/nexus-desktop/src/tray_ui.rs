@@ -177,8 +177,7 @@ impl gpui::Render for TrayPopup {
                                         let _ = owner.update(cx, |this, cx| {
                                             match target {
                                                 PopupTarget::Foundry => {
-                                                    this.foundry.filter = 1;
-                                                    this.open_foundry(cx);
+                                                    this.open_ready_foundry(cx);
                                                 }
                                                 PopupTarget::World => this.navigate(3, cx),
                                                 PopupTarget::Home => this.navigate(0, cx),

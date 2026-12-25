@@ -462,7 +462,13 @@ impl Nexus {
                     .child(
                         link(t, choose("Открыть", "Open"))
                             .id("home-foundry")
-                            .on_click(cx.listener(|this, _, _, cx| this.open_foundry(cx))),
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if ready > 0 {
+                                    this.open_ready_foundry(cx);
+                                } else {
+                                    this.open_foundry(cx);
+                                }
+                            })),
                     ),
             );
         let Some(view) = &self.profile.view else {

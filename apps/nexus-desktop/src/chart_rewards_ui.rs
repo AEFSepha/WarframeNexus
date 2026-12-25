@@ -7,7 +7,7 @@ use crate::{
 use gpui::{Context, Div, SharedString, div, prelude::*, px, rgb, rgba};
 use nexus_domain::{
     acquisition::percent,
-    star_chart::{ChartData, ChartNode, RegionEvidence},
+    star_chart::{ChartData, ChartNode},
 };
 use nexus_glass::THEMES;
 
@@ -147,11 +147,7 @@ impl Nexus {
         let regional: Vec<_> = data
             .resources
             .iter()
-            .filter(|r| {
-                r.regions.iter().any(|e| {
-                    e.region == node.region && e.evidence == RegionEvidence::CatalogueLocation
-                })
-            })
+            .filter(|r| r.listed_in_region(node.region))
             .collect();
         if !regional.is_empty() {
             root=root.child(div().text_lg().child(choose("Ресурсы региона", "Regional resources")))

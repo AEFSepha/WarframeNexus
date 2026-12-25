@@ -134,8 +134,19 @@ pub struct ChartResource {
     pub name: String,
     pub name_ru: String,
     pub guidance: Option<ResourceGuidance>,
+    /// Explicit catalogue flag; hidden bundles remain independently addressable.
+    pub hidden_from_codex: bool,
     pub regions: Vec<ResourceRegion>,
     pub drops: Vec<ChartDrop>,
+}
+impl ChartResource {
+    pub fn listed_in_region(&self, region: u32) -> bool {
+        !self.hidden_from_codex
+            && self
+                .regions
+                .iter()
+                .any(|e| e.region == region && e.evidence == RegionEvidence::CatalogueLocation)
+    }
 }
 #[derive(Clone, Debug, Default)]
 pub struct ChartData {
@@ -541,6 +552,7 @@ pub fn chart_resources(
             name: item.name.clone(),
             name_ru: item.name_ru.clone(),
             guidance,
+            hidden_from_codex: item.data["excludeFromCodex"].as_bool() == Some(true),
             regions: evidence,
             drops,
         });
@@ -773,5 +785,26 @@ mod tests {
                 .all(|r| r.drops.is_empty())
         );
         assert_eq!(data.drop_table_at, Some(1));
+    }
+    #[test]
+    fn regional_resource_chips_hide_explicit_codex_bundles_without_merging_ids() {
+        let nodes = chart_nodes(&[node("SolNode15", "Pacific", "Earth", 2)]);
+        let regions = chart_regions(&nodes);
+        let base = resource("base", "Salvage", "Earth");
+        let mut hidden = resource("bundle", "Salvage", "Earth");
+        hidden.data["excludeFromCodex"] = json!(true);
+        let result = chart_resources(&[base, hidden], &nodes, &regions, None);
+        let region = nodes[0].region;
+        assert_eq!(result.len(), 2);
+        assert!(
+            result
+                .iter()
+                .find(|r| r.id == "base")
+                .unwrap()
+                .listed_in_region(region)
+        );
+        let hidden = result.iter().find(|r| r.id == "bundle").unwrap();
+        assert!(!hidden.listed_in_region(region));
+        assert!(hidden.guidance.is_some());
     }
 }

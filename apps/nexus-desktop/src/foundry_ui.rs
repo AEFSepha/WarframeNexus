@@ -15,6 +15,12 @@ pub struct FoundryState {
     pub pending: bool,
     pub(crate) ocr: crate::foundry_ocr::FoundryOcrState,
 }
+impl FoundryState {
+    fn show_ready(&mut self) {
+        self.filter = 1;
+        self.offset = 0;
+    }
+}
 impl Nexus {
     pub(crate) fn foundry_ready(&self) -> usize {
         self.profile
@@ -28,6 +34,10 @@ impl Nexus {
         self.navigate(crate::FOUNDRY_SECTION, cx);
         self.section_scroll[crate::FOUNDRY_SECTION].set_offset(gpui::point(px(0.), px(0.)));
         cx.notify();
+    }
+    pub(crate) fn open_ready_foundry(&mut self, cx: &mut Context<Self>) {
+        self.foundry.show_ready();
+        self.open_foundry(cx);
     }
     pub(crate) fn prepare_foundry(
         &mut self,
@@ -389,5 +399,20 @@ impl Nexus {
             );
         }
         root.child(tr(paging))
+    }
+}
+
+#[cfg(test)]
+mod ready_navigation_tests {
+    use super::*;
+    #[test]
+    fn ready_link_selects_running_and_resets_page() {
+        let mut state = FoundryState {
+            filter: 2,
+            offset: 60,
+            ..Default::default()
+        };
+        state.show_ready();
+        assert_eq!((state.filter, state.offset), (1, 0));
     }
 }

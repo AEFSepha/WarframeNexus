@@ -49,7 +49,7 @@ fn text_group(t: Theme, name: String, note: String) -> Div {
         .min_w_0()
         .gap_1()
         .child(div().line_clamp(2).child(name))
-        .child(meta(t, note))
+        .when(!note.is_empty(), |el| el.child(meta(t, note)))
 }
 fn access_label(access: &Access) -> &'static str {
     match access {
@@ -59,6 +59,9 @@ fn access_label(access: &Access) -> &'static str {
     }
 }
 fn goal_name(view: &ProfileView, item_id: &str) -> String {
+    if view.recipes.contains_key(item_id) {
+        return planner_item_label(view, item_id);
+    }
     view.profile
         .identities
         .iter()
@@ -79,13 +82,48 @@ impl Nexus {
     pub(crate) fn companion_preview(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let current = now();
-        let mut root = div().w_full().flex().flex_col().gap_4()
-            .child(div().p_2().flex().flex_wrap().items_center().justify_between().gap_3()
-                .child(heading(t, "Cephalon", choose("Локальный помощник по твоим целям и источникам", "Local assistant for your goals and sources")))
-                .child(button(t, false).id("cephalon-refresh").tab_index(0).focus_visible(move |el| el.border_color(rgb(t.accent))).child(if self.profile.busy { choose("Обновление…", "Refreshing…") } else { choose("Обновить учёт", "Refresh records") })
-                    .when(self.profile.busy, |el| el.opacity(0.55))
-                    .on_click(cx.listener(|this, _, _, cx| this.profile_load(cx)))))
-            .child(meta(t, choose("Работает с локальной коллекцией и сохранёнными данными. Не подключается к игровому аккаунту и ничего не списывает.", "Uses your local collection and saved data. Does not connect to your game account or consume anything.")));
+        let mut root = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .p_2()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(heading(
+                        t,
+                        "Cephalon",
+                        choose(
+                            "Локальный помощник по твоим целям и источникам",
+                            "Local assistant for your goals and sources",
+                        ),
+                    ))
+                    .child(
+                        button(t, false)
+                            .id("cephalon-refresh")
+                            .tab_index(0)
+                            .focus_visible(move |el| el.border_color(rgb(t.accent)))
+                            .child(if self.profile.busy {
+                                choose("Обновление…", "Refreshing…")
+                            } else {
+                                choose("Обновить учёт", "Refresh records")
+                            })
+                            .when(self.profile.busy, |el| el.opacity(0.55))
+                            .on_click(cx.listener(|this, _, _, cx| this.profile_load(cx))),
+                    ),
+            )
+            .child(meta(
+                t,
+                choose(
+                    "Использует локальный учёт и сохранённые источники. Ничего не списывает.",
+                    "Uses local records and saved sources. Nothing is consumed.",
+                ),
+            ));
         if self.profile.busy || self.profile.error.is_some() {
             root = root.child(panel(t).p_3().child(meta(t, if self.profile.busy {
                 choose("Обновляю данные профиля; ниже последний успешно загруженный учёт.", "Refreshing profile; the last successfully loaded records are shown below.")
@@ -154,12 +192,54 @@ impl Nexus {
                 "Review your goals in Planner",
             )
         };
-        let mut lead = panel(t)
-            .p_5()
-            .gap_3()
+        let action = if !ready.is_empty() {
+            crate::FOUNDRY_SECTION
+        } else if goals.is_empty() {
+            1
+        } else {
+            6
+        };
+        let lead = panel(t)
+            .p_4()
+            .gap_2()
             .border_color(rgba((t.accent << 8) | 0x40))
             .child(meta(t, choose("Следующий шаг", "Next step")))
-            .child(div().text_size(px(24.)).line_height(px(32.)).child(next))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(24.))
+                            .line_height(px(32.))
+                            .child(next),
+                    )
+                    .child(
+                        primary(t)
+                            .id("cephalon-primary")
+                            .tab_index(0)
+                            .focus_visible(move |el| el.border_color(rgb(t.foreground)))
+                            .child(match action {
+                                crate::FOUNDRY_SECTION => {
+                                    choose("Готовые таймеры →", "Ready timers →")
+                                }
+                                1 => choose("Выбрать предмет", "Choose an item"),
+                                _ => choose("Планировщик →", "Planner →"),
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if action == crate::FOUNDRY_SECTION {
+                                    this.open_ready_foundry(cx);
+                                } else {
+                                    this.navigate(action, cx);
+                                }
+                            })),
+                    ),
+            )
             .child(
                 div()
                     .flex()
@@ -189,38 +269,37 @@ impl Nexus {
                         ),
                     )),
             );
-        let action = if !ready.is_empty() {
-            11
-        } else if goals.is_empty() {
-            1
-        } else {
-            6
-        };
-        lead = lead.child(
-            div().flex().child(
-                primary(t)
-                    .id("cephalon-primary")
-                    .tab_index(0)
-                    .focus_visible(move |el| el.border_color(rgb(t.accent)))
-                    .child(match action {
-                        11 => choose("Открыть кузницу", "Open Foundry"),
-                        1 => choose("Выбрать предмет", "Choose an item"),
-                        _ => choose("Открыть планировщик", "Open Planner"),
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if action == 11 {
-                            this.open_foundry(cx);
-                        } else {
-                            this.navigate(action, cx);
-                        }
-                    })),
-            ),
-        );
         root = root.child(lead);
 
-        let mut queue = panel(t)
-            .gap_2()
-            .child(title(t, choose("Кузница", "Foundry")));
+        let has_ready = !ready.is_empty();
+        let mut queue = panel(t).gap_2().child(
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_between()
+                .items_center()
+                .gap_2()
+                .child(title(t, choose("Кузница", "Foundry")))
+                .child(
+                    button(t, false)
+                        .id("cephalon-foundry")
+                        .text_xs()
+                        .tab_index(0)
+                        .focus_visible(move |el| el.border_color(rgb(t.accent)))
+                        .child(if has_ready {
+                            choose("Готовые →", "Ready →")
+                        } else {
+                            choose("Очередь →", "Queue →")
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if has_ready {
+                                this.open_ready_foundry(cx);
+                            } else {
+                                this.open_foundry(cx);
+                            }
+                        })),
+                ),
+        );
         if ready.is_empty() {
             let running = jobs.iter().filter(|j| j.state == "running").count();
             queue = queue.child(meta(
@@ -238,7 +317,15 @@ impl Nexus {
                 queue = queue.child(
                     row(t).child(text_group(
                         t,
-                        format!("{} ×{}", crate::i18n::text(&job.name), job.output),
+                        format!(
+                            "{} ×{}",
+                            if view.recipes.contains_key(&job.item_id) {
+                                planner_item_label(view, &job.item_id)
+                            } else {
+                                crate::i18n::text(&job.name)
+                            },
+                            job.output
+                        ),
                         choose(
                             "Таймер завершён в Nexus; проверь игру",
                             "Nexus timer ended; check the game",
@@ -254,14 +341,6 @@ impl Nexus {
                 ));
             }
         }
-        queue = queue.child(
-            button(t, false)
-                .id("cephalon-foundry")
-                .tab_index(0)
-                .focus_visible(move |el| el.border_color(rgb(t.accent)))
-                .child(choose("Открыть очередь", "Open queue"))
-                .on_click(cx.listener(|this, _, _, cx| this.open_foundry(cx))),
-        );
         let mut goals_panel = panel(t)
             .gap_2()
             .child(title(t, choose("Приоритетные цели", "Priority goals")));
@@ -288,6 +367,8 @@ impl Nexus {
                     "Incomplete calculation: check recipe",
                 )
                 .to_owned()
+            } else if count == 0 {
+                choose("По расчёту нехватки нет", "No calculated shortage").into()
             } else {
                 format!(
                     "{}: {count}",
@@ -368,20 +449,13 @@ impl Nexus {
                 ),
                 Evidence::Details => (
                     choose(
-                        "Нет подтверждённого доступного узла; проверь источники или отметки карты.",
-                        "No confirmed accessible node; check sources or chart marks.",
+                        "Доступный узел не подтверждён.",
+                        "No confirmed accessible node.",
                     )
                     .to_owned(),
                     None,
                 ),
-                Evidence::SteelPath => (
-                    choose(
-                        "Нет подтверждённой отдельной таблицы режима.",
-                        "No separately verified mode table.",
-                    )
-                    .to_owned(),
-                    None,
-                ),
+                Evidence::SteelPath => (String::new(), None),
             };
             let item_id = hint.id.to_owned();
             let mut line = row(t)
@@ -395,7 +469,11 @@ impl Nexus {
                         .id(("cephalon-acquisition", index))
                         .tab_index(0)
                         .focus_visible(move |el| el.border_color(rgb(t.accent)))
-                        .child(choose("Где добыть", "Where to get"))
+                        .child(if self.farm.steel_path {
+                            choose("Справка", "Reference")
+                        } else {
+                            choose("Где добыть", "Where to get")
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.open_full_item(item_id.clone(), cx);
                             this.core.detail_tab = 1;

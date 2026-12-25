@@ -300,6 +300,7 @@ impl Nexus {
                 .when(
                     self.section != 0
                         && self.section != crate::FOUNDRY_SECTION
+                        && (self.section != 9 || self.core.full_page)
                         && self.foundry_ready() > 0,
                     |el| {
                         el.child(
@@ -311,8 +312,7 @@ impl Nexus {
                                     self.foundry_ready()
                                 )))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.foundry.filter = 1;
-                                    this.open_foundry(cx);
+                                    this.open_ready_foundry(cx);
                                 })),
                         )
                     },
