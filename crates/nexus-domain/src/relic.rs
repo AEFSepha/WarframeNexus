@@ -64,27 +64,6 @@ pub fn rewards(item: &CatalogItem) -> Result<Vec<Reward>, &'static str> {
     }
     Ok(rewards)
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn published_chance_wins_over_rarity_label() {
-        let item = CatalogItem {
-            id: "relic".into(),
-            name: "Lith A1 Intact".into(),
-            name_ru: String::new(),
-            category: "Relics".into(),
-            description: String::new(),
-            description_ru: String::new(),
-            data: serde_json::json!({"rewards":[{"item":{"uniqueName":"common","name":"Common"},"rarity":"Uncommon","chance":98},{"item":{"uniqueName":"rare","name":"Rare"},"chance":2}]}),
-        };
-        assert_eq!(family_name(&item.name), Some("Lith A1"));
-        let r = rewards(&item).unwrap();
-        assert_eq!(r[0].chance, 0.98);
-        assert_eq!(r[1].chance, 0.02);
-        assert!((crate::at_least_one(&[r[1].chance; 4]).unwrap() - 0.07763184).abs() < 1e-10);
-    }
-}
 
 /// Prices are per unit, from visible online/ingame orders of the unranked reward.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -201,60 +180,6 @@ pub fn best_reward_ev(players: &[Vec<(f64, Option<f64>)>]) -> Result<ExpectedVal
         unknown_probability: (1. - known_probability).clamp(0., 1.),
     })
 }
-#[cfg(test)]
-mod ev_tests {
-    use super::*;
-    #[test]
-    fn mixed_squad_selects_maximum_and_handles_missing_prices() {
-        let a = vec![(0.5, Some(0.)), (0.5, Some(10.))];
-        let b = vec![(0.75, Some(2.)), (0.25, Some(20.))];
-        assert_eq!(
-            best_reward_ev(std::slice::from_ref(&a))
-                .unwrap()
-                .lower_bound,
-            5.
-        );
-        assert_eq!(
-            best_reward_ev(&[a.clone(), a.clone()]).unwrap().lower_bound,
-            7.5
-        );
-        assert_eq!(best_reward_ev(&[a, b]).unwrap().lower_bound, 9.5);
-        let incomplete = best_reward_ev(&[vec![(0.5, Some(10.)), (0.5, None)]]).unwrap();
-        assert_eq!(incomplete.lower_bound, 5.);
-        assert_eq!(incomplete.unknown_probability, 0.5);
-        assert!(!incomplete.complete);
-        assert!(best_reward_ev(&[vec![(0.3, Some(5.))]]).is_err());
-        assert!(best_reward_ev(&[vec![(1., Some(f64::NAN))]]).is_err());
-        assert!(
-            (best_reward_ev(&[vec![(0.9999, Some(10.))]])
-                .unwrap()
-                .lower_bound
-                - 10.)
-                .abs()
-                < 1e-10
-        );
-    }
-    #[test]
-    fn reward_quotes_filter_variants_and_normalize_bulk() {
-        let base = serde_json::json!({"id":"a","type":"sell","platinum":30,"quantity":6,"perTrade":6,"visible":true,"user":{"ingameName":"a","status":"ingame","platform":"pc"}});
-        let a: crate::live::Order = serde_json::from_value(base).unwrap();
-        let mut b = a.clone();
-        b.platinum = 60;
-        let mut ranked = a.clone();
-        ranked.rank = Some(10);
-        ranked.platinum = 999;
-        let mut offline = a.clone();
-        offline.user.status = "offline".into();
-        assert_eq!(
-            reward_price(&[a.clone(), b, ranked, offline], PriceMethod::MedianSell),
-            (Some(7.5), 2)
-        );
-        let mut buy = a;
-        buy.side = "buy".into();
-        assert_eq!(reward_price(&[buy], PriceMethod::BestBuy), (Some(5.), 1));
-        assert_eq!(reward_price(&[], PriceMethod::MedianSell), (None, 0));
-    }
-}
 
 /// Exact catalog identities only. A blueprint never stands in for its crafted item.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -316,6 +241,84 @@ pub fn sale_duplicate(
             && usefulness.building == 0
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn published_chance_wins_over_rarity_label() {
+        let item = CatalogItem {
+            id: "relic".into(),
+            name: "Lith A1 Intact".into(),
+            name_ru: String::new(),
+            category: "Relics".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: serde_json::json!({"rewards":[{"item":{"uniqueName":"common","name":"Common"},"rarity":"Uncommon","chance":98},{"item":{"uniqueName":"rare","name":"Rare"},"chance":2}]}),
+        };
+        assert_eq!(family_name(&item.name), Some("Lith A1"));
+        let r = rewards(&item).unwrap();
+        assert_eq!(r[0].chance, 0.98);
+        assert_eq!(r[1].chance, 0.02);
+        assert!((crate::at_least_one(&[r[1].chance; 4]).unwrap() - 0.07763184).abs() < 1e-10);
+    }
+}
+
+#[cfg(test)]
+mod ev_tests {
+    use super::*;
+    #[test]
+    fn mixed_squad_selects_maximum_and_handles_missing_prices() {
+        let a = vec![(0.5, Some(0.)), (0.5, Some(10.))];
+        let b = vec![(0.75, Some(2.)), (0.25, Some(20.))];
+        assert_eq!(
+            best_reward_ev(std::slice::from_ref(&a))
+                .unwrap()
+                .lower_bound,
+            5.
+        );
+        assert_eq!(
+            best_reward_ev(&[a.clone(), a.clone()]).unwrap().lower_bound,
+            7.5
+        );
+        assert_eq!(best_reward_ev(&[a, b]).unwrap().lower_bound, 9.5);
+        let incomplete = best_reward_ev(&[vec![(0.5, Some(10.)), (0.5, None)]]).unwrap();
+        assert_eq!(incomplete.lower_bound, 5.);
+        assert_eq!(incomplete.unknown_probability, 0.5);
+        assert!(!incomplete.complete);
+        assert!(best_reward_ev(&[vec![(0.3, Some(5.))]]).is_err());
+        assert!(best_reward_ev(&[vec![(1., Some(f64::NAN))]]).is_err());
+        assert!(
+            (best_reward_ev(&[vec![(0.9999, Some(10.))]])
+                .unwrap()
+                .lower_bound
+                - 10.)
+                .abs()
+                < 1e-10
+        );
+    }
+    #[test]
+    fn reward_quotes_filter_variants_and_normalize_bulk() {
+        let base = serde_json::json!({"id":"a","type":"sell","platinum":30,"quantity":6,"perTrade":6,"visible":true,"user":{"ingameName":"a","status":"ingame","platform":"pc"}});
+        let a: crate::live::Order = serde_json::from_value(base).unwrap();
+        let mut b = a.clone();
+        b.platinum = 60;
+        let mut ranked = a.clone();
+        ranked.rank = Some(10);
+        ranked.platinum = 999;
+        let mut offline = a.clone();
+        offline.user.status = "offline".into();
+        assert_eq!(
+            reward_price(&[a.clone(), b, ranked, offline], PriceMethod::MedianSell),
+            (Some(7.5), 2)
+        );
+        let mut buy = a;
+        buy.side = "buy".into();
+        assert_eq!(reward_price(&[buy], PriceMethod::BestBuy), (Some(5.), 1));
+        assert_eq!(reward_price(&[], PriceMethod::MedianSell), (None, 0));
+    }
+}
+
 #[cfg(test)]
 mod collection_tests {
     use super::*;

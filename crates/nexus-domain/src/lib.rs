@@ -102,6 +102,11 @@ pub fn attempts_for_target(p: f64, target: f64) -> Result<Option<u64>, Probabili
     Ok(Some(attempts as u64))
 }
 
+pub mod editor_effects;
+
+pub mod editor_helminth;
+pub mod editor_upgrades;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,8 +140,3 @@ mod tests {
         assert_eq!(attempts_for_target(0.1, 0.9), Ok(Some(22)));
     }
 }
-
-pub mod editor_effects;
-
-pub mod editor_helminth;
-pub mod editor_upgrades;

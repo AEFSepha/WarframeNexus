@@ -348,6 +348,20 @@ pub fn plan(profile: &Profile, recipes: &BTreeMap<String, Recipe>) -> Result<Pla
     result.free = free;
     Ok(result)
 }
+
+#[derive(Clone, Debug)]
+pub struct ProfileView {
+    pub farm: crate::farm::Data,
+    pub planner_resource_guidance: BTreeMap<String, crate::acquisition::ResourceGuidance>,
+    pub planner_source_times: BTreeMap<String, (i64, bool)>,
+    pub planner_sources: BTreeMap<String, Vec<crate::acquisition::Source>>,
+    pub profile: Profile,
+    pub plan: Plan,
+    pub recipes: BTreeMap<String, Recipe>,
+    pub mastery: crate::mastery::MasteryReport,
+    pub foundry_needs: BTreeMap<String, (String, u64)>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,17 +542,4 @@ mod tests {
         assert_eq!(r.missing["ore"], 9);
         assert_eq!(r.missing["part"], 1);
     }
-}
-
-#[derive(Clone, Debug)]
-pub struct ProfileView {
-    pub farm: crate::farm::Data,
-    pub planner_resource_guidance: BTreeMap<String, crate::acquisition::ResourceGuidance>,
-    pub planner_source_times: BTreeMap<String, (i64, bool)>,
-    pub planner_sources: BTreeMap<String, Vec<crate::acquisition::Source>>,
-    pub profile: Profile,
-    pub plan: Plan,
-    pub recipes: BTreeMap<String, Recipe>,
-    pub mastery: crate::mastery::MasteryReport,
-    pub foundry_needs: BTreeMap<String, (String, u64)>,
 }
