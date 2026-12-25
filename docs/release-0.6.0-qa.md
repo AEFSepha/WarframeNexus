@@ -1,0 +1,8 @@
+# Warframe Nexus 0.6.0 — release candidate QA, 25 December 2026
+
+- Source preview baseline 49b48a2, tested on native Windows at 1200×780. Formatting, strict Clippy and 257 workspace tests (debug; 3 intentionally ignored) passed, plus exact-art smoke for 20 cases. The new version metadata (0.6.0 workspace and six packages) passed scripts/check-version.py and strict Clippy on Rust 1.101.0.
+- Real online startup of the tested source preview: all five public sources and initial sections completed without failures. Separate offline startup on copied 0.5.0 fixture also completed; no real user profile was copied.
+- Source compatibility check used the verified preview EXE built from 49b48a2 before the 0.6.0 version stamp. After opening and closing an isolated copy of the previous release test database, hashes were unchanged for profile_state (1), user_items (7), inventory (6), goals (3), mastery_records (2), foundry_jobs (1), local_builds (2), library_favorites (2), library_recent (2), migration metadata (7), and preferences.json. SQLite quick_check and foreign_key_check passed. It verifies source compatibility, not a fully installed 0.6.0 upgrade.
+- The release workflow independently requires strict Clippy, release-mode workspace tests, a clean public catalogue, matching version/tag, installer and SHA256SUMS before publication. No prior tag/installer is overwritten. Local release-mode build and final binary checks are tracked separately.
+- Prior stable 0.5.0 executable: SHA256 210515F7A815285EF2259106CFB980F9256C79FC6743EE7229FE03F0DFA14F8C. Backup retained. SmartScreen/code signing deferred by user.
+- Real Warframe overlay/OCR and all DPI/display configurations still require dedicated validation; unknown game data is not fabricated.
