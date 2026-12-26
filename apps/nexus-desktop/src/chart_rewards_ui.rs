@@ -16,6 +16,7 @@ impl Nexus {
         &self,
         data: &ChartData,
         node: &ChartNode,
+        relics_only: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let t = THEMES[self.theme];
@@ -45,14 +46,12 @@ impl Nexus {
                         .map(|at| crate::i18n::text(&crate::live_ui::age(at)))
                         .unwrap_or_else(|| "—".into())
                 )));
-            let mut list = div()
-                .id("chart-mission-reward-scroll")
-                .max_h(px(360.))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col();
+            let mut list = div().id("chart-mission-reward-scroll").flex().flex_col();
             let mut last = None;
             for (i, row) in rows.iter().enumerate() {
+                if relics_only && !(row.is_relic && row.catalog_id.is_some()) {
+                    continue;
+                }
                 let source = &row.row;
                 let group = (&source.node.mode, &source.rotation, source.node.event);
                 if last != Some(group) {
@@ -86,20 +85,29 @@ impl Nexus {
                 };
                 let mut reward = div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .justify_between()
-                    .gap_2()
+                    .gap_1()
                     .py_2()
                     .border_t_1()
                     .border_color(rgba(t.border))
-                    .child(div().flex_1().min_w_0().child(name));
+                    .child(div().w_full().min_w_0().text_sm().child(name));
                 if let Some(id) = &row.catalog_id {
                     let id = id.clone();
+
                     let is_relic = row.is_relic;
                     reward = reward.child(
                         button(t, false)
                             .id(SharedString::from(format!("chart-drop-item-{i}")))
+                            .role(gpui::Role::Button)
                             .text_xs()
+                            .tab_index(0)
+                            .aria_label(if is_relic {
+                                choose("Открыть реликвию", "Open relic")
+                            } else {
+                                choose("Открыть предмет", "Open item")
+                            })
+                            .focus_visible(move |el| el.border_color(rgb(t.accent)))
                             .child(if is_relic {
                                 choose("Реликвия →", "Relic →")
                             } else {
@@ -116,7 +124,8 @@ impl Nexus {
                 }
                 reward = reward.child(
                     div()
-                        .w(px(90.))
+                        .flex_1()
+                        .min_w(px(60.))
                         .flex_shrink_0()
                         .text_right()
                         .text_color(rgb(t.accent))
@@ -149,7 +158,7 @@ impl Nexus {
             .iter()
             .filter(|r| r.listed_in_region(node.region))
             .collect();
-        if !regional.is_empty() {
+        if !relics_only && !regional.is_empty() {
             root=root.child(div().text_lg().child(choose("Ресурсы региона", "Regional resources")))
                 .child(div().text_xs().text_color(rgb(t.muted)).child(choose("Общее место добычи из описания предметов, не гарантия выпадения на этой миссии.","General acquisition region from item descriptions, not guaranteed drops on this mission.")));
             let mut chips = div().flex().flex_wrap().gap_2();

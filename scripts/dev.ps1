@@ -1,4 +1,4 @@
-param([ValidateSet('run', 'check', 'test', 'fmt', 'clippy', 'release')][string]$Action = 'run')
+param([ValidateSet('run', 'check', 'test', 'fmt', 'clippy', 'release', 'preview')][string]$Action = 'run')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $projectRoot
@@ -17,5 +17,11 @@ switch ($Action) {
     fmt { cargo fmt --all -- --check }
     clippy { cargo clippy --workspace --all-targets --locked }
     release { cargo build --release --locked }
+    # Never place the diagnostic preview in target/release, which the
+    # stable installer consumes. Build it with an explicit feature instead.
+    preview {
+        cargo build -p nexus-desktop --release --locked --features preview-startup-details --target-dir .local/preview-target
+        if ($LASTEXITCODE -eq 0) { Write-Output 'Preview: .local/preview-target/release/nexus-desktop.exe' }
+    }
 }
 exit $LASTEXITCODE

@@ -2,7 +2,7 @@
 //! Styled GPUI notifications are shown only while hidden; shell notifications are the quiet-state fallback.
 use crate::{
     Nexus,
-    design_ui::{button, panel},
+    design_ui::{accessible_button, button, panel},
     i18n::choose,
 };
 use gpui::{Context, Div, Window, div, prelude::*, rgb};
@@ -322,7 +322,7 @@ impl Nexus {
         let owner = cx.weak_entity();
         let theme = THEMES[self.theme];
         let font = self.preview_font_family();
-        let performance = self.performance;
+        let performance = crate::settings_ui::opaque_window(self.performance);
         let opening = cx.open_window(
             gpui::WindowOptions {
                 window_bounds: Some(gpui::WindowBounds::Windowed(bounds)),
@@ -482,7 +482,7 @@ impl Nexus {
                 "Режим на текущий сеанс. Закрытие окна скрывает Nexus в трее; двойной щелчок возвращает его. Чтобы завершить приложение, выбери «Выход» в меню значка. Игру можно закрыть, но Nexus должен работать.",
                 "Session-only mode. Closing hides Nexus in the tray; double-click to restore. Choose Quit from the tray menu to exit. You can close the game, but Nexus must keep running.",
             )))
-            .child(button(t, active).id("tray-toggle").child(if active {
+            .child(accessible_button(t, active, "tray-toggle", choose("Режим трея", "Tray mode")).child(if active {
                 choose("Выключить режим трея", "Disable tray mode")
             } else {
                 choose("Оставлять Nexus в трее", "Keep Nexus in tray")
@@ -490,24 +490,24 @@ impl Nexus {
         if active {
             card = card
                 .child(div().flex().gap_2().flex_wrap()
-                    .child(button(t, self.tray.styled).id("tray-style").child(choose("Уведомления в теме Nexus", "Nexus-themed popups"))
+                    .child(accessible_button(t, self.tray.styled, "tray-style", choose("Уведомления в теме Nexus", "Nexus-themed popups")).child(choose("Уведомления в теме Nexus", "Nexus-themed popups"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.tray.styled = !this.tray.styled;
                             if !this.tray.styled { this.cancel_tray_popup(cx); }
                             cx.notify();
                         })))
-                    .child(button(t, false).id("tray-preview").child(choose("Проверить уведомление", "Preview notification"))
+                    .child(accessible_button(t, false, "tray-preview", choose("Проверить уведомление", "Preview notification")).child(choose("Проверить уведомление", "Preview notification"))
                         .on_click(cx.listener(|this, _, _, cx| this.preview_tray_popup(cx)))))
                 .child(div().flex().gap_2().flex_wrap()
-                    .child(button(t, self.tray.craft).id("tray-craft").child(choose("Крафт готов", "Craft ready")).on_click(cx.listener(|this, _, _, cx| {
+                    .child(accessible_button(t, self.tray.craft, "tray-craft", choose("Крафт готов", "Craft ready")).child(choose("Крафт готов", "Craft ready")).on_click(cx.listener(|this, _, _, cx| {
                         this.tray.craft = !this.tray.craft;
                         cx.notify();
                     })))
-                    .child(button(t, self.tray.baro).id("tray-baro").child(choose("Прибытие Баро", "Baro arrives")).on_click(cx.listener(|this, _, _, cx| {
+                    .child(accessible_button(t, self.tray.baro, "tray-baro", choose("Прибытие Баро", "Baro arrives")).child(choose("Прибытие Баро", "Baro arrives")).on_click(cx.listener(|this, _, _, cx| {
                         this.tray.baro = !this.tray.baro;
                         cx.notify();
                     })))
-                    .child(button(t, self.tray.alerts).id("tray-alerts").child(choose("Оповещения мира", "World alerts")).on_click(cx.listener(|this, _, _, cx| {
+                    .child(accessible_button(t, self.tray.alerts, "tray-alerts", choose("Оповещения мира", "World alerts")).child(choose("Оповещения мира", "World alerts")).on_click(cx.listener(|this, _, _, cx| {
                         this.tray.alerts = !this.tray.alerts;
                         cx.notify();
                     }))))

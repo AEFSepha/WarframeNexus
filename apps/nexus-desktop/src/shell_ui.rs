@@ -1,14 +1,83 @@
 use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
 use crate::{
-    FocusSearch, GoBack, ICONS, NavigateBack, NavigateForward, Nexus, SECTIONS, ToggleFullscreen,
+    FocusSearch, GoBack, NavigateBack, NavigateForward, Nexus, SECTIONS, ToggleFullscreen,
 };
-use gpui::{Animation, AnimationExt, Context, Div, Window, div, img, prelude::*, px, rgb, rgba};
+use gpui::{Context, Div, Focusable, Window, div, img, prelude::*, px, rgb, rgba};
 use nexus_glass::THEMES;
 
 // Original monochrome Foundry mark: a diagonal hammer head with a short
 // strike spark above an anvil. GPUI tints the SVG mask like the Segoe icons.
 const FOUNDRY_ICON: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="none" stroke="white" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5 7.4 3.6l5.8 5.8-2.9 2.9zM8.9 5.1l5-4 2.3 2.3-5 4"/><path d="M2.6 15.3h18.8l-3.7 3.2H14l-1.5 1.7v1.1h3.2M2.6 15.3l3.5 3.2H9l1.5 1.7v1.1H7.3M7.3 21.3h8.4"/><path d="M14.4 12.7l1.1-1.2M16.5 13.6l1.6-.4"/></g></svg>"#;
+
+pub(crate) fn lucide_icon(name: &str, color: u32, size: f32) -> gpui::Svg {
+    let source: &'static [u8] = match name {
+        "house" => include_bytes!("../../../assets/icons/lucide/house.svg"),
+        "library-big" => include_bytes!("../../../assets/icons/lucide/library-big.svg"),
+        "star" => include_bytes!("../../../assets/icons/lucide/star.svg"),
+        "globe" => include_bytes!("../../../assets/icons/lucide/globe.svg"),
+        "shopping-bag" => include_bytes!("../../../assets/icons/lucide/shopping-bag.svg"),
+        "package" => include_bytes!("../../../assets/icons/lucide/package.svg"),
+        "calendar-days" => include_bytes!("../../../assets/icons/lucide/calendar-days.svg"),
+        "pencil" => include_bytes!("../../../assets/icons/lucide/pencil.svg"),
+        "wrench" => include_bytes!("../../../assets/icons/lucide/wrench.svg"),
+        "messages-square" => include_bytes!("../../../assets/icons/lucide/messages-square.svg"),
+        "settings" => include_bytes!("../../../assets/icons/lucide/settings.svg"),
+        "map" => include_bytes!("../../../assets/icons/lucide/map.svg"),
+        "menu" => include_bytes!("../../../assets/icons/lucide/menu.svg"),
+        "search" => include_bytes!("../../../assets/icons/lucide/search.svg"),
+        "x" => include_bytes!("../../../assets/icons/lucide/x.svg"),
+        "minus" => include_bytes!("../../../assets/icons/lucide/minus.svg"),
+        "maximize" => include_bytes!("../../../assets/icons/lucide/maximize.svg"),
+        "maximize-2" => include_bytes!("../../../assets/icons/lucide/maximize-2.svg"),
+        "minimize-2" => include_bytes!("../../../assets/icons/lucide/minimize-2.svg"),
+        "copy" => include_bytes!("../../../assets/icons/lucide/copy.svg"),
+        "chevron-up" => include_bytes!("../../../assets/icons/lucide/chevron-up.svg"),
+        "chevron-down" => include_bytes!("../../../assets/icons/lucide/chevron-down.svg"),
+        "arrow-right" => include_bytes!("../../../assets/icons/lucide/arrow-right.svg"),
+        "panel-left-close" => include_bytes!("../../../assets/icons/lucide/panel-left-close.svg"),
+        "panel-left-open" => include_bytes!("../../../assets/icons/lucide/panel-left-open.svg"),
+        "layout-grid" => include_bytes!("../../../assets/icons/lucide/layout-grid.svg"),
+        "list" => include_bytes!("../../../assets/icons/lucide/list.svg"),
+        "funnel" => include_bytes!("../../../assets/icons/lucide/funnel.svg"),
+        "arrow-left" => include_bytes!("../../../assets/icons/lucide/arrow-left.svg"),
+        "arrow-left-right" => include_bytes!("../../../assets/icons/lucide/arrow-left-right.svg"),
+        "external-link" => include_bytes!("../../../assets/icons/lucide/external-link.svg"),
+        "refresh-cw" => include_bytes!("../../../assets/icons/lucide/refresh-cw.svg"),
+        "filter" => include_bytes!("../../../assets/icons/lucide/funnel.svg"),
+        _ => include_bytes!("../../../assets/icons/lucide/arrow-right.svg"),
+    };
+    gpui::svg()
+        .data(source)
+        .size(px(size))
+        .flex_shrink_0()
+        .text_color(rgb(color))
+}
+pub(crate) fn nav_icon(index: usize, color: u32, size: f32) -> gpui::Svg {
+    if index == crate::FOUNDRY_SECTION {
+        return gpui::svg()
+            .data(FOUNDRY_ICON)
+            .size(px(size))
+            .text_color(rgb(color))
+            .flex_shrink_0();
+    }
+    let names = [
+        "house",
+        "library-big",
+        "star",
+        "globe",
+        "shopping-bag",
+        "package",
+        "calendar-days",
+        "pencil",
+        "wrench",
+        "messages-square",
+        "settings",
+        "wrench",
+        "map",
+    ];
+    lucide_icon(names.get(index).copied().unwrap_or("menu"), color, size)
+}
 
 impl Nexus {
     pub(crate) fn shell(
@@ -33,31 +102,19 @@ impl Nexus {
                 .items_center()
                 .gap_3()
                 .when(collapsed, |el| el.justify_center())
-                .child(if index == crate::FOUNDRY_SECTION {
-                    gpui::svg()
-                        .data(FOUNDRY_ICON)
-                        .size(px(20.))
-                        .flex_shrink_0()
-                        .text_color(rgb(if self.section == index {
-                            t.accent
-                        } else {
-                            t.muted
-                        }))
-                        .into_any_element()
-                } else {
-                    div()
-                        .font_family("Segoe MDL2 Assets")
-                        .w(px(20.))
-                        .flex_shrink_0()
-                        .text_size(px(18.))
-                        .text_color(rgb(if self.section == index {
-                            t.accent
-                        } else {
-                            t.muted
-                        }))
-                        .child(tr(ICONS[index]))
-                        .into_any_element()
-                })
+                .role(gpui::Role::Button)
+                .aria_label(crate::i18n::text(SECTIONS[index]))
+                .aria_selected(self.section == index)
+                .active(move |el| el.bg(rgba((t.accent << 8) | 0x2a)))
+                .child(nav_icon(
+                    index,
+                    if self.section == index {
+                        t.accent
+                    } else {
+                        t.muted
+                    },
+                    20.,
+                ))
                 .when(!collapsed, |el| {
                     el.child(
                         div()
@@ -75,14 +132,7 @@ impl Nexus {
                             })),
                     )
                 })
-                .tooltip(move |_, cx| cx.new(|_| NavTooltip(SECTIONS[index])).into())
-                .on_key_down(cx.listener(move |this, event: &gpui::KeyDownEvent, _, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                        this.close_quick_search(cx);
-                        this.navigate_sidebar(index, cx);
-                        cx.stop_propagation();
-                    }
-                }))
+                .tooltip(move |_, cx| cx.new(|_| ThemedTooltip(SECTIONS[index], t)).into())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.close_quick_search(cx);
                     this.navigate_sidebar(index, cx);
@@ -106,12 +156,19 @@ impl Nexus {
                     .items_center()
                     .gap_3()
                     .when(collapsed, |el| el.justify_center())
-                    .child(
-                        div()
-                            .font_family("Segoe MDL2 Assets")
-                            .text_size(px(18.))
-                            .child(tr("\u{e700}")),
-                    )
+                    .tab_index(0)
+                    .role(gpui::Role::Button)
+                    .aria_label(crate::i18n::choose("Меню", "Navigation menu"))
+                    .aria_expanded(!collapsed)
+                    .child(lucide_icon(
+                        if collapsed {
+                            "panel-left-open"
+                        } else {
+                            "panel-left-close"
+                        },
+                        t.muted,
+                        20.,
+                    ))
                     .when(!collapsed, |el| {
                         el.child(div().opacity(label_opacity).child(tr("Меню")))
                     })
@@ -166,55 +223,84 @@ impl Nexus {
                             .child(tr(SECTIONS[self.section])),
                     ),
             )
-            .when(
-                self.quick_search.is_none() && (self.core.full_page || self.comparison.open),
-                |el| {
-                    el.child(
-                        div()
-                            .w(px(if self.compact { 225. } else { 320. }))
-                            .min_w_0()
-                            .rounded(px(12.))
-                            .border_1()
-                            .border_color(rgba(t.border))
-                            .bg(rgba(t.surface))
-                            .child(tr(self.search.clone())),
-                    )
-                },
+            .child(
+                crate::design_ui::button(t, false)
+                    .id("open-quick-search")
+                    .role(gpui::Role::Button)
+                    .aria_keyshortcuts("Ctrl+K")
+                    .aria_label(crate::i18n::choose(
+                        "Глобальный поиск, Ctrl+K",
+                        "Global search, Ctrl+K",
+                    ))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .child(lucide_icon("search", t.muted, 18.))
+                    .when(!self.compact, |el| {
+                        el.child(div().text_xs().text_color(rgb(t.muted)).child("Ctrl+K"))
+                    })
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.open_quick_search(window, cx)),
+                    ),
             )
             .child(
                 crate::library_ui::library_control(t, false)
                     .id("minimize")
+                    .role(gpui::Role::Button)
+                    .tab_index(0)
                     .px_3()
-                    .child(crate::library_ui::library_icon("\u{e921}"))
+                    .aria_label(crate::i18n::choose("Свернуть", "Minimize"))
+                    .child(lucide_icon("minus", t.muted, 18.))
                     .on_click(|_, window, _| window.minimize_window()),
             )
             .child(
                 crate::library_ui::library_control(t, false)
                     .id("maximize")
+                    .role(gpui::Role::Button)
+                    .tab_index(0)
                     .px_3()
-                    .child(crate::library_ui::library_icon(if window.is_maximized() {
-                        "\u{e923}"
-                    } else {
-                        "\u{e922}"
-                    }))
+                    .aria_label(crate::i18n::choose(
+                        "Развернуть или восстановить",
+                        "Maximize or restore",
+                    ))
+                    .child(lucide_icon(
+                        if window.is_maximized() {
+                            "copy"
+                        } else {
+                            "maximize"
+                        },
+                        t.muted,
+                        18.,
+                    ))
                     .on_click(|_, window, _| toggle_maximize(window)),
             )
             .child(
                 crate::library_ui::library_control(t, false)
                     .id("fullscreen")
+                    .role(gpui::Role::Button)
+                    .tab_index(0)
                     .px_3()
-                    .child(crate::library_ui::library_icon(if window.is_fullscreen() {
-                        "\u{e73f}"
-                    } else {
-                        "\u{e740}"
-                    }))
+                    .aria_label(crate::i18n::choose("Полный экран", "Fullscreen"))
+                    .child(lucide_icon(
+                        if window.is_fullscreen() {
+                            "minimize-2"
+                        } else {
+                            "maximize-2"
+                        },
+                        t.muted,
+                        18.,
+                    ))
                     .on_click(|_, window, _| window.toggle_fullscreen()),
             )
             .child(
                 crate::library_ui::library_control(t, false)
                     .id("close")
+                    .role(gpui::Role::Button)
+                    .tab_index(0)
                     .px_3()
-                    .child(crate::library_ui::library_icon("\u{e8bb}"))
+                    .aria_label(crate::i18n::choose("Закрыть", "Close"))
+                    .child(lucide_icon("x", t.muted, 18.))
                     .on_click(cx.listener(|this, _, window, cx| this.close_or_tray(window, cx))),
             );
         let workspace = div()
@@ -225,81 +311,6 @@ impl Nexus {
             .flex_col()
             .gap_3()
             .child(header)
-            .when(self.quick_search.is_some(), |el| {
-                let mut results = panel(t)
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .child(tr(crate::i18n::choose("Быстрый поиск", "Quick search")))
-                            .child(
-                                button(t, false)
-                                    .id("close-quick-search")
-                                    .child("×")
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.close_quick_search(cx)),
-                                    ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .rounded(px(8.))
-                            .border_1()
-                            .border_color(rgba(t.border))
-                            .bg(rgba(t.surface))
-                            .child(tr(self.search.clone())),
-                    );
-                if self.core.searching {
-                    results = results.child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(t.muted))
-                            .child(tr(crate::i18n::choose("Поиск…", "Searching…"))),
-                    );
-                } else if self.core.query.trim().is_empty() {
-                    results = results.child(div().text_sm().text_color(rgb(t.muted)).child(tr(
-                        crate::i18n::choose("Введите название предмета", "Enter an item name"),
-                    )));
-                } else if self.core.items.is_empty() {
-                    results = results.child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(t.muted))
-                            .child(tr(crate::i18n::choose("Ничего не найдено", "No results"))),
-                    );
-                } else {
-                    results = results.child(
-                        div().flex().flex_col().gap_1().children(
-                            self.core
-                                .items
-                                .iter()
-                                .take(5)
-                                .enumerate()
-                                .map(|(index, item)| {
-                                    let item_id = item.id.clone();
-                                    button(t, false)
-                                        .id(("quick-search-result", index))
-                                        .justify_start()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .child(tr(crate::core_ui::name(item).to_owned())),
-                                        )
-                                        .child(crate::library_ui::library_icon("\u{e72a}"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.close_quick_search(cx);
-                                            this.navigate(1, cx);
-                                            this.open_full_item(item_id.clone(), cx);
-                                        }))
-                                }),
-                        ),
-                    );
-                }
-                el.child(results)
-            })
             .when(
                 self.section != 10 && self.updates.available.is_some(),
                 |el| {
@@ -324,18 +335,22 @@ impl Nexus {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .overflow_y_scroll()
+                    .when(
+                        (self.section == 8 && self.editor.active
+                            || matches!(self.section, 1 | 2 | 4 | crate::STAR_CHART_SECTION)
+                                && !self.core.full_page)
+                            && !self.comparison.open,
+                        |el| el.overflow_hidden(),
+                    )
+                    .when(
+                        !((self.section == 8 && self.editor.active
+                            || matches!(self.section, 1 | 2 | 4 | crate::STAR_CHART_SECTION)
+                                && !self.core.full_page)
+                            && !self.comparison.open),
+                        |el| el.overflow_y_scroll(),
+                    )
                     .overflow_x_hidden()
-                    .child(tr(content.with_animation(
-                        ("section-enter", self.transition),
-                        Animation::new(std::time::Duration::from_millis(if self.performance {
-                            1
-                        } else {
-                            220
-                        }))
-                        .with_easing(gpui::ease_out_quint()),
-                        |el, delta| el.opacity(delta),
-                    ))),
+                    .child(tr(content)),
             )
             .child(
                 div()
@@ -350,14 +365,21 @@ impl Nexus {
                             .flex_1()
                             .text_xs()
                             .text_color(rgb(t.muted))
-                            .child(tr(if self.compact {
-                                format!("Nexus · {} предметов · Ctrl+K", self.core.stats.count)
+                            .child(if self.compact {
+                                format!(
+                                    "Nexus · {} {} · Ctrl+K",
+                                    self.core.stats.count,
+                                    crate::i18n::choose("предметов", "items")
+                                )
                             } else {
                                 format!(
-                                    "Nexus · {} предметов · Ctrl+K — поиск · F11 — полный экран",
-                                    self.core.stats.count
+                                    "Nexus · {} {} · Ctrl+K — {} · F11 — {}",
+                                    self.core.stats.count,
+                                    crate::i18n::choose("предметов", "items"),
+                                    crate::i18n::choose("поиск", "search"),
+                                    crate::i18n::choose("полный экран", "fullscreen")
                                 )
-                            })),
+                            }),
                     )
                     .when(
                         self.section != 0
@@ -374,10 +396,11 @@ impl Nexus {
                                     .text_xs()
                                     .tab_index(0)
                                     .focus_visible(move |el| el.border_color(rgb(t.accent)))
-                                    .child(tr(format!(
-                                        "Кузница: готово {} →",
+                                    .child(format!(
+                                        "{} {} →",
+                                        crate::i18n::choose("Кузница: готово", "Foundry: ready"),
                                         self.foundry_ready()
-                                    )))
+                                    ))
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.open_ready_foundry(cx)),
                                     ),
@@ -387,11 +410,30 @@ impl Nexus {
             );
         div()
             .id("nexus-root")
+            .role(gpui::Role::Main)
+            .aria_label("Warframe Nexus")
             .key_context("Nexus")
             .track_focus(&self.root_focus)
-            .on_key_down(|event, window, cx| {
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let m = event.keystroke.modifiers;
-                if event.keystroke.key == "tab" && !m.control && !m.alt && !m.platform {
+                if this.quick_search.is_some()
+                    && !m.control
+                    && !m.alt
+                    && !m.platform
+                    && matches!(event.keystroke.key.as_str(), "up" | "down" | "tab")
+                {
+                    let delta = if event.keystroke.key == "up"
+                        || (event.keystroke.key == "tab" && m.shift)
+                    {
+                        -1
+                    } else {
+                        1
+                    };
+                    this.quick_search_step(delta, cx);
+                    window.focus(&this.quick_search_input.focus_handle(cx), cx);
+                    cx.stop_propagation();
+                    window.prevent_default();
+                } else if event.keystroke.key == "tab" && !m.control && !m.alt && !m.platform {
                     if m.shift {
                         window.focus_prev(cx);
                     } else {
@@ -400,11 +442,13 @@ impl Nexus {
                     cx.stop_propagation();
                     window.prevent_default();
                 }
-            })
+            }))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, _, window, cx| {
-                    window.focus(&this.root_focus, cx);
+                    if this.quick_search.is_none() && window.focused(cx).is_none() {
+                        window.focus(&this.root_focus, cx);
+                    }
                 }),
             )
             .on_mouse_down(
@@ -421,8 +465,20 @@ impl Nexus {
                     cx.stop_propagation();
                 }),
             )
-            .on_action(cx.listener(|this, _: &NavigateBack, _, cx| this.navigation_back(cx)))
-            .on_action(cx.listener(|this, _: &NavigateForward, _, cx| this.navigation_forward(cx)))
+            .on_action(cx.listener(|this, _: &NavigateBack, _, cx| {
+                if this.quick_search.is_some() {
+                    this.close_quick_search(cx)
+                } else {
+                    this.navigation_back(cx)
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NavigateForward, _, cx| {
+                if this.quick_search.is_some() {
+                    this.close_quick_search(cx)
+                } else {
+                    this.navigation_forward(cx)
+                }
+            }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.open_quick_search(window, cx);
             }))
@@ -442,6 +498,7 @@ impl Nexus {
                     this.build_back(cx);
                 }
             }))
+            .relative()
             .size_full()
             .flex()
             .gap_3()
@@ -452,30 +509,34 @@ impl Nexus {
             .text_color(rgb(t.foreground))
             .bg(rgba(
                 (t.background << 8)
-                    | if self.performance {
+                    | if crate::settings_ui::opaque_window(self.performance) {
                         0xff
                     } else {
-                        u32::from(t.backdrop_alpha)
+                        u32::from(crate::design_ui::readable_backdrop_alpha(t))
                     },
             ))
             .child(sidebar)
             .child(workspace)
+            .when(self.quick_search.is_some(), |root| {
+                root.child(self.quick_search_overlay(window, cx))
+            })
     }
 }
 
-pub(crate) struct NavTooltip(pub(crate) &'static str);
-impl gpui::Render for NavTooltip {
+pub(crate) struct ThemedTooltip(pub(crate) &'static str, pub(crate) nexus_glass::Theme);
+impl gpui::Render for ThemedTooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
         div()
             .p_2()
             .rounded_md()
-            .bg(rgb(0x202832))
-            .text_color(rgb(0xf0f2f4))
+            .bg(rgb(self.1.surface >> 8))
+            .text_color(rgb(self.1.foreground))
+            .border_1()
+            .border_color(rgba(self.1.border))
             .text_sm()
             .child(tr(self.0))
     }
 }
-
 // GPUI 0.3 on Windows only maximizes in zoom_window; restore via Win32.
 pub(crate) fn toggle_maximize(window: &Window) {
     #[cfg(windows)]

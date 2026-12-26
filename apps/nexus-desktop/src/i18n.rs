@@ -91,22 +91,152 @@ struct Template {
     opaque: bool,
 }
 
-fn item_names() -> &'static RwLock<HashMap<String, String>> {
-    static NAMES: OnceLock<RwLock<HashMap<String, String>>> = OnceLock::new();
+#[derive(Default)]
+struct ItemNames {
+    exact: HashMap<String, (String, String)>,
+    unique_ru: HashMap<String, String>,
+}
+
+fn item_names() -> &'static RwLock<ItemNames> {
+    static NAMES: OnceLock<RwLock<ItemNames>> = OnceLock::new();
     NAMES.get_or_init(RwLock::default)
 }
-pub(crate) fn set_item_names(names: Vec<(String, String)>) {
-    if let Ok(mut map) = item_names().write() {
-        map.clear();
-        for (ru, en) in names {
-            map.insert(ru.to_uppercase(), en.to_uppercase());
-            map.insert(ru, en);
+
+fn names_from_catalog(names: Vec<(String, String, String)>) -> ItemNames {
+    let mut exact = HashMap::with_capacity(names.len());
+    let mut unique: HashMap<String, Option<String>> = HashMap::new();
+    for (id, ru, en) in names {
+        if !ru.is_empty() && !en.is_empty() {
+            let upper = ru.to_uppercase();
+            let variants = [(ru.clone(), en.clone()), (upper.clone(), en.to_uppercase())];
+            for (name, value) in variants.into_iter().take(if upper == ru { 1 } else { 2 }) {
+                unique
+                    .entry(name)
+                    .and_modify(|previous| {
+                        if previous.as_deref() != Some(value.as_str()) {
+                            *previous = None;
+                        }
+                    })
+                    .or_insert(Some(value));
+            }
         }
+        exact.insert(id, (ru, en));
+    }
+    ItemNames {
+        exact,
+        unique_ru: unique
+            .into_iter()
+            .filter_map(|(name, value)| Some((name, value?)))
+            .collect(),
+    }
+}
+
+pub(crate) fn set_item_names(names: Vec<(String, String, String)>) {
+    if let Ok(mut map) = item_names().write() {
+        *map = names_from_catalog(names);
         NAMES_EPOCH.fetch_add(1, Ordering::Relaxed);
     }
 }
 fn item_name(value: &str) -> Option<String> {
-    item_names().read().ok()?.get(value).cloned()
+    item_names().read().ok()?.unique_ru.get(value).cloned()
+}
+
+fn exact_label(names: &ItemNames, id: &str, fallback: &str, english: bool) -> String {
+    let Some((ru, en)) = names.exact.get(id) else {
+        return fallback.to_owned();
+    };
+    if !english && !ru.is_empty() {
+        ru.clone()
+    } else if !en.is_empty() {
+        en.clone()
+    } else if !ru.is_empty() {
+        ru.clone()
+    } else {
+        fallback.to_owned()
+    }
+}
+
+/// Resolve a displayed item by its exact active catalogue ID. No textual or fuzzy
+/// guess if the ID is unknown (e.g. an archived/imported item not in the catalogue).
+pub(crate) fn item_label(id: &str, fallback: &str) -> String {
+    item_names().read().ok().map_or_else(
+        || fallback.to_owned(),
+        |names| exact_label(&names, id, fallback, is_english()),
+    )
+}
+
+/// Exact catalogue names, independent of the current UI language.
+pub(crate) fn item_labels(id: &str) -> Option<(String, String)> {
+    item_names().read().ok()?.exact.get(id).cloned()
+}
+
+fn formatted_datetime(value: time::OffsetDateTime, english: bool) -> String {
+    let offset = value.offset().whole_seconds();
+    let offset_magnitude = offset.unsigned_abs();
+    let zone = if offset == 0 {
+        "UTC".to_owned()
+    } else {
+        format!(
+            "UTC{}{:02}:{:02}",
+            if offset < 0 { '-' } else { '+' },
+            offset_magnitude / 3600,
+            offset_magnitude / 60 % 60
+        )
+    };
+    let year = value.year();
+    let month = u8::from(value.month());
+    let day = value.day();
+    let hour = value.hour();
+    let minute = value.minute();
+    if english {
+        format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02} ({zone})")
+    } else {
+        format!("{day:02}.{month:02}.{year:04} {hour:02}:{minute:02} ({zone})")
+    }
+}
+
+/// Local calendar date/time, including a numeric timezone. UTC is used explicitly
+/// when the operating system cannot provide a local offset for this instant.
+pub(crate) fn local_datetime(epoch_secs: i64) -> String {
+    let Ok(utc) = time::OffsetDateTime::from_unix_timestamp(epoch_secs) else {
+        return "—".into();
+    };
+    let local = time::UtcOffset::local_offset_at(utc)
+        .ok()
+        .and_then(|offset| utc.checked_to_offset(offset))
+        .unwrap_or(utc);
+    formatted_datetime(local, is_english())
+}
+
+fn formatted_duration(seconds: u64, english: bool) -> String {
+    let labels = if english {
+        ["d", "h", "min", "s"]
+    } else {
+        ["дн.", "ч", "мин", "с"]
+    };
+    let mut parts = Vec::with_capacity(4);
+    for (value, label) in [
+        seconds / 86400,
+        seconds / 3600 % 24,
+        seconds / 60 % 60,
+        seconds % 60,
+    ]
+    .into_iter()
+    .zip(labels)
+    {
+        if value > 0 {
+            parts.push(format!("{value} {label}"));
+        }
+    }
+    if parts.is_empty() {
+        format!("0 {}", labels[3])
+    } else {
+        parts.join(" ")
+    }
+}
+
+pub(crate) fn duration_seconds(seconds: u64) -> String {
+    formatted_duration(seconds, is_english())
 }
 
 /// Static application labels inside formatted sentences can be translated before formatting.
@@ -320,6 +450,74 @@ mod tests {
         for tag in ["en-US", "de-DE", "", "C"] {
             assert!(language_tag_is_english(tag));
         }
+    }
+    #[test]
+    fn exact_catalog_labels_distinguish_duplicates_and_preserve_unknown() {
+        let names = names_from_catalog(vec![
+            ("a".into(), "Общее имя".into(), "First".into()),
+            ("b".into(), "Общее имя".into(), "Second".into()),
+            ("c".into(), "".into(), "Untranslated".into()),
+        ]);
+        assert_eq!(exact_label(&names, "a", "fallback", true), "First");
+        assert_eq!(exact_label(&names, "b", "fallback", true), "Second");
+        assert_eq!(exact_label(&names, "b", "fallback", false), "Общее имя");
+        assert_eq!(exact_label(&names, "c", "fallback", false), "Untranslated");
+        assert_eq!(
+            exact_label(&names, "unknown", "external text", false),
+            "external text"
+        );
+        assert!(!names.unique_ru.contains_key("Общее имя"));
+        assert!(!names.unique_ru.contains_key("ОБЩЕЕ ИМЯ"));
+    }
+    #[test]
+    fn local_datetime_formats_the_actual_offset_and_unambiguous_fallback() {
+        let utc = time::OffsetDateTime::UNIX_EPOCH;
+        let local = utc.to_offset(time::UtcOffset::from_hms(-5, -30, 0).unwrap());
+        assert_eq!(
+            formatted_datetime(local, false),
+            "31.12.1969 18:30 (UTC-05:30)"
+        );
+        assert_eq!(formatted_datetime(utc, true), "1970-01-01 00:00 (UTC)");
+    }
+    #[test]
+    fn durations_use_days_without_losing_remaining_units() {
+        assert_eq!(formatted_duration(259200, false), "3 дн.");
+        assert_eq!(formatted_duration(90061, true), "1 d 1 h 1 min 1 s");
+        assert_eq!(formatted_duration(0, false), "0 с");
+    }
+    #[test]
+    fn audited_interface_labels_translate() {
+        for (ru, en) in [
+            ("Сетка", "Grid"),
+            ("Список", "List"),
+            ("Категории", "Categories"),
+            ("Сравнить", "Compare"),
+            ("Назад", "Back"),
+            ("Подготавливаем разделы…", "Preparing sections…"),
+            (
+                "Подготавливаем разделы из полученных снимков и локальной базы",
+                "Preparing sections from received snapshots and the local database",
+            ),
+            ("Новости", "News"),
+            ("Фасс", "Fass"),
+            ("Как получить Нова Прайм?", "How to get Nova Prime?"),
+            ("Неполный расчёт эффектов", "Incomplete effect calculation"),
+            ("Кузница: готово 3 →", "Foundry: 3 ready →"),
+            (
+                "Nexus · 10755 предметов · Ctrl+K",
+                "Nexus · 10755 items · Ctrl+K",
+            ),
+            ("12 ордеров", "12 orders"),
+            ("за 1 шт.", "per item"),
+            ("есть гайд", "guide available"),
+            ("Предложения Market", "Market offers"),
+        ] {
+            assert_eq!(translate(ru, 0), en, "{ru}");
+        }
+        assert_eq!(
+            translate("Форм: 0 · голосов: 0 · просмотров: 23 · есть гайд", 0),
+            "Forma: 0 · votes: 0 · views: 23 · guide available"
+        );
     }
     #[test]
     fn catalog_templates_preserve_values_and_field_counts() {

@@ -420,7 +420,7 @@ impl Nexus {
                 .child(details),
         );
         root.child(div().text_xs().text_color(rgb(t.muted)).child(choose(
-            "Выборы эволюций · справочник Arsenyx (EN). Вариантные значения берутся из источника, если доступны; эволюции не входят в расчёт характеристик Nexus. Это не состояние разблокировки в игре.",
-            "Evolution choices · Arsenyx reference (EN). Effects match the exact equipment variant where provided and are not included in Nexus stat calculations. This is not in-game unlock status.")))
+            "Эволюции · справочник Arsenyx (EN). Подтверждённые постоянные бонусы учитываются в характеристиках. Условные, особые эффекты и неподдержанные альтернативные формы требуют отдельного расчёта. Это не статус разблокировки в игре.",
+            "Evolution choices · Arsenyx reference (EN). Verified permanent bonuses affect stats. Special, conditional and unsupported alternate-form effects require separate calculation. Not in-game unlock status.")))
     }
 }

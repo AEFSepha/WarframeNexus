@@ -28,6 +28,10 @@ pub struct MasteryItem {
     pub required_mr: u32,
     pub recipe: bool,
     pub active: bool,
+    pub prime: bool,
+    pub vaulted: Option<bool>,
+    pub prime_part_ids: Vec<String>,
+    pub prime_mission: crate::prime_vault::MissionEvidence,
 }
 impl MasteryItem {
     pub fn from_catalog(item: &CatalogItem, active: bool) -> Result<Option<Self>, String> {
@@ -95,6 +99,17 @@ impl MasteryItem {
                 .as_array()
                 .is_some_and(|c| !c.is_empty()),
             active,
+            prime: crate::prime_vault::is_prime_equipment(item),
+            vaulted: item.data["vaulted"].as_bool(),
+            prime_part_ids: item.data["components"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|row| row["uniqueName"].as_str())
+                .filter(|id| id.starts_with("/Lotus/Types/Recipes/"))
+                .map(str::to_owned)
+                .collect(),
+            prime_mission: Default::default(),
         }))
     }
 }
@@ -122,6 +137,7 @@ pub struct MasteryReport {
     pub earned: u64,
     pub maximum: u64,
     pub owned_remaining: u64,
+    pub prime_relic_names: BTreeMap<String, String>,
     pub warnings: Vec<String>,
 }
 /// Rank 31 means Legendary 1. This is a threshold calculation, not test availability.

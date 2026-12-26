@@ -329,6 +329,61 @@ mod tests {
         // Test artefacts remain in the unique OS temp directory until OS cleanup.
         Ok(())
     }
+    #[tokio::test]
+    async fn legacy_profile_merge_does_not_restore_or_modify_local_builds() -> Result<()> {
+        use nexus_domain::{
+            catalog::CatalogItem,
+            editor::{self, Draft},
+        };
+        let folder = output_path(&std::env::temp_dir(), "nexus-backup-scope-test", "dir")?;
+        std::fs::create_dir(&folder)?;
+        let db = Database::open(&folder.join("nexus.sqlite3")).await?;
+        let original = profile();
+        db.change_profile(0, ProfileChange::Import(original.clone()))
+            .await?;
+        let item = CatalogItem {
+            id: "frame".into(),
+            name: "Frame".into(),
+            name_ru: String::new(),
+            category: "Warframes".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: serde_json::json!({}),
+        };
+        let draft = Draft {
+            id: "backup-scope-build".into(),
+            revision: 0,
+            title: "Local build".into(),
+            category: "warframes".into(),
+            configs: vec![editor::new_config(&item)],
+            item,
+            rules: editor::RULES.into(),
+        };
+        let initial = db.save_build(&draft, 1).await?;
+        let path = folder.join("profile.json");
+        write_new(&path, &serde_json::to_vec(&db.profile().await?)?)?;
+        let encoded = std::fs::read_to_string(&path)?;
+        assert!(!encoded.contains("backup-scope-build"));
+        let preview = prepare(&db, &path).await?;
+        let mut changed = initial;
+        changed.title = "Edited after snapshot".into();
+        let latest = db.save_build(&changed, 2).await?;
+        let (_, prior) = apply(&db, &folder, preview).await?;
+        assert!(!std::fs::read_to_string(prior)?.contains("backup-scope-build"));
+        let builds = db.local_builds().await?;
+        assert_eq!(builds.len(), 1);
+        assert_eq!(
+            (
+                builds[0].id.as_str(),
+                builds[0].title.as_str(),
+                builds[0].revision
+            ),
+            (latest.id.as_str(), latest.title.as_str(), latest.revision)
+        );
+        assert_eq!(builds[0].configs, latest.configs);
+        Ok(())
+    }
+
     #[test]
     fn preview_includes_mastery_settings_and_records() {
         let base = profile();

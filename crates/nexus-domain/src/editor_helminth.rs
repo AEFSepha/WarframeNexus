@@ -477,10 +477,10 @@ mod tests {
         c["shards"] = json!([shield, strength]);
         fx::equip_arcane(&i, &mut c, 0, item("Arcane Battery").data, false).unwrap();
         close(stat(&i, &c, "Щиты"), 0.);
-        close(stat(&i, &c, "Броня"), 809.25);
-        close(stat(&i, &c, "Энергия"), 342.775);
+        close(stat(&i, &c, "Броня"), 924.25);
+        close(stat(&i, &c, "Энергия"), 427.275);
         c["helminth"]["active"] = false.into();
-        close(stat(&i, &c, "Щиты"), 495.);
+        close(stat(&i, &c, "Щиты"), 595.);
         close(stat(&i, &c, "Броня"), 240.);
     }
     #[test]
@@ -601,7 +601,7 @@ mod tests {
             upgrades::shard("crimson", "duration")
         ]);
         close(stat(&i, &c, "Регенерация здоровья"), 50.);
-        close(stat(&i, &c, "Здоровье"), 270.);
+        close(stat(&i, &c, "Здоровье"), 370.);
         close(stat(&i, &c, "Voracious Metastasis · всего лечения"), 550.);
         close(stat(&i, &c, "Гельминт · длительность эффекта"), 11.);
     }

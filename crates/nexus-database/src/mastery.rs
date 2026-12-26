@@ -17,9 +17,139 @@ impl Database {
                 _ => {}
             }
         }
+        let mut relic_names = std::collections::BTreeMap::new();
+        match self
+            .prime_mission_evidence(&mut items, &mut relic_names)
+            .await
+        {
+            Ok(()) => {}
+            Err(e) => warnings.push(format!("Prime availability: {e}")),
+        }
         let mut result = report(profile, items);
+        result.prime_relic_names = relic_names;
         result.warnings.extend(warnings);
         Ok(result)
+    }
+    /// Join the cached DE acquisition index with exact catalogue relic identities.
+    /// A duplicate relic display name is not an identity: ambiguous matches are
+    /// deliberately omitted. The only counted mission rows are positive reward
+    /// rolls, excluding event-only tables. No data migration is needed.
+    async fn prime_mission_evidence(
+        &self,
+        items: &mut [MasteryItem],
+        relic_names: &mut std::collections::BTreeMap<String, String>,
+    ) -> Result<()> {
+        use nexus_domain::acquisition::{CACHE_KEY, key, relic_aliases};
+        use std::collections::{BTreeMap, BTreeSet};
+        fn family(id: &str) -> &str {
+            ["Bronze", "Silver", "Gold", "Platinum"]
+                .into_iter()
+                .find_map(|s| id.strip_suffix(s))
+                .unwrap_or(id)
+        }
+        let rows = sqlx::query("SELECT id,name FROM items WHERE active=1 AND category='Relics'")
+            .fetch_all(&self.pool)
+            .await?;
+        let mut aliases = BTreeMap::<String, BTreeSet<String>>::new();
+        for row in rows {
+            let id: String = row.get("id");
+            let name: String = row.get("name");
+            if name.ends_with(" Intact") {
+                relic_names.insert(id.clone(), name.clone());
+            }
+            if let Some((exact, _)) = relic_aliases(&name) {
+                aliases
+                    .entry(key(&exact))
+                    .or_default()
+                    .insert(family(&id).to_owned());
+            }
+        }
+        let Some(at) =
+            sqlx::query_scalar::<_, i64>("SELECT fetched_at FROM http_cache WHERE key=?")
+                .bind(CACHE_KEY)
+                .fetch_optional(&self.pool)
+                .await?
+        else {
+            return Ok(());
+        };
+        let keys = sqlx::query_scalar::<_, String>(
+            "SELECT k.key FROM http_cache h, json_each(h.data) k WHERE h.key=? AND k.key GLOB '* relic*' AND EXISTS (SELECT 1 FROM json_each(k.value) s WHERE json_extract(s.value,'$.scope')='reward_roll' AND CAST(json_extract(s.value,'$.chance') AS REAL)>0 AND instr(json_extract(s.value,'$.location'),' · событие')=0 AND instr(lower(json_extract(s.value,'$.location')),' · event')=0)",
+        ).bind(CACHE_KEY).fetch_all(&self.pool).await?;
+        let available: BTreeSet<_> = keys
+            .iter()
+            .filter_map(|k| aliases.get(k))
+            .filter(|ids| ids.len() == 1)
+            .flat_map(|ids| ids.iter().cloned())
+            .collect();
+        if available.is_empty() {
+            return Ok(());
+        }
+        // Resolve actual reward IDs, not stale catalogue vaulted flags or
+        // display-name-only component matches. New component drops may omit
+        // uniqueName; only an unambiguous exact relic label AND an exact
+        // parent-qualified reward ID/name can corroborate that blueprint.
+        let rows = sqlx::query(
+            "SELECT i.id,json_extract(j.value,'$.item.uniqueName') AS reward,json_extract(j.value,'$.item.name') AS name FROM items i,json_each(i.data,'$.rewards') j WHERE i.active=1 AND i.category='Relics' AND i.name LIKE '% Intact' AND json_type(j.value,'$.item.uniqueName')='text' AND json_type(j.value,'$.item.name')='text'",
+        ).fetch_all(&self.pool).await?;
+        let mut components = BTreeSet::new();
+        let mut rewards = BTreeMap::<String, BTreeSet<(String, String)>>::new();
+        for row in rows {
+            let id: String = row.get("id");
+            let root = family(&id);
+            if available.contains(root) {
+                let reward: String = row.get("reward");
+                let name: String = row.get("name");
+                components.insert(reward.clone());
+                rewards
+                    .entry(root.to_owned())
+                    .or_default()
+                    .insert((reward, name));
+            }
+        }
+        let rows = sqlx::query(
+            "SELECT DISTINCT i.id,json_extract(j.value,'$.uniqueName') AS relic,json_extract(j.value,'$.location') AS location,json_extract(j.value,'$.type') AS reward FROM items i,json_each(i.data,'$.drops') j WHERE i.active=1 AND i.category='Components' AND i.id LIKE '%Component' AND json_type(j.value,'$.type')='text'",
+        ).fetch_all(&self.pool).await?;
+        for row in rows {
+            let id: String = row.get("id");
+            let Some(prefix) = id.strip_suffix("Component") else {
+                continue;
+            };
+            let relic: Option<String> = row.get("relic");
+            let location: Option<String> = row.get("location");
+            let name: String = row.get("reward");
+            let root = relic
+                .as_deref()
+                .filter(|s| s.starts_with("/Lotus/Types/Game/Projections/"))
+                .map(family)
+                .or_else(|| {
+                    location
+                        .as_deref()
+                        .and_then(|s| aliases.get(&key(s)))
+                        .filter(|ids| ids.len() == 1)
+                        .and_then(|ids| ids.iter().next().map(String::as_str))
+                });
+            let Some(root) = root else { continue };
+            let bp = format!("{prefix}Blueprint");
+            if rewards
+                .get(root)
+                .is_some_and(|rows| rows.contains(&(bp, name)))
+            {
+                components.insert(id);
+            }
+        }
+        for item in items.iter_mut().filter(|i| i.prime && i.active) {
+            let parts: BTreeSet<_> = item.prime_part_ids.iter().collect();
+            let found = parts
+                .iter()
+                .filter(|id| components.contains(id.as_str()))
+                .count();
+            item.prime_mission = nexus_domain::prime_vault::MissionEvidence {
+                found,
+                total: parts.len(),
+                snapshot_at: Some(at),
+            };
+        }
+        Ok(())
     }
 }
 
@@ -31,6 +161,91 @@ mod tests {
         mastery::{MasteryData, MasteryRecord},
         profile::{Identity, Owned},
     };
+    #[tokio::test]
+    async fn prime_mission_evidence_uses_exact_reward_and_unique_relic_label() -> Result<()> {
+        use nexus_domain::{acquisition::CACHE_KEY, live::Snapshot};
+        use serde_json::json;
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        fn item(id: &str, name: &str, category: &str, data: serde_json::Value) -> CatalogItem {
+            CatalogItem {
+                id: id.into(),
+                name: name.into(),
+                name_ru: String::new(),
+                category: category.into(),
+                description: String::new(),
+                description_ru: String::new(),
+                data,
+            }
+        }
+        let part = "/Lotus/Types/Recipes/WarframeRecipes/TestPrimeHelmetComponent";
+        let bp = "/Lotus/Types/Recipes/WarframeRecipes/TestPrimeHelmetBlueprint";
+        let item_id = "/Lotus/Powersuits/Test/TestPrime";
+        let relic = "/Lotus/Types/Game/Projections/T1VoidProjectionTestBronze";
+        let source_key = "lith t1 relic";
+        let mut catalog = vec![
+            item(
+                item_id,
+                "Test Prime",
+                "Warframes",
+                json!({"isPrime":true,"masterable":true,"components":[{"uniqueName":part}],"vaulted":true}),
+            ),
+            item(
+                part,
+                "Neuroptics",
+                "Components",
+                json!({"drops":[{"location":"Lith T1 Relic","type":"Test Prime Neuroptics Blueprint","uniqueName":""}]}),
+            ),
+            item(
+                relic,
+                "Lith T1 Intact",
+                "Relics",
+                json!({"rewards":[{"item":{"uniqueName":bp,"name":"Test Prime Neuroptics Blueprint"}}]}),
+            ),
+        ];
+        db.replace_catalog(&catalog, 1).await?;
+        db.cache(CACHE_KEY,&Snapshot{fetched_at:42,data:json!({(source_key):[{"scope":"reward_roll","chance":10.0,"location":"Earth/Test (Capture)"}]})}).await?;
+        let result = db.mastery_report(&Profile::default()).await?;
+        assert_eq!(
+            result.prime_relic_names.get(relic).map(String::as_str),
+            Some("Lith T1 Intact")
+        );
+        assert_eq!(
+            result.entries[0].item.prime_mission,
+            nexus_domain::prime_vault::MissionEvidence {
+                found: 1,
+                total: 1,
+                snapshot_at: Some(42)
+            }
+        );
+        // Same label, different exact relic family: never attribute a drop.
+        catalog.push(item(
+            "/Lotus/Types/Game/Projections/T1VoidProjectionOtherBronze",
+            "Lith T1 Intact",
+            "Relics",
+            json!({}),
+        ));
+        db.replace_catalog(&catalog, 2).await?;
+        let result = db.mastery_report(&Profile::default()).await?;
+        assert_eq!(result.entries[0].item.prime_mission.found, 0);
+        // A published event-only row does not establish a normal drop.
+        catalog.pop();
+        db.replace_catalog(&catalog, 3).await?;
+        db.cache(CACHE_KEY,&Snapshot{fetched_at:43,data:json!({(source_key):[{"scope":"reward_roll","chance":10.0,"location":"Earth/Test · событие"}]})}).await?;
+        assert_eq!(
+            db.mastery_report(&Profile::default()).await?.entries[0]
+                .item
+                .prime_mission
+                .found,
+            0
+        );
+        Ok(())
+    }
     #[tokio::test]
     async fn mastery_ledger_revision_import_and_catalog_refresh() -> Result<()> {
         let db = Database::init(

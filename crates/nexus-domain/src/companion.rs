@@ -5,9 +5,59 @@ use crate::{
     foundry::Job,
     profile::{GoalPlan, Plan},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const MAX_MISSING: usize = 3;
+pub const MARKET_TTL: i64 = 60;
+pub const TABLE_TTL: i64 = 24 * 60 * 60;
+pub fn fresh(at: i64, now: i64, ttl: i64) -> bool {
+    at > 0 && at <= now.saturating_add(60) && now.saturating_sub(at) < ttl
+}
+
+/// Aggregate duplicate leaf requirements only within this valid goal. For
+/// reusable items mirror the planner's max rule; do not sum overlapping global
+/// rows or incorporate a broken/paused/completed goal's requirements.
+pub fn goal_missing(goal: &GoalPlan) -> Vec<(&str, u64)> {
+    if !goal.goal.active || goal.goal.completed || !goal.issues.is_empty() {
+        return vec![];
+    }
+    let mut quantities = BTreeMap::<&str, u64>::new();
+    let mut order = Vec::new();
+    for n in goal.needs.iter().filter(|n| n.leaf && n.missing > 0) {
+        let id = n.id.as_str();
+        if !quantities.contains_key(id) {
+            order.push(id);
+        }
+        let q = quantities.entry(id).or_default();
+        *q = if n.reused {
+            (*q).max(n.missing)
+        } else {
+            q.saturating_add(n.missing)
+        };
+    }
+    order.into_iter().map(|id| (id, quantities[id])).collect()
+}
+
+/// Priority is the first active, complete goal that actually needs a non-credit
+/// item. Invalid or fully covered recipes never influence relic recommendations.
+pub fn goal_needs(plan: &Plan) -> (BTreeSet<&str>, BTreeSet<&str>, Option<i64>) {
+    let mut all = BTreeSet::new();
+    let mut first = BTreeSet::new();
+    let mut first_id = None;
+    for g in active_goals(plan) {
+        let ids = goal_missing(g)
+            .into_iter()
+            .filter(|(id, _)| *id != "nexus:credits")
+            .map(|(id, _)| id)
+            .collect::<BTreeSet<_>>();
+        if first_id.is_none() && !ids.is_empty() {
+            first_id = Some(g.goal.id);
+            first = ids.clone();
+        }
+        all.extend(ids);
+    }
+    (first, all, first_id)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Evidence<'a> {
@@ -25,16 +75,17 @@ fn allowed(access: &Access, constraints: &Constraints) -> bool {
     *access == Access::Open || (*access == Access::Unknown && constraints.include_unknown)
 }
 
-pub fn evidence<'a>(
+/// Distinct, verified candidates in access order, not an estimated farming-speed ranking.
+pub fn evidence_options<'a>(
     id: &str,
     farm: &'a Data,
     constraints: &Constraints,
     steel: bool,
-) -> Evidence<'a> {
+) -> Vec<Evidence<'a>> {
     if steel {
-        return Evidence::SteelPath;
+        return vec![Evidence::SteelPath];
     }
-    let mut best = None;
+    let mut nodes = Vec::new();
     for row in farm.exact.get(id).into_iter().flatten() {
         let node = &row.node;
         let Some(node_id) = &node.node_id else {
@@ -48,45 +99,95 @@ pub fn evidence<'a>(
             continue;
         }
         let access = constraints.nodes.get(node_id).cloned().unwrap_or_default();
-        if allowed(&access, constraints)
-            && best.as_ref().is_none_or(|(old, _): &(&NodeRef, Access)| {
-                let previous = constraints.nodes.get(old.node_id.as_deref().unwrap_or(""));
-                (access != Access::Open, node_id)
-                    < (
-                        previous != Some(&Access::Open),
-                        old.node_id.as_ref().expect("verified node id"),
-                    )
+        if allowed(&access, constraints) {
+            nodes.push((
+                access != Access::Open,
+                constraints
+                    .preferred_mode
+                    .as_ref()
+                    .is_some_and(|mode| mode != &node.mode),
+                node_id.as_str(),
+                node,
+                access,
+            ));
+        }
+    }
+    nodes.sort_by_key(|row| (row.0, row.1, row.2));
+    let mut ids = BTreeSet::new();
+    nodes.retain(|row| ids.insert(row.2));
+    let mut options = nodes
+        .into_iter()
+        .take(3)
+        .map(|(_, _, _, node, access)| Evidence::Node { node, access })
+        .collect::<Vec<_>>();
+    if options.is_empty() {
+        let mut regions = farm
+            .regional
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter_map(|area| {
+                let access = constraints.regions.get(area).cloned().unwrap_or_default();
+                allowed(&access, constraints).then_some((
+                    access != Access::Open,
+                    area.as_str(),
+                    access,
+                ))
             })
-        {
-            best = Some((node, access));
-        }
+            .collect::<Vec<_>>();
+        regions.sort_by_key(|row| (row.0, row.1));
+        regions.dedup_by_key(|row| row.1);
+        options.extend(
+            regions
+                .into_iter()
+                .take(3)
+                .map(|(_, area, access)| Evidence::Region { area, access }),
+        );
     }
-    if let Some((node, access)) = best {
-        return Evidence::Node { node, access };
+    if options.is_empty() {
+        options.push(Evidence::Details);
     }
-    let mut region = None;
-    for area in farm.regional.get(id).into_iter().flatten() {
-        let access = constraints.regions.get(area).cloned().unwrap_or_default();
-        if allowed(&access, constraints)
-            && region
-                .as_ref()
-                .is_none_or(|(old, previous): &(&str, Access)| {
-                    (access != Access::Open, area.as_str()) < (*previous != Access::Open, *old)
-                })
-        {
-            region = Some((area.as_str(), access));
-        }
+    options
+}
+
+pub fn evidence<'a>(
+    id: &str,
+    farm: &'a Data,
+    constraints: &Constraints,
+    steel: bool,
+) -> Evidence<'a> {
+    evidence_options(id, farm, constraints, steel)
+        .into_iter()
+        .next()
+        .unwrap_or(Evidence::Details)
+}
+
+/// Route candidates scoped to one complete goal's missing leaf types.
+/// No quantity, yield, farming-time or chance ranking is inferred here.
+pub fn goal_routes(
+    goal: &GoalPlan,
+    data: &Data,
+    constraints: &Constraints,
+    steel: bool,
+) -> Option<crate::farm::Suggestions> {
+    if steel || !goal.issues.is_empty() || !goal.goal.active || goal.goal.completed {
+        return None;
     }
-    if let Some((area, access)) = region {
-        return Evidence::Region { area, access };
-    }
-    Evidence::Details
+    // The farm engine scores coverage by distinct IDs. The value 1 is a type
+    // marker, not a projected quantity or a total for a reusable ingredient.
+    let types = goal
+        .needs
+        .iter()
+        .filter(|n| n.leaf && n.missing > 0 && n.id != "nexus:credits")
+        .map(|n| (n.id.clone(), 1))
+        .collect();
+    Some(crate::farm::suggest(data, &types, constraints))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Missing<'a> {
     pub id: &'a str,
-    /// Total across the computed active plan; do not sum overlapping goal rows.
+    /// Exact requirement for the displayed highest-priority valid goal.
     pub quantity: u64,
     pub goal_id: i64,
     pub evidence: Evidence<'a>,
@@ -121,19 +222,15 @@ pub fn missing<'a>(
         if !goal.issues.is_empty() {
             continue;
         }
-        for need in &goal.needs {
-            if !need.leaf || need.missing == 0 || need.id == "nexus:credits" {
-                continue;
-            }
-            let quantity = plan.missing.get(&need.id).copied().unwrap_or(0);
-            if quantity == 0 || !seen.insert(need.id.as_str()) {
+        for (id, quantity) in goal_missing(goal) {
+            if id == "nexus:credits" || quantity == 0 || !seen.insert(id) {
                 continue;
             }
             result.push(Missing {
-                id: &need.id,
+                id,
                 quantity,
                 goal_id: goal.goal.id,
-                evidence: evidence(&need.id, farm, constraints, steel),
+                evidence: evidence(id, farm, constraints, steel),
             });
             if result.len() >= MAX_MISSING {
                 break 'goals;
@@ -208,6 +305,8 @@ mod tests {
                     row(Some("zero"), false, 0.),
                     row(Some("unknown"), false, 10.),
                     row(Some("open"), false, 1.),
+                    row(Some("open"), false, 2.),
+                    row(Some("locked"), false, 99.),
                 ],
             )]),
             regional: BTreeMap::from([("item".into(), vec!["Venus".into()])]),
@@ -215,11 +314,19 @@ mod tests {
         };
         let mut constraints = Constraints {
             include_unknown: true,
-            nodes: BTreeMap::from([("open".into(), Access::Open)]),
+            nodes: BTreeMap::from([
+                ("open".into(), Access::Open),
+                ("locked".into(), Access::Locked),
+            ]),
             ..Default::default()
         };
         assert!(
             matches!(evidence("item", &farm, &constraints, false), Evidence::Node { node, access: Access::Open } if node.node_id.as_deref() == Some("open"))
+        );
+        let options = evidence_options("item", &farm, &constraints, false);
+        assert_eq!(options.len(), 2);
+        assert!(
+            matches!(&options[1], Evidence::Node { node, access: Access::Unknown } if node.node_id.as_deref() == Some("unknown"))
         );
         constraints.regions.insert("Mars".into(), Access::Locked);
         assert!(matches!(
@@ -240,7 +347,43 @@ mod tests {
         );
     }
     #[test]
-    fn missing_are_priority_ordered_unique_and_use_plan_total() {
+    fn goal_routes_excludes_other_goal_types_and_incomplete_or_steel() {
+        let goal = goal(1, 0, false, &["ore", "ore", "part", "nexus:credits"]);
+        let data = Data {
+            exact: BTreeMap::from([
+                (
+                    "ore".into(),
+                    vec![row(Some("one"), false, 1.), row(Some("two"), false, 90.)],
+                ),
+                ("part".into(), vec![row(Some("one"), false, 1.)]),
+                ("unrelated".into(), vec![row(Some("two"), false, 10.)]),
+            ]),
+            ..Default::default()
+        };
+        let constraints = Constraints {
+            include_unknown: true,
+            ..Default::default()
+        };
+        let suggestions = goal_routes(&goal, &data, &constraints, false).unwrap();
+        assert_eq!(
+            suggestions.routes[0].covered,
+            BTreeSet::from(["ore".into(), "part".into()])
+        );
+        assert!(suggestions.routes.len() <= 3);
+        assert!(
+            suggestions
+                .routes
+                .iter()
+                .all(|route| !route.covered.contains("unrelated")
+                    && !route.covered.contains("nexus:credits"))
+        );
+        assert!(goal_routes(&goal, &data, &constraints, true).is_none());
+        let mut incomplete = goal;
+        incomplete.issues.push("unverified".into());
+        assert!(goal_routes(&incomplete, &data, &constraints, false).is_none());
+    }
+    #[test]
+    fn missing_are_priority_ordered_unique_and_use_goal_total() {
         let mut completed = goal(4, -10, false, &["ignored"]);
         completed.goal.completed = true;
         let plan = Plan {
@@ -268,8 +411,34 @@ mod tests {
                 .iter()
                 .map(|h| (h.id, h.quantity, h.goal_id))
                 .collect::<Vec<_>>(),
-            vec![("ore", 5, 1), ("part", 2, 2), ("other", 2, 2)]
+            vec![("ore", 2, 1), ("part", 2, 2), ("other", 2, 2)]
         );
+    }
+    #[test]
+    fn useful_goal_ids_and_each_quantity_exclude_broken_goals() {
+        let mut valid = goal(
+            2,
+            1,
+            false,
+            &["part", "part", "reuse", "reuse", "nexus:credits"],
+        );
+        valid.needs[2].reused = true;
+        valid.needs[3].reused = true;
+        assert_eq!(
+            goal_missing(&valid),
+            vec![("part", 4), ("reuse", 2), ("nexus:credits", 2)]
+        );
+        let plan = Plan {
+            goals: vec![goal(1, -1, true, &["broken"]), valid],
+            ..Default::default()
+        };
+        let (first, all, id) = goal_needs(&plan);
+        assert_eq!(id, Some(2));
+        assert_eq!(first, BTreeSet::from(["part", "reuse"]));
+        assert_eq!(all, first);
+        assert!(!fresh(100, 160, MARKET_TTL));
+        assert!(fresh(101, 160, MARKET_TTL));
+        assert!(!fresh(400, 160, MARKET_TTL));
     }
     #[test]
     fn foundry_ready_only_running_and_sorted_by_expiry() {

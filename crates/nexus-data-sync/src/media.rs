@@ -1,3 +1,4 @@
+mod disk_cache;
 use crate::Http;
 use anyhow::{Result, ensure};
 use std::{
@@ -368,6 +369,7 @@ fn derived_thumbnail(
 /// Prepared display derivatives are shared by all aliases of the same original.
 #[derive(Clone)]
 struct PreparedImage {
+    original: PathBuf,
     path: PathBuf,
     thumbnail: Option<PathBuf>,
 }
@@ -408,7 +410,11 @@ async fn prepare_image(http: &Http, source: PathBuf) -> Option<PreparedImage> {
         if ImageStamp::read(&source) != Some(stamp) {
             return None;
         }
-        let image = PreparedImage { path, thumbnail };
+        let image = PreparedImage {
+            original: source.clone(),
+            path,
+            thumbnail,
+        };
         if let Ok(mut cache) = prepared.lock() {
             if cache.len() >= 4096
                 && !cache.contains_key(&source)
@@ -683,85 +689,251 @@ async fn fetch_request(
         _ => None,
     }
 }
+#[derive(Default)]
+pub(super) struct ImageBatch {
+    pub items: Vec<Request>,
+    pub protected: Vec<PathBuf>,
+}
+#[derive(Default)]
+struct QueueMetrics {
+    probes: u64,
+    disk_hits: u64,
+    downloads: u64,
+    remote_hits: u64,
+    cancelled: u64,
+    probe_millis: std::collections::VecDeque<u64>,
+    network_millis: std::collections::VecDeque<u64>,
+}
+impl QueueMetrics {
+    fn record(samples: &mut std::collections::VecDeque<u64>, elapsed: std::time::Duration) {
+        if samples.len() == 256 {
+            samples.pop_front();
+        }
+        samples.push_back(elapsed.as_millis().min(u128::from(u64::MAX)) as u64);
+    }
+    fn percentile(samples: &std::collections::VecDeque<u64>, p: usize) -> u64 {
+        let mut values: Vec<_> = samples.iter().copied().collect();
+        values.sort_unstable();
+        values
+            .get(
+                values
+                    .len()
+                    .saturating_mul(p)
+                    .div_ceil(100)
+                    .saturating_sub(1),
+            )
+            .copied()
+            .unwrap_or(0)
+    }
+    fn log(&self, dir: &Path, report: disk_cache::SizeReport) {
+        use std::io::Write;
+        let path = dir.join("artwork-metrics.log");
+        // Opt-in diagnostic only, never grow without bound or expose item IDs.
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() >= 256 * 1024) {
+            return;
+        }
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(
+                file,
+                "artwork probes={} disk_hits={} downloads={} remote_hits={} cancelled={} probe_ms_p95={} probe_ms_p99={} download_ms_p95={} download_ms_p99={} managed_bytes={} unknown_derivative_bytes={} original_bytes={} reclaimed_bytes={}",
+                self.probes,
+                self.disk_hits,
+                self.downloads,
+                self.remote_hits,
+                self.cancelled,
+                Self::percentile(&self.probe_millis, 95),
+                Self::percentile(&self.probe_millis, 99),
+                Self::percentile(&self.network_millis, 95),
+                Self::percentile(&self.network_millis, 99),
+                report.managed_bytes,
+                report.unknown_derivative_bytes,
+                report.original_bytes,
+                report.reclaimed_bytes
+            );
+        }
+    }
+}
 pub(super) fn start_queue(
     db: nexus_database::Database,
     http: Http,
     dir: PathBuf,
     events: std::sync::mpsc::Sender<crate::Event>,
-) -> tokio::sync::watch::Sender<Vec<Request>> {
-    let (sender, mut receiver) = tokio::sync::watch::channel(Vec::new());
+) -> tokio::sync::watch::Sender<ImageBatch> {
+    let (sender, mut receiver) = tokio::sync::watch::channel(ImageBatch::default());
     tokio::spawn(async move {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicU64, Ordering},
+        };
+        use std::time::{Duration, Instant};
+        let index_dir = dir.clone();
+        let mut ledger = tokio::task::spawn_blocking(move || disk_cache::Ledger::open(&index_dir))
+            .await
+            .ok()
+            .flatten();
+        let metrics_enabled = std::env::var("NEXUS_ARTWORK_METRICS").is_ok_and(|v| v == "1");
+        let mut metrics = QueueMetrics::default();
+        let mut disk_report = disk_cache::SizeReport::default();
+        let mut protected = Vec::new();
+        let epoch = Arc::new(AtomicU64::new(0));
+        let mut maintenance = tokio::task::JoinSet::new();
+        let mut next_scan = Instant::now();
+        let mut timer = tokio::time::interval_at(
+            tokio::time::Instant::now() + Duration::from_secs(30),
+            Duration::from_secs(60),
+        );
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut queue = Queue::default();
         let mut probes = tokio::task::JoinSet::new();
+        let mut probe_handles: std::collections::BTreeMap<Request, tokio::task::AbortHandle> =
+            Default::default();
         let mut downloads = tokio::task::JoinSet::new();
         let mut handles: std::collections::BTreeMap<Request, tokio::task::AbortHandle> =
             Default::default();
         loop {
-            while let Some(request) = queue.next_probe() {
+            // Disk maintenance runs only when the queue is idle and never on the
+            // GUI thread. If the view changes, the sweep stops evicting and new
+            // workers resume after maintenance returns.
+            while maintenance.is_empty() {
+                let Some(request) = queue.next_probe() else {
+                    break;
+                };
                 let (db, http, dir) = (db.clone(), http.clone(), dir.clone());
-                probes.spawn(async move {
+                let key = request.clone();
+                let handle = probes.spawn(async move {
+                    let started = Instant::now();
                     let image = match cached_request(&db, &http, &dir, &request).await {
                         Some(path) => prepare_image(&http, path).await,
                         None => None,
                     };
-                    (request, image)
+                    (request, image, started.elapsed())
                 });
+                probe_handles.insert(key, handle);
             }
-            while let Some(request) = queue.next_download() {
+            while maintenance.is_empty() {
+                let Some(request) = queue.next_download() else {
+                    break;
+                };
                 let (db, http, dir) = (db.clone(), http.clone(), dir.clone());
                 let key = request.clone();
                 let handle = downloads.spawn(async move {
+                    let started = Instant::now();
                     let image = match fetch_request(&db, &http, &dir, &request).await {
                         Some(path) => prepare_image(&http, path).await,
                         None => None,
                     };
-                    (request, image)
+                    (request, image, started.elapsed())
                 });
                 handles.insert(key, handle);
             }
             tokio::select! {
                 biased;
-                change = receiver.changed() => {
+                change=receiver.changed()=>{
                     if change.is_err() { break; }
-                    queue.replace(receiver.borrow_and_update().clone());
-                    // Abort only obsolete network work; filesystem probes are cheap and
-                    // bounded, and cache writes use independent atomic temporary files.
-                    handles.retain(|request, task| {
+                    let (items,paths) = {
+                        let batch=receiver.borrow_and_update();
+                        (batch.items.clone(),batch.protected.iter().take(512).cloned().collect::<Vec<_>>())
+                    };
+                    if protected != paths || queue.desired != items { epoch.fetch_add(1,Ordering::Relaxed); }
+                    protected=paths;
+                    if let Some(ledger)=&mut ledger { ledger.touch(&protected); }
+                    queue.replace(items);
+                    handles.retain(|request,task| {
                         if queue.desired.contains(request) { true }
-                        else { task.abort(); false }
+                        else { task.abort(); if metrics_enabled { metrics.cancelled+=1; } false }
                     });
                 }
-                Some(result) = probes.join_next(), if !probes.is_empty() => {
-                    if let Ok((request, image)) = result {
-                        if queue.finish_probe(&request, image.is_some())
-                            && let Some(image) = image
-                        { emit_image(&events, request, image); }
-                    } else {
-                        // A panicking worker should not permanently consume a slot.
-                        queue.checking.clear();
-                    }
-                }
-                Some(result) = downloads.join_next_with_id(), if !downloads.is_empty() => {
+                Some(result)=probes.join_next_with_id(),if !probes.is_empty()=>{
                     match result {
-                        Ok((id, (request, image))) => {
-                            // A rapid A -> B -> A route may have created a replacement
-                            // worker for the same key before an obsolete join completes.
-                            if handles.get(&request).is_some_and(|handle| handle.id() == id) {
-                                handles.remove(&request);
-                                if queue.finish_download(&request, image.is_some())
-                                    && let Some(image) = image
-                                { emit_image(&events, request, image); }
+                        Ok((id,(request,image,elapsed))) if probe_handles.get(&request).is_some_and(|handle| handle.id()==id)=>{
+                            probe_handles.remove(&request);
+                            if metrics_enabled {
+                                metrics.probes+=1;
+                                metrics.disk_hits+=u64::from(image.is_some());
+                                QueueMetrics::record(&mut metrics.probe_millis,elapsed);
+                            }
+                            if queue.finish_probe(&request,image.is_some()) && let Some(image)=image {
+                                if let Some(ledger)=&mut ledger {
+                                    ledger.observe(&image.path,&image.original);
+                                    if let Some(path)=&image.thumbnail { ledger.observe(path,&image.original); }
+                                }
+                                emit_image(&events,request,image);
                             }
                         }
-                        Err(error) => {
-                            if let Some(request) = handles.iter().find(|(_, handle)| handle.id() == error.id()).map(|(request, _)| request.clone()) {
-                                handles.remove(&request);
-                                queue.finish_download(&request, false);
+                        Err(error)=>{
+                            if let Some(request)=probe_handles.iter().find(|(_,handle)| handle.id()==error.id()).map(|(r,_)| r.clone()) {
+                                probe_handles.remove(&request);
+                                queue.finish_probe(&request,false);
                             }
+                        }
+                        _=>{}
+                    }
+                }
+                Some(result)=downloads.join_next_with_id(),if !downloads.is_empty()=>{
+                    match result {
+                        Ok((id,(request,image,elapsed))) if handles.get(&request).is_some_and(|handle| handle.id()==id)=>{
+                            handles.remove(&request);
+                            if metrics_enabled {
+                                metrics.downloads+=1;
+                                metrics.remote_hits+=u64::from(image.is_some());
+                                QueueMetrics::record(&mut metrics.network_millis,elapsed);
+                            }
+                            if queue.finish_download(&request,image.is_some()) && let Some(image)=image {
+                                if let Some(ledger)=&mut ledger {
+                                    ledger.observe(&image.path,&image.original);
+                                    if let Some(path)=&image.thumbnail { ledger.observe(path,&image.original); }
+                                }
+                                emit_image(&events,request,image);
+                            }
+                        }
+                        Err(error)=>{
+                            if let Some(request)=handles.iter().find(|(_,handle)| handle.id()==error.id()).map(|(r,_)| r.clone()) {
+                                handles.remove(&request);
+                                queue.finish_download(&request,false);
+                            }
+                        }
+                        _=>{}
+                    }
+                }
+                _=timer.tick()=>{
+                    if metrics_enabled { metrics.log(&dir,disk_report); }
+                    if probes.is_empty() && downloads.is_empty() && maintenance.is_empty()
+                        && let Some(mut owned_ledger)=ledger.take()
+                    {
+                        let active=protected.clone();
+                        let serial=epoch.clone();
+                        let before=serial.load(Ordering::Relaxed);
+                        let scan=Instant::now() >= next_scan;
+                        if scan { next_scan=Instant::now()+Duration::from_secs(600); }
+                        maintenance.spawn_blocking(move || {
+                            owned_ledger.touch(&active);
+                            let result=if scan { Some(owned_ledger.maintain(&active,||serial.load(Ordering::Relaxed)==before)) }
+                            else { owned_ledger.flush(); None };
+                            (owned_ledger,result)
+                        });
+                    }
+                }
+                Some(result)=maintenance.join_next(),if !maintenance.is_empty()=>{
+                    if let Ok((mut owned_ledger,sweep))=result {
+                        owned_ledger.touch(&protected);
+                        ledger=Some(owned_ledger);
+                        if let Some((report,paths))=sweep {
+                            disk_report=report;
+                            if !paths.is_empty() {
+                                let _=events.send(crate::Event::ArtworkCachePruned { paths });
+                            }
+                            if metrics_enabled { metrics.log(&dir,disk_report); }
                         }
                     }
                 }
             }
+        }
+        if let Some(mut ledger) = ledger {
+            let _ = tokio::task::spawn_blocking(move || ledger.flush()).await;
         }
     });
     sender

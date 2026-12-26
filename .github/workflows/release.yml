@@ -60,6 +60,8 @@ jobs:
         run: |
           python scripts/check-version.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/check-public-map.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +stable fmt --all -- --check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +stable clippy --workspace --all-targets --locked -- -D warnings

@@ -60,6 +60,7 @@ impl Snapshot {
         }
         let mut bare = editor::new_config(&draft.item);
         bare["attack"] = attack.into();
+        bare["equipmentRank"] = c["equipmentRank"].clone();
         let h = &c[crate::editor_upgrades::helminth_key(&draft.item)];
         let active_helminth = if h["active"] == true {
             h.clone()

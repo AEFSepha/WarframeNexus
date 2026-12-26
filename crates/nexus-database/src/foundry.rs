@@ -132,7 +132,7 @@ pub(crate) async fn add(
             name,
             quantity: c["itemCount"].as_u64().unwrap_or(1),
             consumed: !(item.data["consumeOnBuild"].as_bool() == Some(false)
-                && child.ends_with("Blueprint")),
+                && (child.ends_with("Blueprint") || c["_recipeBlueprint"] == true)),
         });
     }
     ensure!(

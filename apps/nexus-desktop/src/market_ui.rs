@@ -1,14 +1,23 @@
 //! Local market workspace. Unslop by Damir Sokolovsky (@heydamir), CC BY 4.0.
 use crate::{
     Nexus,
-    design_ui::{button, heading, metric, page, panel, tab},
+    design_ui::{accessible_button, accessible_tab, button, heading, page, panel},
     i18n::{child as tr, choose},
     live_ui::PLATFORMS,
 };
 use gpui::{Context, Div, div, prelude::*, px, rgb, rgba};
 use nexus_data_sync::live::now;
-use nexus_domain::live::{PriceSummary, summarize, whisper};
+use nexus_domain::live::{MarketItem, Order, PriceSummary, summarize, whisper};
 use nexus_glass::{THEMES, Theme};
+
+/// Deep links and catalog filters are independent. The look-ahead item (49th)
+/// is not visible on the current page; a selected item there still needs a pin.
+fn selected_outside_page<'a>(
+    selected: Option<&'a MarketItem>,
+    page: &[MarketItem],
+) -> Option<&'a MarketItem> {
+    selected.filter(|item| !page.iter().take(48).any(|row| row.id == item.id))
+}
 
 fn source_age(fetched_at: i64) -> String {
     let seconds = now().saturating_sub(fetched_at);
@@ -62,53 +71,306 @@ fn market_status_label(status: &str) -> &str {
     }
 }
 
-fn market_summary(t: Theme, summary: &PriceSummary, compact: bool) -> Div {
-    let mut body = panel(t)
+pub(crate) fn platform_label(platform: &str) -> &str {
+    match platform {
+        "pc" => "PC",
+        "ps4" => "PlayStation",
+        "xbox" => "Xbox",
+        "switch" => "Switch",
+        "mobile" => choose("Мобильная", "Mobile"),
+        _ => platform,
+    }
+}
+
+fn market_summary(t: Theme, summary: &PriceSummary, mixed_ranks: bool) -> Div {
+    let quote = |label: &str, value: Option<u64>, count: usize| {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(112.))
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(label.to_owned()),
+            )
+            .child(
+                div()
+                    .text_size(px(26.))
+                    .line_height(px(32.))
+                    .child(price(value)),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(t.muted))
+                    .child(format!("{}: {count}", choose("Предложений", "Offers"))),
+            )
+    };
+    panel(t)
         .gap_3()
-        .child(div().text_sm().text_color(rgb(t.muted)).child(choose(
-            "Предложения по выбранным фильтрам",
-            "Offers matching selected filters",
-        )))
         .child(
             div()
-                .grid()
-                .grid_cols(if compact { 1 } else { 2 })
-                .gap_2()
-                .child(metric(
-                    t,
-                    choose("Продажа от", "Lowest ask"),
-                    price(summary.min_sell),
+                .flex()
+                .flex_wrap()
+                .gap_4()
+                .child(quote(
+                    choose("Купить от", "Buy from"),
+                    summary.min_sell,
+                    summary.sell_count,
                 ))
-                .child(metric(
-                    t,
-                    choose("Покупка до", "Highest bid"),
-                    price(summary.max_buy),
+                .child(quote(
+                    choose("Продать до", "Sell up to"),
+                    summary.max_buy,
+                    summary.buy_count,
                 )),
         )
         .child(
             div()
                 .flex()
                 .flex_wrap()
-                .gap_3()
-                .child(div().text_sm().child(format!(
-                    "{}: {}",
-                    choose("Ордера продажи", "Sell orders"),
-                    summary.sell_count
+                .gap_2()
+                .items_center()
+                .child(div().size(px(8.)).rounded(px(4.)).bg(rgb(
+                    if summary.online_seller_count > 0 {
+                        t.accent
+                    } else {
+                        t.muted
+                    },
                 )))
-                .child(div().text_sm().child(format!(
+                .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
                     "{}: {}",
-                    choose("Ордера покупки", "Buy orders"),
-                    summary.buy_count
-                )))
-                .child(div().text_sm().text_color(rgb(t.accent)).child(format!(
-                    "{}: {}",
-                    choose(
-                        "Продавцы в сети / игре (в снимке)",
-                        "Unique sellers online / in game (snapshot)"
-                    ),
+                    choose("Продавцов в сети по снимку", "Online sellers in snapshot"),
                     summary.online_seller_count
                 ))),
-        );
+        )
+        .when(mixed_ranks, |el| {
+            el.child(div().text_xs().text_color(rgb(t.muted)).child(choose(
+                "Выбери конкретный ранг для сопоставления цен.",
+                "Choose a specific rank for comparable prices.",
+            )))
+        })
+}
+
+fn market_order_row(t: Theme, item: &MarketItem, order: &Order, index: usize) -> Div {
+    let text = whisper(item, order);
+    let mut variant = Vec::new();
+    if let Some(rank) = order.rank {
+        variant.push(if let Some(max) = item.max_rank() {
+            format!("{} {rank}/{max}", choose("Ранг", "Rank"))
+        } else {
+            format!("{} {rank}", choose("Ранг", "Rank"))
+        });
+    } else if item.max_rank().is_some() {
+        variant.push(choose("Ранг не указан", "Rank not stated").into());
+    }
+    if let Some(subtype) = &order.subtype {
+        variant.push(subtype.clone());
+    }
+    if let Some(charges) = order.charges {
+        variant.push(format!("{} {charges}", choose("Заряды", "Charges")));
+    }
+    if let Some(stars) = order.amber_stars {
+        variant.push(format!("{} {stars}", choose("Янтарь", "Amber")));
+    }
+    if let Some(stars) = order.cyan_stars {
+        variant.push(format!("{} {stars}", choose("Циан", "Cyan")));
+    }
+    let trade = order
+        .per_trade
+        .map(|n| n.to_string())
+        .unwrap_or_else(|| choose("не указано", "not stated").into());
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_3()
+        .px_3()
+        .py_2()
+        .border_b_1()
+        .border_color(rgba((t.foreground << 8) | 0x10))
+        .bg(rgba(if index % 2 == 0 {
+            (t.foreground << 8) | 0x03
+        } else {
+            0
+        }))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .flex_1()
+                .min_w(px(128.))
+                .child(
+                    div()
+                        .text_sm()
+                        .line_clamp(2)
+                        .child(order.user.ingame_name.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .child(div().size(px(8.)).rounded(px(4.)).bg(rgb(
+                            if matches!(order.user.status.as_str(), "ingame" | "online") {
+                                t.accent
+                            } else {
+                                t.muted
+                            },
+                        )))
+                        .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                            "{} · {}",
+                            market_status_label(&order.user.status),
+                            platform_label(&order.user.platform)
+                        ))),
+                )
+                .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                    "{}: {} · {} {trade}",
+                    if order.side == "sell" {
+                        choose("В наличии", "Available")
+                    } else {
+                        choose("Запрошено", "Requested")
+                    },
+                    order.quantity,
+                    choose("за сделку", "per trade"),
+                )))
+                .when(!variant.is_empty(), |el| {
+                    el.child(div().text_xs().child(variant.join(" · ")))
+                }),
+        )
+        .child(
+            div()
+                .min_w(px(76.))
+                .text_right()
+                .text_lg()
+                .child(price(Some(order.platinum))),
+        )
+        .child(
+            accessible_button(
+                t,
+                false,
+                format!("copy-whisper:{}", order.id),
+                choose("Копировать сообщение для игрока", "Copy message for player"),
+            )
+            .text_xs()
+            .child(crate::shell_ui::lucide_icon("copy", t.muted, 16.))
+            .child("/w")
+            .tooltip(move |_, cx| {
+                cx.new(|_| {
+                    crate::shell_ui::ThemedTooltip(
+                        choose("Копировать сообщение для игрока", "Copy message for player"),
+                        t,
+                    )
+                })
+                .into()
+            })
+            .on_click(move |_, _, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
+            }),
+        )
+}
+
+fn market_order_group(
+    t: Theme,
+    item: &MarketItem,
+    orders: &[&Order],
+    side_index: usize,
+    both: bool,
+    cx: &mut Context<Nexus>,
+) -> Div {
+    let (side, label, order_label) = if side_index == 1 {
+        (
+            "sell",
+            choose("Купить у продавцов", "Buy from sellers"),
+            choose("Цена ↑", "Price ↑"),
+        )
+    } else {
+        (
+            "buy",
+            choose("Продать покупателям", "Sell to buyers"),
+            choose("Цена ↓", "Price ↓"),
+        )
+    };
+    let total = orders.iter().filter(|o| o.side == side).count();
+    let limit = if both { 8 } else { 100 };
+    let rows = orders
+        .iter()
+        .copied()
+        .filter(|o| o.side == side)
+        .take(limit);
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .min_w_0()
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_lg().child(label))
+                        .child(div().text_xs().text_color(rgb(t.muted)).child(format!(
+                            "{} {} / {total} · {order_label}",
+                            choose("Показано", "Showing"),
+                            total.min(limit)
+                        ))),
+                )
+                .when(both && total > limit, |el| {
+                    el.child(
+                        accessible_button(
+                            t,
+                            false,
+                            ("market-all-side", side_index),
+                            choose("Больше предложений", "More offers"),
+                        )
+                        .text_xs()
+                        .child(choose("Ещё предложения", "More offers"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.live.side = side_index;
+                            this.live.market_order_scroll.set_offset(Default::default());
+                            cx.notify();
+                        })),
+                    )
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .border_t_1()
+                .border_color(rgba(t.border))
+                .children(
+                    rows.enumerate()
+                        .map(|(index, order)| market_order_row(t, item, order, index)),
+                )
+                .when(total == 0, |el| {
+                    el.child(div().p_3().text_sm().text_color(rgb(t.muted)).child(choose(
+                        "Нет предложений в этом снимке по выбранным фильтрам.",
+                        "No matching offers in this snapshot.",
+                    )))
+                }),
+        )
+        .when(!both && total > limit, |el| {
+            el.child(div().text_xs().text_color(rgb(t.muted)).child(choose(
+                "Показаны 100 лучших предложений. Уточни фильтры для остальных.",
+                "Showing the best 100 offers. Refine filters for the rest.",
+            )))
+        })
+}
+
+fn market_distribution(t: Theme, summary: &PriceSummary) -> Div {
+    let mut body = panel(t).gap_2();
     if !summary.sell_buckets.is_empty() {
         let max_count = summary
             .sell_buckets
@@ -200,59 +462,147 @@ fn market_summary(t: Theme, summary: &PriceSummary, compact: bool) -> Div {
         )));
     }
     body.child(div().text_xs().text_color(rgb(t.muted)).child(choose(
-        "Статистика всех отфильтрованных ордеров, не только первых 100. Ранги и варианты могут различаться; уточни фильтры для точного сравнения.",
-        "All filtered orders, not just the first 100. Ranks and variants may differ; refine filters for like-for-like comparison.",
+        "Статистика всех отфильтрованных ордеров снимка, включая скрытые строки. Ранги и варианты могут различаться; уточни фильтры для точного сравнения.",
+        "All matching orders in the snapshot, including hidden rows. Ranks and variants may differ; refine filters for like-for-like comparison.",
     )))
 }
 
 impl Nexus {
     pub(crate) fn market_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let root = page(t).h_full().min_h_0().child(
-            div()
-                .flex()
-                .flex_wrap()
-                .justify_between()
-                .items_center()
-                .gap_3()
-                .child(heading(
-                    t,
-                    "Маркет",
-                    choose(
-                        "Торговля между игроками · warframe.market",
-                        "Player trading · warframe.market",
+        let root = page(t)
+            .h_full()
+            .min_h_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap_3()
+                    .child(if self.compact {
+                        div()
+                            .flex()
+                            .gap_2()
+                            .items_center()
+                            .when(self.live.market_item.is_some(), |el| {
+                                el.child(
+                                    button(t, false)
+                                        .id("market-back-to-catalog")
+                                        .aria_label(choose("К каталогу", "Back to catalog"))
+                                        .child(crate::shell_ui::lucide_icon(
+                                            "arrow-left",
+                                            t.muted,
+                                            16.,
+                                        ))
+                                        .child(choose("Каталог", "Catalog"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.live.market_item = None;
+                                            this.live.orders = None;
+                                            this.live.order_generation += 1;
+                                            this.live.orders_loading = false;
+                                            this.live.orders_error = None;
+                                            cx.notify();
+                                        })),
+                                )
+                            })
+                            .child(div().text_xl().child(choose("Маркет", "Market")))
+                    } else {
+                        heading(
+                            t,
+                            "Маркет",
+                            choose(
+                                "Торговля между игроками · warframe.market",
+                                "Player trading · warframe.market",
+                            ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                accessible_button(
+                                    t,
+                                    false,
+                                    "market-platform",
+                                    choose("Выбрать платформу", "Choose platform"),
+                                )
+                                .aria_expanded(self.live.market_platform_open)
+                                .child(format!(
+                                    "{}: {} {}",
+                                    choose("Платформа", "Platform"),
+                                    platform_label(PLATFORMS[self.live.platform]),
+                                    if self.live.market_platform_open {
+                                        "↑"
+                                    } else {
+                                        "↓"
+                                    }
+                                ))
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.live.market_platform_open =
+                                            !this.live.market_platform_open;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                button(t, self.live.crossplay)
+                                    .id("market-crossplay")
+                                    .aria_selected(self.live.crossplay)
+                                    .child(if self.live.crossplay {
+                                        choose("Кроссплей: вкл.", "Crossplay: on")
+                                    } else {
+                                        choose("Кроссплей: выкл.", "Crossplay: off")
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.live.crossplay = !this.live.crossplay;
+                                        this.live.orders = None;
+                                        this.refresh_orders(false, cx);
+                                    })),
+                            ),
                     ),
-                ))
-                .child(
+            )
+            .when(self.live.market_platform_open, |el| {
+                el.child(
                     div()
+                        .id("market-platform-options")
                         .flex()
                         .flex_wrap()
-                        .gap_2()
-                        .child(
-                            button(t, false)
-                                .id("market-platform")
-                                .child(tr(format!("Платформа: {}", PLATFORMS[self.live.platform])))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.live.platform = (this.live.platform + 1) % PLATFORMS.len();
-                                    this.live.orders = None;
-                                    this.refresh_orders(false, cx);
-                                })),
-                        )
-                        .child(
-                            button(t, self.live.crossplay)
-                                .id("market-crossplay")
-                                .child("Crossplay")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.live.crossplay = !this.live.crossplay;
-                                    this.live.orders = None;
-                                    this.refresh_orders(false, cx);
-                                })),
-                        ),
-                ),
-        );
+                        .gap_1()
+                        .p_2()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(rgba(t.border))
+                        .children(PLATFORMS.iter().enumerate().map(|(index, platform)| {
+                            accessible_button(
+                                t,
+                                self.live.platform == index,
+                                ("market-platform-option", index),
+                                platform_label(platform),
+                            )
+                            .child(platform_label(platform).to_owned())
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.live.market_platform_open = false;
+                                    if this.live.platform != index {
+                                        this.live.platform = index;
+                                        this.live.orders = None;
+                                        this.refresh_orders(false, cx);
+                                    }
+                                    cx.notify();
+                                },
+                            ))
+                        })),
+                )
+            });
         let mut catalog = div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_h_0()
             .gap_2()
             .child(
                 div()
@@ -326,27 +676,148 @@ impl Nexus {
                 } else {
                     t.muted
                 }))
+                .h(px(32.))
+                .line_clamp(2)
                 .child(manifest_status),
         );
-        if self.live.market_search_error.is_some() {
-            catalog = catalog.child(div().text_xs().text_color(rgb(t.accent)).child(choose(
-                "Не удалось выполнить локальный поиск. Повтори запрос.",
-                "Local search failed. Try the search again.",
-            )));
+        let search_message = if self.live.market_searching {
+            choose("Поиск…", "Searching…")
+        } else if self.live.market_search_error.is_some() {
+            choose(
+                "Ошибка поиска; повтори запрос.",
+                "Search failed; try again.",
+            )
         } else if self.live.market_items.is_empty() {
-            let label = if self.live.manifest_time.is_some() && !self.live.market_loading {
+            if self.live.manifest_time.is_some() && !self.live.market_loading {
                 choose("Нет предметов по запросу.", "No matching items.")
             } else {
-                choose(
-                    "Дождись загрузки каталога или обнови его.",
-                    "Wait for the catalog or refresh it.",
-                )
-            };
-            catalog = catalog.child(div().p_3().text_sm().text_color(rgb(t.muted)).child(label));
-        }
-        for (index, item) in self.live.market_items.iter().take(48).enumerate() {
-            let item = item.clone();
+                choose("Ожидаем каталог.", "Waiting for catalog.")
+            }
+        } else {
+            choose("Предметы каталога", "Catalogue items")
+        };
+        catalog = catalog.child(
+            div()
+                .h(px(20.))
+                .text_xs()
+                .line_clamp(1)
+                .text_color(rgb(if self.live.market_search_error.is_some() {
+                    t.accent
+                } else {
+                    t.muted
+                }))
+                .child(search_message),
+        );
+        // The narrow detail route doesn't render the catalogue at all. The
+        // scroll handle measures only the actual result rows, never its header.
+        const ROW_HEIGHT: f32 = 76.;
+        const ROW_GAP: f32 = 8.;
+        let count = if self.compact && self.live.market_item.is_some() {
+            0
+        } else {
+            self.live.market_items.len().min(48)
+        };
+        if !self.compact
+            && let Some(item) =
+                selected_outside_page(self.live.market_item.as_ref(), &self.live.market_items)
+        {
             catalog = catalog.child(
+                div()
+                    .flex_shrink_0()
+                    .h(px(66.))
+                    .w_full()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgba((t.accent << 8) | 0x77))
+                    .bg(rgba((t.accent << 8) | 0x0b))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .child(self.item_image(&crate::media_ui::market_image_key(item), 36.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(t.accent))
+                                    .line_clamp(1)
+                                    .child(choose("Выбран вне списка", "Selected outside results")),
+                            )
+                            .child(
+                                div()
+                                    .line_clamp(2)
+                                    .child(choose(item.name(), item.english()).to_owned()),
+                            ),
+                    ),
+            );
+        }
+        let artwork = crate::media_ui::ArtworkWindow::for_scroll(
+            count,
+            1,
+            ROW_HEIGHT,
+            ROW_GAP,
+            &self.live.market_list_scroll,
+            480.,
+        );
+        let mut rows = div()
+            .id("market-list-scroll")
+            .flex()
+            .flex_col()
+            .gap(px(ROW_GAP))
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.live.market_list_scroll);
+        if self.live.market_searching && (!self.compact || self.live.market_item.is_none()) {
+            rows = rows.children((0..6).map(|_| {
+                div()
+                    .h(px(ROW_HEIGHT))
+                    .flex_shrink_0()
+                    .flex()
+                    .gap_3()
+                    .items_center()
+                    .p_2()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(rgba(t.border))
+                    .child(
+                        div()
+                            .size(px(40.))
+                            .rounded(px(6.))
+                            .bg(rgba((t.foreground << 8) | 0x09)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .w(gpui::relative(0.65))
+                                    .h(px(12.))
+                                    .rounded(px(4.))
+                                    .bg(rgba((t.foreground << 8) | 0x09)),
+                            )
+                            .child(
+                                div()
+                                    .w(gpui::relative(0.4))
+                                    .h(px(9.))
+                                    .rounded(px(3.))
+                                    .bg(rgba((t.foreground << 8) | 0x06)),
+                            ),
+                    )
+            }));
+        }
+        for (index, item) in self.live.market_items.iter().take(count).enumerate() {
+            let item = item.clone();
+            rows = rows.child(
                 button(
                     t,
                     self.live
@@ -354,14 +825,21 @@ impl Nexus {
                         .as_ref()
                         .is_some_and(|s| s.id == item.id),
                 )
-                .id(("market-item", index))
+                .id(format!("market-item:{}", item.id))
+                .h(px(ROW_HEIGHT))
+                .flex_shrink_0()
+                .overflow_hidden()
                 .active(|el| el.opacity(0.72))
                 .w_full()
                 .flex()
                 .items_center()
                 .gap_3()
                 .px_2()
-                .child(self.item_image(&crate::media_ui::market_image_key(&item), 40.))
+                .child(self.item_image_if_visible(
+                    &crate::media_ui::market_image_key(&item),
+                    40.,
+                    artwork.rank(index),
+                ))
                 .child(
                     div()
                         .flex_1()
@@ -372,57 +850,94 @@ impl Nexus {
                         .child(div().line_clamp(2).child(tr(
                             crate::i18n::choose(item.name(), item.english()).to_owned(),
                         )))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(t.muted))
-                                .line_clamp(1)
-                                .child(item.english().to_owned()),
+                        .when(
+                            !crate::i18n::is_english() && item.name() != item.english(),
+                            |el| {
+                                el.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(t.muted))
+                                        .line_clamp(1)
+                                        .child(item.english().to_owned()),
+                                )
+                            },
                         ),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.market_open(item.clone(), cx))),
             );
         }
-        catalog =
-            catalog.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .when(self.live.market_offset > 0, |el| {
-                        el.child(button(t, false).id("market-prev").child("←").on_click(
-                            cx.listener(|this, _, _, cx| {
+        catalog = catalog.child(rows);
+        catalog = catalog.child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    if !self.live.market_searching && self.live.market_offset > 0 {
+                        button(t, false)
+                            .id("market-prev")
+                            .aria_label(choose("Назад", "Previous"))
+                            .child("←")
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.live.market_offset =
                                     this.live.market_offset.saturating_sub(48);
                                 this.market_search_now(cx);
-                            }),
-                        ))
-                    })
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(t.muted))
-                            .child(tr(format!("Страница {}", self.live.market_offset / 48 + 1))),
-                    )
-                    .when(self.live.market_items.len() > 48, |el| {
-                        el.child(button(t, false).id("market-next").child("→").on_click(
-                            cx.listener(|this, _, _, cx| {
+                            }))
+                    } else {
+                        button(t, false)
+                            .id("market-prev")
+                            .tab_stop(false)
+                            .opacity(0.42)
+                            .child("←")
+                    },
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(t.muted))
+                        .child(tr(format!("Страница {}", self.live.market_offset / 48 + 1))),
+                )
+                .child(
+                    if !self.live.market_searching && self.live.market_items.len() > 48 {
+                        button(t, false)
+                            .id("market-next")
+                            .aria_label(choose("Далее", "Next"))
+                            .child("→")
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 this.live.market_offset += 48;
                                 this.market_search_now(cx);
-                            }),
-                        ))
-                    }),
-            );
+                            }))
+                    } else {
+                        button(t, false)
+                            .id("market-next")
+                            .tab_stop(false)
+                            .opacity(0.42)
+                            .child("→")
+                    },
+                ),
+        );
         let mut details = div().flex().flex_col().gap_4().min_w_0();
         if let Some(item) = &self.live.market_item {
             let url = format!("https://warframe.market/items/{}", item.slug);
+            if item.is_set_listing() {
+                details = details.child(div().text_xs().text_color(rgb(t.muted)).child(choose(
+                    "Это комплект деталей или чертежей, а не готовый предмет.",
+                    "This is a set of components or blueprints, not a finished item.",
+                )));
+            }
             details = details.child(
                 div()
                     .flex()
                     .items_center()
                     .gap_4()
-                    .child(self.item_image(&crate::media_ui::market_image_key(item), 64.))
+                    .h(px(if self.compact { 64. } else { 80. }))
+                    .flex_shrink_0()
+                    .child(self.item_image(
+                        &crate::media_ui::market_image_key(item),
+                        if self.compact { 48. } else { 64. },
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -430,23 +945,45 @@ impl Nexus {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(div().text_size(px(22.)).line_height(px(28.)).child(tr(
-                                crate::i18n::choose(item.name(), item.english()).to_owned(),
-                            )))
                             .child(
                                 div()
-                                    .text_xs()
-                                    .text_color(rgb(t.muted))
-                                    .child(item.english().to_owned()),
+                                    .text_size(px(if self.compact { 20. } else { 22. }))
+                                    .line_height(px(24.))
+                                    .line_clamp(2)
+                                    .child(tr(
+                                        crate::i18n::choose(item.name(), item.english()).to_owned()
+                                    )),
+                            )
+                            .when(
+                                !crate::i18n::is_english() && item.name() != item.english(),
+                                |el| {
+                                    el.child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(t.muted))
+                                            .child(item.english().to_owned()),
+                                    )
+                                },
                             ),
                     )
                     .child(
                         button(t, false)
                             .id("market-browser")
-                            .child("↗")
-                            .tooltip(|_, cx| {
+                            .role(gpui::Role::Button)
+                            .aria_label(choose(
+                                "Открыть на warframe.market",
+                                "Open on warframe.market",
+                            ))
+                            .child(crate::shell_ui::lucide_icon("external-link", t.muted, 16.))
+                            .tooltip(move |_, cx| {
                                 cx.new(|_| {
-                                    crate::shell_ui::NavTooltip("Открыть на warframe.market ↗")
+                                    crate::shell_ui::ThemedTooltip(
+                                        choose(
+                                            "Открыть на warframe.market",
+                                            "Open on warframe.market",
+                                        ),
+                                        t,
+                                    )
                                 })
                                 .into()
                             })
@@ -497,17 +1034,26 @@ impl Nexus {
                 )
             };
             details = details.child(
-                div().flex().items_center().justify_between().gap_2().child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(if warn { t.accent } else { t.muted }))
-                        .child(status),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .min_h(px(24.))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .text_xs()
+                            .line_clamp(2)
+                            .text_color(rgb(if warn { t.accent } else { t.muted }))
+                            .child(status),
+                    ),
             );
             let active_filters = self
-                .market_filters
+                .live
+                .filter_values
                 .iter()
-                .filter(|input| !input.read(cx).text().trim().is_empty())
+                .filter(|value| !value.trim().is_empty())
                 .count();
             details = details.child(
                 div()
@@ -518,29 +1064,47 @@ impl Nexus {
                     .gap_2()
                     .child(
                         div().flex().gap_1().children(
-                            ["Все ордера", "Продажа", "Покупка"]
-                                .into_iter()
-                                .enumerate()
-                                .map(|(index, label)| {
-                                    tab(t, self.live.side == index)
-                                        .id(("market-side", index))
-                                        .child(tr(label))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.live.side = index;
-                                            cx.notify();
-                                        }))
-                                }),
+                            [
+                                choose("Все ордера", "All orders"),
+                                choose("Купить", "Buy"),
+                                choose("Продать", "Sell"),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, label)| {
+                                accessible_tab(
+                                    t,
+                                    self.live.side == index,
+                                    ("market-side", index),
+                                    label,
+                                )
+                                .child(label)
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.live.side = index;
+                                        this.live
+                                            .market_order_scroll
+                                            .set_offset(Default::default());
+                                        cx.notify();
+                                    },
+                                ))
+                            }),
                         ),
                     )
                     .child(
-                        button(t, self.market_filters_open)
-                            .id("market-filters-toggle")
-                            .text_xs()
-                            .child(tr(format!("Фильтры · {active_filters}")))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.market_filters_open = !this.market_filters_open;
-                                cx.notify();
-                            })),
+                        accessible_button(
+                            t,
+                            self.market_filters_open,
+                            "market-filters-toggle",
+                            choose("Фильтры", "Filters"),
+                        )
+                        .aria_expanded(self.market_filters_open)
+                        .text_xs()
+                        .child(tr(format!("Фильтры · {active_filters}")))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.market_filters_open = !this.market_filters_open;
+                            cx.notify();
+                        })),
                     ),
             );
             details = details.child(
@@ -550,15 +1114,34 @@ impl Nexus {
                     .items_center()
                     .gap_2()
                     .child(
-                        button(t, false)
-                            .id("market-status")
-                            .text_xs()
-                            .child(tr(["Все статусы", "Онлайн + в игре", "Только в игре"]
-                                [self.live.status]))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.live.status = (this.live.status + 1) % 3;
-                                cx.notify();
-                            })),
+                        div().flex().flex_wrap().gap_1().children(
+                            [
+                                choose("Все статусы", "All statuses"),
+                                choose("В сети и в игре", "Online and in game"),
+                                choose("В игре", "In game"),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, label)| {
+                                accessible_button(
+                                    t,
+                                    self.live.status == index,
+                                    ("market-status", index),
+                                    label,
+                                )
+                                .text_xs()
+                                .child(label)
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.live.status = index;
+                                        this.live
+                                            .market_order_scroll
+                                            .set_offset(Default::default());
+                                        cx.notify();
+                                    },
+                                ))
+                            }),
+                        ),
                     )
                     .child(
                         button(t, false)
@@ -576,6 +1159,53 @@ impl Nexus {
                             })),
                     ),
             );
+            if let Some(max_rank) = item.max_rank() {
+                let current = item.rank_filter(&self.live.filter_values[3]);
+                details = details.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(t.muted))
+                                .child(choose("Ранг", "Rank")),
+                        )
+                        .children(
+                            [
+                                (None, choose("Все ранги", "All ranks").to_owned()),
+                                (
+                                    Some(0),
+                                    choose("0 · Без прокачки", "0 · Unranked").to_owned(),
+                                ),
+                                (
+                                    Some(max_rank),
+                                    format!("{max_rank} · {}", choose("Макс. ранг", "Max rank")),
+                                ),
+                            ]
+                            .into_iter()
+                            .enumerate()
+                            .map(|(index, (rank, label))| {
+                                accessible_button(
+                                    t,
+                                    current == Ok(rank),
+                                    ("market-rank-quick", index),
+                                    label.clone(),
+                                )
+                                .text_xs()
+                                .child(label)
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        let value = rank.map(|n| n.to_string()).unwrap_or_default();
+                                        this.set_market_filter_value(3, value, cx);
+                                    },
+                                ))
+                            }),
+                        ),
+                );
+            }
             if self.market_filters_open {
                 details = details.child(
                     panel(t)
@@ -584,6 +1214,7 @@ impl Nexus {
                             div().grid().grid_cols(2).gap_3().children(
                                 self.market_filters
                                     .iter()
+                                    .take(if item.max_rank().is_some() { 4 } else { 3 })
                                     .enumerate()
                                     .map(|(index, input)| {
                                         div()
@@ -592,12 +1223,12 @@ impl Nexus {
                                             .flex_col()
                                             .gap_1()
                                             .child(div().text_xs().text_color(rgb(t.muted)).child(
-                                                tr([
-                                                    "Цена от",
-                                                    "Цена до",
-                                                    "Количество от",
-                                                    "Ранг =",
-                                                ][index]),
+                                                [
+                                                    choose("Цена от, пл.", "Min price, p"),
+                                                    choose("Цена до, пл.", "Max price, p"),
+                                                    choose("Количество от", "Min quantity"),
+                                                    choose("Точный ранг", "Exact rank"),
+                                                ][index],
                                             ))
                                             .child(
                                                 div()
@@ -609,22 +1240,29 @@ impl Nexus {
                                     }),
                             ),
                         )
-                        .when(active_filters > 0, |el| {
-                            el.child(
-                                button(t, false)
-                                    .id("market-clear-filters")
-                                    .text_xs()
-                                    .child(tr("Сбросить фильтры"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        for input in &this.market_filters {
-                                            input.update(cx, |field, cx| {
-                                                field.set_text(String::new(), cx)
-                                            });
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                        }),
+                        .when(
+                            active_filters > 0 || self.live.status != 0 || self.live.side != 0,
+                            |el| {
+                                el.child(
+                                    button(t, false)
+                                        .id("market-clear-filters")
+                                        .text_xs()
+                                        .child(choose("Сбросить фильтры", "Reset filters"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.live.status = 0;
+                                            this.live.side = 0;
+                                            for index in 0..this.market_filters.len() {
+                                                this.set_market_filter_value(
+                                                    index,
+                                                    String::new(),
+                                                    cx,
+                                                );
+                                            }
+                                            cx.notify();
+                                        })),
+                                )
+                            },
+                        ),
                 );
             }
             if let Some(snapshot) = &self.live.orders {
@@ -640,177 +1278,64 @@ impl Nexus {
                             .filter(|order| filter.matches(order))
                             .collect();
                         orders.sort_by(|a, b| {
-                            b.side.cmp(&a.side).then_with(|| {
-                                if a.side == "sell" {
-                                    a.platinum.cmp(&b.platinum)
-                                } else {
-                                    b.platinum.cmp(&a.platinum)
-                                }
-                            })
+                            let availability = |o: &Order| match o.user.status.as_str() {
+                                "ingame" => 0,
+                                "online" => 1,
+                                "offline" => 2,
+                                _ => 3,
+                            };
+                            b.side
+                                .cmp(&a.side)
+                                .then_with(|| {
+                                    if a.side == "sell" {
+                                        a.platinum.cmp(&b.platinum)
+                                    } else {
+                                        b.platinum.cmp(&a.platinum)
+                                    }
+                                })
+                                .then_with(|| availability(a).cmp(&availability(b)))
+                                .then_with(|| b.quantity.cmp(&a.quantity))
+                                .then_with(|| a.id.cmp(&b.id))
                         });
                         let summary = summarize(&orders);
-                        details = details.child(market_summary(t, &summary, self.compact));
+                        if !orders.is_empty() {
+                            details = details.child(market_summary(
+                                t,
+                                &summary,
+                                filter.rank.is_none() && item.max_rank().is_some(),
+                            ));
+                        }
                         if orders.is_empty() {
                             details = details.child(panel(t).child(choose(
                                 "В этом снимке нет предложений по выбранным фильтрам.",
                                 "No offers match the filters in this snapshot.",
                             )));
-                        }
-                        let mut table = div()
-                            .flex()
-                            .flex_col()
-                            .border_t_1()
-                            .border_color(rgba(t.border))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .px_2()
-                                    .py_2()
-                                    .text_xs()
-                                    .text_color(rgb(t.muted))
-                                    .child(div().w(px(64.)).child(tr("Ордер")))
-                                    .child(div().w(px(64.)).text_right().child(tr("Платина")))
-                                    .child(div().w(px(40.)).text_right().child(tr("Кол-во")))
-                                    .child(div().flex_1().child(tr("Игрок")))
-                                    .child(div().w(px(92.))),
-                            );
-                        // Keep the best asks and best bids visible even when the other side
-                        // has more than 100 orders. Stats above still use every filtered row.
-                        let (sell_limit, buy_limit) = if self.live.side == 0 {
-                            (
-                                100 - summary.buy_count.min(50),
-                                100 - summary.sell_count.min(50),
-                            )
                         } else {
-                            (100, 100)
-                        };
-                        let shown: Vec<_> = orders
-                            .iter()
-                            .filter(|o| o.side == "sell")
-                            .take(sell_limit)
-                            .chain(orders.iter().filter(|o| o.side == "buy").take(buy_limit))
-                            .collect();
-                        for (index, order) in shown.iter().enumerate() {
-                            let text = whisper(item, order);
-                            let variants = format!(
-                                "{}{}{}{}{}",
-                                order
-                                    .rank
-                                    .map(|n| format!(" · ранг {n}"))
-                                    .unwrap_or_default(),
-                                order
-                                    .subtype
-                                    .as_ref()
-                                    .map(|n| format!(" · {n}"))
-                                    .unwrap_or_default(),
-                                order
-                                    .charges
-                                    .map(|n| format!(" · заряды {n}"))
-                                    .unwrap_or_default(),
-                                order
-                                    .amber_stars
-                                    .map(|n| format!(" · янтарь {n}"))
-                                    .unwrap_or_default(),
-                                order
-                                    .cyan_stars
-                                    .map(|n| format!(" · циан {n}"))
-                                    .unwrap_or_default()
-                            );
-                            table = table.child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .px_2()
-                                    .py_3()
-                                    .border_b_1()
-                                    .border_color(rgba((t.foreground << 8) | 0x10))
-                                    .bg(rgba(if index % 2 == 0 {
-                                        (t.foreground << 8) | 0x03
-                                    } else {
-                                        0
-                                    }))
-                                    .child(
-                                        div()
-                                            .w(px(64.))
-                                            .flex_shrink_0()
-                                            .text_xs()
-                                            .text_color(rgb(t.muted))
-                                            .child(tr(if order.side == "sell" {
-                                                "Продажа"
-                                            } else {
-                                                "Покупка"
-                                            })),
-                                    )
-                                    .child(
-                                        div()
-                                            .w(px(64.))
-                                            .flex_shrink_0()
-                                            .text_right()
-                                            .text_color(rgb(t.accent))
-                                            .child(order.platinum.to_string()),
-                                    )
-                                    .child(
-                                        div()
-                                            .w(px(40.))
-                                            .flex_shrink_0()
-                                            .text_right()
-                                            .child(order.quantity.to_string()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .gap_1()
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .child(order.user.ingame_name.clone()),
-                                            )
-                                            .child(div().text_xs().text_color(rgb(t.muted)).child(
-                                                tr(format!(
-                                                    "{} · {} · за сделку {}{}",
-                                                    market_status_label(&order.user.status),
-                                                    order.user.platform,
-                                                    order.per_trade.unwrap_or(1),
-                                                    variants
-                                                )),
-                                            )),
-                                    )
-                                    .child(
-                                        button(t, false)
-                                            .id(("copy-whisper", index))
-                                            .flex_shrink_0()
-                                            .w(px(92.))
-                                            .px_2()
-                                            .text_xs()
-                                            .child(tr("Копировать /w"))
-                                            .on_click(move |_, _, cx| {
-                                                cx.write_to_clipboard(
-                                                    gpui::ClipboardItem::new_string(text.clone()),
-                                                )
-                                            }),
-                                    ),
-                            );
-                        }
-                        details = details.child(table);
-                        if orders.len() > shown.len() {
-                            details = details.child(
-                                div().text_xs().text_color(rgb(t.muted)).child(format!(
-                                    "{} {} / {}. {}",
-                                    choose("Показано лучших ордеров:", "Best orders shown:"),
-                                    shown.len(),
-                                    orders.len(),
-                                    choose(
-                                        "Уточни фильтры для остальных.",
-                                        "Refine filters for the rest."
-                                    ),
-                                )),
-                            );
+                            // Present a short, ordered preview of each side. Clicking a side
+                            // reveals up to 100 offers without pushing the other preview down.
+                            if self.live.side != 2 {
+                                details = details.child(market_order_group(
+                                    t,
+                                    item,
+                                    &orders,
+                                    1,
+                                    self.live.side == 0,
+                                    cx,
+                                ));
+                            }
+                            if self.live.side != 1 {
+                                details = details.child(market_order_group(
+                                    t,
+                                    item,
+                                    &orders,
+                                    2,
+                                    self.live.side == 0,
+                                    cx,
+                                ));
+                            }
+                            if summary.sell_count > 0 {
+                                details = details.child(market_distribution(t, &summary));
+                            }
                         }
                         details=details.child(div().text_xs().text_color(rgb(t.muted)).child(tr("Цены выставленных ордеров, не завершённых сделок. Варианты и количество за сделку указаны в строке. Трейд доступен по правилам платформы и Crossplay.")));
                     }
@@ -837,26 +1362,45 @@ impl Nexus {
                 "Выбери предмет слева, чтобы увидеть цены продавцов и покупателей",
             )));
         }
+        // A narrow window has room for either a catalog or full order details,
+        // not two vertically clipped scroll regions. Preserve the search and page.
+        if self.compact {
+            if self.live.market_item.is_some() {
+                return root.child(
+                    div()
+                        .id(("market-orders-scroll", self.live.order_generation as usize))
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.live.market_order_scroll)
+                        .child(details),
+                );
+            }
+            return root.child(
+                div()
+                    .id("market-catalogue")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(catalog),
+            );
+        }
         root.child(
             div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .gap_4()
-                .when(self.compact, |el| el.flex_col())
                 .child(
                     div()
-                        .id("market-list-scroll")
-                        .when(!self.compact, |el| el.w(px(264.)))
-                        .when(self.compact, |el| {
-                            el.w_full().h(px(if self.live.market_item.is_some() {
-                                144.
-                            } else {
-                                208.
-                            }))
-                        })
+                        .id("market-catalogue")
+                        .w(px(264.))
+                        .flex()
+                        .flex_col()
+                        .min_h_0()
                         .flex_shrink_0()
-                        .overflow_y_scroll()
                         .pr_3()
                         .border_r_1()
                         .border_color(rgba(t.border))
@@ -869,8 +1413,33 @@ impl Nexus {
                         .min_h_0()
                         .min_w_0()
                         .overflow_y_scroll()
+                        .track_scroll(&self.live.market_order_scroll)
                         .child(details),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn deep_link_pin_uses_exact_visible_listing_identity() {
+        let listing = |id: &str| {
+            serde_json::from_value::<nexus_domain::live::MarketItem>(serde_json::json!({"id":id,"slug":"test","gameRef":"","i18n":{"en":{"name":"Same name"}}})).unwrap()
+        };
+        let selected = listing("same-name-distinct-id");
+        let matches = vec![listing("different-id")];
+        assert_eq!(
+            super::selected_outside_page(Some(&selected), &matches).map(|i| i.id.as_str()),
+            Some("same-name-distinct-id")
+        );
+        assert!(
+            super::selected_outside_page(Some(&selected), std::slice::from_ref(&selected))
+                .is_none()
+        );
+        let mut page: Vec<_> = (0..48).map(|n| listing(&n.to_string())).collect();
+        page.push(selected.clone());
+        assert!(super::selected_outside_page(Some(&selected), &page).is_some());
+        assert!(super::selected_outside_page(None, &page).is_none());
     }
 }

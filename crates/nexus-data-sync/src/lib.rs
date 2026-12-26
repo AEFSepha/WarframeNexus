@@ -5,6 +5,7 @@ pub mod builds;
 pub mod companion;
 pub mod editor;
 pub mod live;
+mod official_recipes;
 mod planner_prices;
 pub mod profile;
 pub mod profile_transfer;
@@ -78,6 +79,7 @@ pub enum Command {
     },
     ItemImages {
         items: Vec<(String, Option<String>, Option<String>)>,
+        protected: Vec<PathBuf>,
     },
     Search {
         shelf: nexus_database::library::LibraryShelf,
@@ -96,7 +98,7 @@ pub enum Event {
         generation: u64,
         result: std::result::Result<companion::Answer, String>,
     },
-    DisplayNames(Vec<(String, String)>),
+    DisplayNames(Vec<(String, String, String)>),
     Library {
         state: nexus_database::library::LibraryShortcuts,
         favorite_finished: bool,
@@ -126,6 +128,9 @@ pub enum Event {
         source: (Option<String>, Option<String>),
         path: PathBuf,
         thumbnail: Option<PathBuf>,
+    },
+    ArtworkCachePruned {
+        paths: Vec<PathBuf>,
     },
     Error {
         operation: &'static str,
@@ -351,22 +356,47 @@ async fn synchronize_progress(
         catalog_translations(http, &[BASE, CATALOG_MIRROR], Duration::from_secs(20)).await?;
     completed(1, CATEGORIES.len() + 2);
     let mut items = BTreeMap::new();
-    for (index, category) in CATEGORIES.iter().enumerate() {
-        progress(format!(
-            "Загрузка {category} · {}/{}",
-            index + 1,
-            CATEGORIES.len()
-        ));
-        let bytes = http.get(&format!("{base}{category}.json")).await?;
-        for item in parse_category(&bytes, category, &ru)? {
-            items.entry(item.id.clone()).or_insert(item);
+    // Bound the in-flight categories; Http still spaces request starts. Merge
+    // in the fixed original category order (same unique-ID precedence as before).
+    // No DB write until every category parses successfully.
+    let ru = Arc::new(ru);
+    let mut done = 1;
+    for batch in CATEGORIES.chunks(4) {
+        let mut tasks = tokio::task::JoinSet::new();
+        for (index, category) in batch.iter().copied().enumerate() {
+            let url = format!("{base}{category}.json");
+            let http = http.clone();
+            let ru = ru.clone();
+            tasks.spawn(async move {
+                let bytes = http.get(&url).await?;
+                let parsed = parse_category(&bytes, category, &ru)?;
+                ensure!(!parsed.is_empty(), "Пустая категория {category}");
+                Ok::<_, anyhow::Error>((index, parsed))
+            });
         }
-        completed(index + 2, CATEGORIES.len() + 2);
+        let mut ordered = BTreeMap::new();
+        while let Some(result) = tasks.join_next().await {
+            let (index, parsed) = result??;
+            ordered.insert(index, parsed);
+            done += 1;
+            progress(format!(
+                "Загрузка каталога · {}/{}",
+                done - 1,
+                CATEGORIES.len()
+            ));
+            completed(done, CATEGORIES.len() + 2);
+        }
+        for parsed in ordered.into_values() {
+            for item in parsed {
+                items.entry(item.id.clone()).or_insert(item);
+            }
+        }
     }
     progress(format!(
         "Сохранение {} предметов и поискового индекса…",
         items.len()
     ));
+    official_recipes::apply(&mut items)?;
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs() as i64;
     db.replace_catalog(&items.into_values().collect::<Vec<_>>(), timestamp)
         .await?;
@@ -404,15 +434,17 @@ pub fn start_with_language(
                 runtime.block_on(async {
                     let db = Database::open(&data_dir.join("nexus.sqlite3")).await?;
                     let http = Http::new()?;
+                    if let Err(error) = official_recipes::apply_cached(&db).await {
+                        eprintln!("Recipe supplementation deferred: {error:#}");
+                    }
                     let acquisition = acquisition::Service::new(db.clone(), http.clone());
                     let live = live::Service::new(db.clone(), http.clone());
                     let builds = builds::Service::new(db.clone(), http.clone())
                         .with_images(data_dir.clone());
                     let stats = db.stats().await?;
                     let _ = events.send(Event::Ready(stats));
-                    if let Ok(names) = db.display_names().await {
-                        let _ = events.send(Event::DisplayNames(names));
-                    }
+                    // Initial display labels are published once with prepared views;
+                    // the splash itself does not render catalogue labels.
                     let syncing = Arc::new(AtomicBool::new(true));
                     tokio::spawn(startup::run(
                         db.clone(),
@@ -444,8 +476,8 @@ pub fn start_with_language(
                                     .map_err(|e| e.to_string());
                                 let _ = reply.send(result);
                             }
-                            Command::ItemImages { items } => {
-                                let _ = thumbnails.send(items);
+                            Command::ItemImages { items, protected } => {
+                                let _ = thumbnails.send(media::ImageBatch { items, protected });
                             }
                             Command::Editor(editor::EditorCommand::Image {
                                 generation,
@@ -572,7 +604,7 @@ pub fn start_with_language(
                             Command::Detail { generation, id } => {
                                 let acquisition = acquisition.clone();
                                 tokio::spawn(async move {
-                                    match db.item(&id).await {
+                                    match db.library_item(&id).await {
                                         Ok(mut item) => {
                                             // Resolve recipe identities locally, without more HTTP requests.
                                             if let Some(components) =
@@ -583,13 +615,47 @@ pub fn start_with_language(
                                                         component["uniqueName"].as_str()
                                                         && let Ok(child) = db.item(id).await
                                                     {
-                                                        component["name"] = Value::String(
-                                                            if child.name_ru.is_empty() {
-                                                                child.name
-                                                            } else {
-                                                                child.name_ru
-                                                            },
-                                                        );
+                                                        // Preserve original English identity and
+                                                        // attach Russian separately; the frontend
+                                                        // chooses the user's current locale.
+                                                        component["name"] =
+                                                            Value::String(child.name);
+                                                        component["_nameRu"] =
+                                                            Value::String(child.name_ru);
+                                                        component["_catalogPresent"] = true.into();
+                                                        // Preserve exact official blueprint labels for acquisition display;
+                                                        // the crafted part's generic name is not a second reward identity.
+                                                        if let (Some(en), Some(ru)) = (
+                                                            child.data["_officialRecipeLabelEn"]
+                                                                .as_str(),
+                                                            child.data["_officialRecipeLabelRu"]
+                                                                .as_str(),
+                                                        ) {
+                                                            component["_officialRecipeLabelEn"] =
+                                                                en.into();
+                                                            component["_officialRecipeLabelRu"] =
+                                                                ru.into();
+                                                        }
+                                                        if let Some(bp_id) =
+                                                            child.data["_recipeBlueprintId"]
+                                                                .as_str()
+                                                            && let Ok(bp) = db.item(bp_id).await
+                                                            && bp.data["_recipeResultId"].as_str()
+                                                                == Some(child.id.as_str())
+                                                            && let (Some(en), Some(ru)) = (
+                                                                bp.data["_officialRecipeLabelEn"]
+                                                                    .as_str(),
+                                                                bp.data["_officialRecipeLabelRu"]
+                                                                    .as_str(),
+                                                            )
+                                                        {
+                                                            component["_recipeBlueprintId"] =
+                                                                bp_id.into();
+                                                            component["_recipeBlueprintLabelEn"] =
+                                                                en.into();
+                                                            component["_recipeBlueprintLabelRu"] =
+                                                                ru.into();
+                                                        }
                                                     }
                                                 }
                                             }
@@ -647,7 +713,7 @@ fn spawn_sync(db: Database, http: Http, events: mpsc::Sender<Event>, syncing: Ar
         match result {
             Ok(stats) => {
                 let _ = events.send(Event::Synced(stats));
-                if let Ok(names) = db.display_names().await {
+                if let Ok(names) = db.display_labels().await {
                     let _ = events.send(Event::DisplayNames(names));
                 }
             }

@@ -3,7 +3,7 @@ use crate::{builds, catalog::CatalogItem, editor_effects as fx};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-pub const RULES: &str = "nexus-scenario-2026-12-20-v6";
+pub const RULES: &str = "nexus-scenario-2026-12-26-v9";
 pub const POLARITIES: [&str; 9] = [
     "", "madurai", "vazarin", "naramon", "zenurik", "unairu", "penjaga", "umbra", "any",
 ];
@@ -33,6 +33,8 @@ pub struct Stats {
     pub damage: BTreeMap<String, f64>,
     pub warnings: Vec<String>,
     pub applied: Vec<String>,
+    /// Real mechanics not expressible as a neutral scalar damage/stat row.
+    pub mechanics: Vec<String>,
 }
 pub fn category(item: &CatalogItem) -> &'static str {
     match item.category.as_str() {
@@ -47,6 +49,47 @@ pub fn category(item: &CatalogItem) -> &'static str {
         "SentinelWeapons" => "companion-weapons",
         _ => "unsupported",
     }
+}
+/// WFCD labels sentinel guns and melee alike as Companion Weapon; exact known
+/// game identity families distinguish their mod classes.
+fn companion_weapon_class(item: &CatalogItem) -> &str {
+    if item.category != "SentinelWeapons" {
+        return "";
+    }
+    let id = item.id.as_str();
+    if id.ends_with("SentShotgun") {
+        "Shotgun"
+    } else if id.ends_with("BurstLaserPistol") {
+        "Pistol"
+    } else if id.ends_with("SentGlaiveWeapon")
+        || id.ends_with("PrimeHeliosGlaiveWeapon")
+        || id.contains("ZanukaPetMeleeWeapon")
+    {
+        "Melee"
+    } else if [
+        "CryoxionWeapon",
+        "HextraWeapon",
+        "SwarmerWeapon",
+        "TazronWeapon",
+        "ThermocorMoaWeapon",
+        "DethMachineRifle",
+        "Gremlin",
+        "LaserRifle",
+        "SentBioWeapon",
+        "SentElecRailgun",
+        "SentinelFreezeRayPrimeRifle",
+        "SentinelFreezeRayRifle",
+    ]
+    .iter()
+    .any(|suffix| id.ends_with(suffix))
+    {
+        "Rifle"
+    } else {
+        ""
+    }
+}
+fn uses_melee_damage(item: &CatalogItem) -> bool {
+    matches!(category(item), "melee" | "archmelee") || companion_weapon_class(item) == "Melee"
 }
 pub fn new_config(item: &CatalogItem) -> Value {
     let cat = category(item);
@@ -83,6 +126,20 @@ pub fn imported(item: &CatalogItem, input: &Value) -> Value {
             c[k] = v.clone();
         }
     }
+    if input.get("reactor").is_none()
+        && let Some(enabled) = input["hasReactor"].as_bool()
+    {
+        c["reactor"] = enabled.into();
+    }
+    for placed in c["slots"]
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|slots| slots.values_mut())
+    {
+        if let Some(exact) = fx::imported_riven(item, placed) {
+            *placed = exact;
+        }
+    }
     // Missing slot polarities retain catalog defaults; the source can supply
     // only the polarities changed with Forma.
     let old = c["formaPolarities"].clone();
@@ -96,6 +153,45 @@ pub fn imported(item: &CatalogItem, input: &Value) -> Value {
             .into();
     }
     c
+}
+/// Hydrate ordinary mod/arcane records from exact IDs; source-specific configuration,
+/// ranks and editable custom Riven values are not replaced.
+pub fn hydrate_catalog<'a>(c: &mut Value, lookup: impl Fn(&str) -> Option<&'a Value>) {
+    fn enrich<'a>(row: &mut Value, key: &str, lookup: &impl Fn(&str) -> Option<&'a Value>) {
+        let old = &row[key];
+        if !old.is_object() || fx::is_riven(old) {
+            return;
+        }
+        if let Some(id) = old["uniqueName"].as_str()
+            && let Some(data) = lookup(id)
+            && data["uniqueName"].as_str() == Some(id)
+        {
+            let mut merged = data.clone();
+            // Some community records include exact weapon-variant IDs omitted by WFCD.
+            if merged["compatItems"].is_null() && old["compatItems"].is_array() {
+                merged["compatItems"] = old["compatItems"].clone();
+            }
+            row[key] = merged;
+        }
+    }
+    for row in c
+        .get_mut("slots")
+        .and_then(Value::as_object_mut)
+        .into_iter()
+        .flat_map(|slots| slots.values_mut())
+    {
+        enrich(row, "mod", &lookup);
+    }
+    for key in ["arcanes", "externalArcanes"] {
+        for row in c
+            .get_mut(key)
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            enrich(row, "arcane", &lookup);
+        }
+    }
 }
 pub fn compatible(item: &CatalogItem, m: &Value, slot: &str) -> Result<(), String> {
     if fx::is_riven(m) {
@@ -116,27 +212,40 @@ pub fn compatible(item: &CatalogItem, m: &Value, slot: &str) -> Result<(), Strin
     if (slot == "stance") != stance {
         return Err("Стойка устанавливается только в слот стойки".into());
     }
-    if slot == "exilus" && m["isExilus"].as_bool() != Some(true) {
+    // WFCD weapon utility mods use isUtility (e.g. Primed Pistol Ammo
+    // Mutation); isExilus is not populated for most weapon utility records.
+    // Respect an explicit isExilus value if one exists.
+    let exilus = m["isExilus"].as_bool().unwrap_or(m["isUtility"] == true);
+    if slot == "exilus" && !exilus {
         return Err("В эксилус нужен мод Эксилус".into());
     }
     let cat = category(item);
     let equipment_type = item.data["type"].as_str().unwrap_or("");
     let name = item.name.strip_suffix(" Prime").unwrap_or(&item.name);
+    let exact_compat = m["compatItems"]
+        .as_array()
+        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(item.id.as_str())));
     let compatible = if aura {
         cat == "warframes"
     } else if stance {
         cat == "melee" && compat.eq_ignore_ascii_case(melee_class(item))
+    } else if exact_compat {
+        true
     } else {
         match compat {
             "WARFRAME" => cat == "warframes",
             "Rifle" | "PRIMARY" => {
-                matches!(cat, "primary" | "companion-weapons") && equipment_type != "Shotgun"
+                (cat == "primary" && equipment_type != "Shotgun")
+                    || companion_weapon_class(item) == "Rifle"
             }
             "Shotgun" => {
-                matches!(cat, "primary" | "companion-weapons") && equipment_type == "Shotgun"
+                (cat == "primary" && equipment_type == "Shotgun")
+                    || companion_weapon_class(item) == "Shotgun"
             }
-            "Pistol" | "SECONDARY" => cat == "secondary",
-            "Melee" => cat == "melee",
+            "Pistol" | "SECONDARY" => {
+                cat == "secondary" || companion_weapon_class(item) == "Pistol"
+            }
+            "Melee" => cat == "melee" || companion_weapon_class(item) == "Melee",
             "COMPANION" => cat == "companions",
             "ROBOTIC" => item.category == "Sentinels" || matches!(equipment_type, "Moa" | "Hound"),
             "BEAST" => item.category == "Pets" && !matches!(equipment_type, "Moa" | "Hound"),
@@ -185,10 +294,22 @@ pub fn family(m: &Value) -> String {
     if fx::is_riven(m) {
         return "riven".into();
     }
-    let name = m["name"].as_str().unwrap_or("");
+    let name = m["name"].as_str().unwrap_or("").trim();
     match name {
         "Steel Fiber" | "Umbral Fiber" => return "steel-fiber".into(),
-        "True Steel" | "Sacrificial Steel" => return "true-steel".into(),
+        "True Steel" | "Sacrificial Steel" | "Galvanized Steel" => return "true-steel".into(),
+        "Intensify" | "Precision Intensify" => return "intensify".into(),
+        "Split Chamber" | "Galvanized Chamber" => return "split-chamber".into(),
+        "Rifle Aptitude" | "Galvanized Aptitude" => return "rifle-aptitude".into(),
+        "Argon Scope" | "Galvanized Scope" => return "argon-scope".into(),
+        "Hell's Chamber" | "Galvanized Hell" => return "hells-chamber".into(),
+        "Fatal Acceleration" | "Galvanized Acceleration" => return "fatal-acceleration".into(),
+        "Shotgun Savvy" | "Galvanized Savvy" => return "shotgun-savvy".into(),
+        "Barrel Diffusion" | "Galvanized Diffusion" => return "barrel-diffusion".into(),
+        "Sure Shot" | "Galvanized Shot" => return "sure-shot".into(),
+        "Hydraulic Crosshairs" | "Galvanized Crosshairs" => return "hydraulic-crosshairs".into(),
+        "Reflex Coil" | "Galvanized Reflex" => return "reflex-coil".into(),
+        "Melee Elementalist" | "Galvanized Elementalist" => return "melee-elementalist".into(),
         "Pressure Point" | "Primed Pressure Point" | "Sacrificial Pressure" => {
             return "pressure-point".into();
         }
@@ -205,14 +326,29 @@ pub fn family(m: &Value) -> String {
         "Archon ",
         "Umbral ",
         "Sacrificial ",
+        "Kinbound ",
         "Amalgam ",
         "Flawed ",
     ] {
         if let Some(n) = name.strip_prefix(p) {
-            return n.to_lowercase();
+            return family(&json!({"name":n}));
         }
     }
-    name.to_lowercase()
+    if name.is_empty() {
+        m["uniqueName"].as_str().unwrap_or_default().to_owned()
+    } else {
+        name.to_lowercase()
+    }
+}
+/// Exact ID or a canonical incompatible variant family.
+pub fn conflicts(a: &Value, b: &Value) -> bool {
+    a["uniqueName"]
+        .as_str()
+        .is_some_and(|id| !id.is_empty() && b["uniqueName"].as_str() == Some(id))
+        || {
+            let f = family(a);
+            !f.is_empty() && f == family(b)
+        }
 }
 pub fn raw_drain(placed: &Value) -> Option<i64> {
     let m = &placed["mod"];
@@ -220,18 +356,29 @@ pub fn raw_drain(placed: &Value) -> Option<i64> {
         .as_i64()
         .filter(|n| (-100..=100).contains(n))?;
     let rank = placed["rank"].as_u64()?.min(20) as i64;
-    Some(base.abs() + rank)
+    Some(
+        if m["uniqueName"] == "/riven" && rank == 8 && base == 18 && m["fusionLimit"] == 8 {
+            18
+        } else {
+            base.abs() + rank
+        },
+    )
 }
-pub fn polarities(slot: &str) -> &'static [&'static str] {
-    if slot.starts_with("aura-") || slot == "stance" {
-        &POLARITIES
-    } else {
-        &POLARITIES[..8]
+/// U38.5: Omni Forma is available for all mod slots (Umbra excluded from its match).
+pub fn polarities(_slot: &str) -> &'static [&'static str] {
+    &POLARITIES
+}
+fn canonical_polarity(value: &str) -> &str {
+    match value {
+        "universal" | "aura" => "any",
+        value => value,
     }
 }
 pub fn slot_cost(drain: i64, mod_polarity: &str, slot_polarity: &str, bonus: bool) -> i64 {
-    let matched = !mod_polarity.is_empty()
-        && (mod_polarity == slot_polarity || slot_polarity == "any" && mod_polarity != "umbra");
+    let mod_polarity = canonical_polarity(mod_polarity);
+    let slot_polarity = canonical_polarity(slot_polarity);
+    let matched = (!mod_polarity.is_empty() && mod_polarity == slot_polarity)
+        || (slot_polarity == "any" && mod_polarity != "umbra");
     if bonus {
         if matched {
             drain * 2
@@ -250,7 +397,7 @@ pub fn slot_cost(drain: i64, mod_polarity: &str, slot_polarity: &str, bonus: boo
 }
 pub fn capacity(item: &CatalogItem, c: &Value) -> Capacity {
     let mut result = Capacity::default();
-    let mut families = BTreeSet::new();
+    let mut installed = Vec::<&Value>::new();
     let mut old = BTreeMap::<String, u32>::new();
     let mut new = BTreeMap::<String, u32>::new();
     let keys = builds::mod_rows(category(item), c)
@@ -259,7 +406,7 @@ pub fn capacity(item: &CatalogItem, c: &Value) -> Capacity {
         .collect::<Vec<_>>();
     for slot in &keys {
         let base = base_polarity(item, slot);
-        let target = c["formaPolarities"][slot].as_str().unwrap_or(base);
+        let target = canonical_polarity(c["formaPolarities"][slot].as_str().unwrap_or(base));
         if !polarities(slot).contains(&target) {
             result
                 .errors
@@ -280,11 +427,12 @@ pub fn capacity(item: &CatalogItem, c: &Value) -> Capacity {
         if let Err(e) = compatible(item, m, slot) {
             result.errors.push(format!("{name}: {e}"));
         }
-        if !families.insert(family(m)) {
+        if installed.iter().any(|other| conflicts(other, m)) {
             result
                 .errors
                 .push(format!("Несовместимые дубликаты: {name}"));
         }
+        installed.push(m);
         let rank = placed["rank"].as_u64().unwrap_or(u64::MAX);
         if rank > m["fusionLimit"].as_u64().unwrap_or(0) {
             result.errors.push(format!("Неверный ранг: {name}"));
@@ -383,6 +531,12 @@ pub fn place(
         return Err("Неизвестный слот".into());
     }
     compatible(item, &placed["mod"], target)?;
+    if placed["rank"]
+        .as_u64()
+        .is_none_or(|rank| rank > placed["mod"]["fusionLimit"].as_u64().unwrap_or(0))
+    {
+        return Err("Неверный ранг мода".into());
+    }
     if target == "exilus" && c["exilusUnlocked"].as_bool() != Some(true) {
         return Err("Сначала открой Эксилус".into());
     }
@@ -398,12 +552,14 @@ pub fn place(
             compatible(item, &previous["mod"], s)?;
         }
     }
-    let f = family(&placed["mod"]);
     for (key, p) in c["slots"].as_object().ok_or("Нет слотов")? {
         if key != target
             && Some(key.as_str()) != source
             && p["mod"].is_object()
-            && family(&p["mod"]) == f
+            && (conflicts(&p["mod"], &placed["mod"])
+                || (source.is_some()
+                    && previous["mod"].is_object()
+                    && conflicts(&p["mod"], &previous["mod"])))
         {
             return Err("Этот мод или его вариант уже установлен".into());
         }
@@ -477,14 +633,6 @@ pub fn validate(d: &Draft) -> Result<(), String> {
     }
     Ok(())
 }
-fn text(v: &Value) -> Vec<String> {
-    v.as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect()
-}
 /// Exact unconditional stat expressions only; never extract a percent from a
 /// conditional sentence and silently add it as a permanent bonus.
 pub(crate) fn effect(s: &str) -> Option<(&str, f64)> {
@@ -494,7 +642,15 @@ pub(crate) fn effect(s: &str) -> Option<(&str, f64)> {
     }
     let (n, key) = s.split_once('%')?;
     let value = n.parse::<f64>().ok()?;
-    let key = key.trim();
+    let key = match key.trim() {
+        "to Parkour Velocity" => "Parkour Velocity",
+        "COMBO COUNT CHANCE" => "Combo Count Chance",
+        "Melee Attack Speed" => "Attack Speed",
+        "to Headshot Multiplier" => "Headshot Damage",
+        "Weakpoint Damage" => "Weak Point Damage",
+        "Weakpoint Critical Chance" => "Weak Point Critical Chance",
+        other => other,
+    };
     let allowed = [
         "Health",
         "Shield Capacity",
@@ -522,11 +678,196 @@ pub(crate) fn effect(s: &str) -> Option<(&str, f64)> {
         "Cold",
         "Electricity",
         "Toxin",
+        "Radiation",
+        "Corrosive",
+        "Magnetic",
+        "Viral",
+        "Blast",
+        "Gas",
+        "Tau Damage",
+        "Accuracy",
+        "Ammo Maximum",
+        "Shield Recharge",
+        "Shield Recharge Delay",
+        "Heavy Attack Efficiency",
+        "Heavy Attack Wind Up Speed",
+        "Casting Speed",
+        "Finisher Damage",
+        "Weak Point Damage",
+        "Blast Range",
+        "Chance to Resist Knockdown",
+        "Tau Resistance",
+        "Status Duration",
+        "Projectile Speed",
+        "Zoom",
         "Status Damage",
         "Weapon Recoil",
         "Parkour Velocity",
+        "Aim Glide/Wall Latch Duration",
+        "Aim Glide Duration",
+        "Mobility",
+        "Slide",
+        "Friction",
+        "Faster Knockdown Recovery",
+        "Faster Stagger Recovery",
+        "Toxin Resistance",
+        "Electricity Resistance",
+        "Heat Resistance",
+        "Cold Resistance",
+        "Radiation Resistance",
+        "Physical Damage Resistance",
+        "Shield Resistance to Environmental Ice Hazards",
+        "Combo Duration",
+        "Combo Count Chance",
+        "Additional Combo Count Chance",
+        "Charge Rate",
+        "Flight Speed",
+        "Dodge Speed",
+        "Revive Speed",
+        "Life Steal",
+        "Ammo Efficiency",
+        "Weak Point Critical Chance",
+        "Headshot Damage",
+        "Bodyshot Damage",
+        "Heavy Attack Damage",
+        "Slam Damage",
+        "Slam Attack Damage",
+        "Blast Radius",
+        "Beam Range",
+        "Bleedout Reduction",
+        "Status Duration on Self",
+        "Maximum Energy is filled on Spawn",
+        "from Health Orbs",
+        "Magazine Reloaded/s when Holstered",
+        "Chance to explode on Bounce (Disables Punch Through)",
+        "Damage Block",
     ];
     (value.is_finite() && allowed.contains(&key)).then_some((key, value / 100.))
+}
+/// Match a complete numerical line from the catalogue; no substring extraction
+/// from arbitrary proc text. Returns values in their native units.
+fn flat_effect(line: &str) -> Option<(&'static str, f64)> {
+    let (number, label) = line.trim().split_once(' ')?;
+    let number = number
+        .trim_end_matches(['m', 's'])
+        .replace(',', "")
+        .parse::<f64>()
+        .ok()?;
+    if !number.is_finite() {
+        return None;
+    }
+    let key = match label.trim() {
+        "Punch Through" => "Punch Through",
+        "Range" | "Melee Range" => "Range",
+        "Beam Range" => "Beam Range",
+        "Enemy Radar" => "Enemy Radar",
+        "Loot Radar" => "Loot Radar",
+        "Combo Duration" => "Combo Duration",
+        "Initial Combo" => "Initial Combo",
+        "Health Regen/s" => "Health Regen",
+        "Companion Health Regen/s" => "Companion Health Regen",
+        "Health" => "Health",
+        "Shield Capacity" => "Shield Capacity",
+        "Armor" => "Armor",
+        "Energy Max" => "Energy Max",
+        "Magazine Capacity" => "Magazine Capacity",
+        "Blast Radius" => "Blast Radius",
+        "Bounce" => "Bounce",
+        "Parry Angle" => "Parry Angle",
+        "Attraction Range (In Space)" => "Attraction Range (In Space)",
+        "Companion Recovery Time" => "Companion Recovery Time",
+        "Health per hit" => "Health per hit",
+        "Overguard Max" => "Overguard Max",
+        "Final Status Chance" => "Final Status Chance",
+        "Full Shield Gate immunity duration" => "Full Shield Gate",
+        _ => return None,
+    };
+    Some((key, number))
+}
+fn multiplier_effect(line: &str) -> Option<(&'static str, f64)> {
+    let (number, label) = line.trim().strip_prefix('x')?.split_once(' ')?;
+    let n: f64 = number.parse().ok()?;
+    if !n.is_finite() || n < 0. {
+        return None;
+    }
+    let key = match label.trim() {
+        "Max Shield Capacity" => "Max Shield Capacity",
+        "Damage to Corpus" => "Faction Corpus",
+        "Damage to Grineer" => "Faction Grineer",
+        "Damage to Infested" => "Faction Infested",
+        "Damage to Orokin" => "Faction Orokin",
+        "Damage to Murmur" => "Faction Murmur",
+        "Damage to Sentients" => "Faction Sentients",
+        "Damage to Techrot" => "Faction Techrot",
+        "Damage to Scaldra" => "Faction Scaldra",
+        _ => return None,
+    };
+    Some((key, n))
+}
+/// Exact two-part unconditional clauses; only audited paired export forms split.
+fn paired_effects(line: &str) -> Option<Vec<(&str, f64)>> {
+    let (left, right) = line.split_once(" and ")?;
+    if !left.ends_with("Projectile Speed") || !right.ends_with("Beam Range") {
+        return None;
+    }
+    Some(vec![effect(left)?, effect(right)?])
+}
+/// Conditional exact clauses retain their real rank value; callers set scenario
+/// flags explicitly rather than interpreting a proc chance as a permanent stat.
+fn gated_effect(line: &str) -> Option<(&'static str, &'static str, f64)> {
+    let (number, tail) = line.trim().trim_start_matches("and ").split_once('%')?;
+    let n: f64 = number.parse().ok()?;
+    if !n.is_finite() {
+        return None;
+    }
+    let (key, gate) = match tail.trim() {
+        "Damage while Invisible" => ("Damage", "invisible"),
+        "Damage when Aiming" => ("Damage", "aiming"),
+        "Status Chance when Aiming" => ("Status Chance", "aiming"),
+        "Accuracy when Aiming" => ("Accuracy", "aiming"),
+        "Movement Speed when Aiming" => ("Movement Speed when Aiming", "aiming"),
+        "Fire Rate when Airborne" => ("Fire Rate", "airborne"),
+        "Fire Rate when Crouching" => ("Fire Rate", "crouching"),
+        "Accuracy when Sliding" => ("Accuracy", "sliding"),
+        "Critical Chance for Slide Attack" => ("Critical Chance", "sliding"),
+        "Melee Damage on Heavy Attack" => ("Melee Damage", "heavyAttack"),
+        "Damage during Bleedout" => ("Damage", "bleedout"),
+        "Zoom while Aim Gliding" => ("Zoom", "aimGliding"),
+        "Status Chance on Lifted enemies" => ("Status Chance", "targetLifted"),
+        _ => return None,
+    };
+    Some((key, gate, n / 100.))
+}
+/// Explicit per-event/rule rows, not continuous DPS. These are useful numbers
+/// even when there is no verified target or shot sequence.
+fn event_percent(line: &str) -> Option<(&'static str, f64)> {
+    let (number, tail) = line.trim().split_once('%')?;
+    let n: f64 = number.parse().ok()?;
+    if !n.is_finite() {
+        return None;
+    }
+    let key = match tail.trim() {
+        "Ability Strength for your 4th Ability" => "Сила четвёртой способности · бонус",
+        "Damage on first shot in Magazine" => "Урон первого выстрела · бонус",
+        "Bonus Damage on final shot. Requires Magazine 6 or higher." => {
+            "Урон последнего выстрела · магазин ≥6"
+        }
+        "Chance to Explode (Use with Caution)" => "Шанс взрыва снаряда",
+        "Weakpoint Damage to enemies open to Mercy Kills" => {
+            "Урон слабой точки · цель доступна для милосердия"
+        }
+        "Chance to Resist Staggers/Knockdowns when Aiming" => {
+            "Сопротивление опрокидыванию при прицеливании"
+        }
+        "Combo Count Chance while Blocking" | "Combo Count Chance while Blocking with a Shield" => {
+            "Шанс комбо при блокировании"
+        }
+        "Additional Combo Count Chance on Lifted enemies" => "Шанс комбо по поднятой цели",
+        "Life Steal on Heavy Attack" => "Восстановление здоровья · тяжёлая атака",
+        "Chance to Resist Falls" => "Шанс не упасть",
+        _ => return None,
+    };
+    Some((key, n))
 }
 /// Relative improvements from the actual stat engine, not guesses about play style.
 /// Conditional combat effects are represented only when the configured scenario applies.
@@ -542,6 +883,7 @@ pub fn focus_tags(item: &CatalogItem, c: &Value) -> Vec<&'static str> {
     }
     let mut baseline_config = new_config(item);
     baseline_config["attack"] = c["attack"].clone();
+    baseline_config["equipmentRank"] = c["equipmentRank"].clone();
     let baseline = stats(item, &baseline_config);
     let current = stats(item, c);
     let mut tags = BTreeSet::new();
@@ -579,14 +921,87 @@ pub fn focus_tags(item: &CatalogItem, c: &Value) -> Vec<&'static str> {
     }
     tags.into_iter().collect()
 }
+/// Ignore incompatible repeats in imported/legacy drafts without mutating the saved build.
+fn calculation_config(item: &CatalogItem, c: &Value, warnings: &mut Vec<String>) -> Value {
+    let mut effective = c.clone();
+    for placed in effective["slots"]
+        .as_object_mut()
+        .into_iter()
+        .flat_map(|slots| slots.values_mut())
+    {
+        if let Some(exact) = fx::imported_riven(item, placed) {
+            *placed = exact;
+        }
+    }
+    let normalized = effective.clone();
+    let c = &normalized;
+    let mut installed = Vec::<&Value>::new();
+    for slot in builds::mod_rows(category(item), c).into_iter().flatten() {
+        let p = &c["slots"][&slot];
+        let m = &p["mod"];
+        if !m.is_object() {
+            continue;
+        }
+        let name = m["name"].as_str().unwrap_or("Мод");
+        let error = if installed.iter().any(|other| conflicts(other, m)) {
+            Some("дубликат или несовместимый вариант".to_owned())
+        } else if let Err(error) = compatible(item, m, &slot) {
+            Some(error)
+        } else if p["rank"]
+            .as_u64()
+            .is_none_or(|rank| rank > m["fusionLimit"].as_u64().unwrap_or(0))
+        {
+            Some("неверный или неизвестный ранг".to_owned())
+        } else if slot == "exilus" && c["exilusUnlocked"] != true {
+            Some("Эксилус заблокирован".to_owned())
+        } else {
+            None
+        };
+        if let Some(error) = error {
+            warnings.push(format!("{name}: {error}"));
+            effective["slots"][&slot] = json!({});
+        } else {
+            installed.push(m);
+        }
+    }
+    effective
+}
 pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
     let mut result = Stats::default();
-    if crate::builds::incarnon::enabled(c) {
-        result
-            .warnings
-            .push("Эволюции Инкарнона не участвуют в расчёте характеристик".into());
+    let effective = calculation_config(item, c, &mut result.warnings);
+    let c = &effective;
+    let equipment_rank = c["equipmentRank"]
+        .as_u64()
+        .unwrap_or(30)
+        .min(max_rank(item, c) as u64);
+    let rank_stats = crate::frame_rank::ranked(item, equipment_rank);
+    if category(item) == "warframes" && equipment_rank != 0 && rank_stats.is_none() {
+        result.warnings.push(format!("Ранг {equipment_rank}: точные базовые параметры не подтверждены; показан ранг 0 из каталога"));
     }
-    let mut bonuses = BTreeMap::<String, f64>::new();
+    let base_stat = |key: &str| {
+        rank_stats
+            .and_then(|r| match key {
+                "health" => Some(r.health),
+                "shield" => Some(r.shield),
+                "armor" => Some(r.armor),
+                "power" => Some(r.power),
+                _ => None,
+            })
+            .or_else(|| item.data[key].as_f64())
+    };
+    let incarnon = crate::builds::incarnon::resolve(item, c);
+    result.applied.extend(incarnon.applied.iter().cloned());
+    result.mechanics.extend(incarnon.mechanics.iter().cloned());
+    result.warnings.extend(incarnon.warnings.iter().cloned());
+    let selected_attack = c["attack"].as_u64().unwrap_or(0) as usize;
+    let heavy_attack = item.data["attacks"][selected_attack]["name"]
+        .as_str()
+        .is_some_and(|n| n.contains("Heavy"));
+    let mut bonuses = incarnon.relative.clone();
+    let mut flats = BTreeMap::<String, f64>::new();
+    let mut multipliers = BTreeMap::<String, f64>::new();
+    let mut multishot_locked = false;
+    let mut punch_locked = false;
     let mut order = Vec::<String>::new();
     let mut set_counts = BTreeMap::<String, usize>::new();
     for p in c["slots"].as_object().into_iter().flat_map(|o| o.values()) {
@@ -626,32 +1041,38 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
                 })
                 .collect::<Vec<_>>()
         } else {
-            text(&m["levelStats"][rank]["stats"])
+            fx::lines(m, rank)
         };
         if lines.is_empty() {
-            result
-                .warnings
-                .push(format!("{name}: эффекты/комплект не рассчитаны"));
+            if m["type"].as_str().is_some_and(|s| s.contains("Stance")) {
+                result.mechanics.push(format!(
+                    "{name}: стойка меняет приёмы и комбо; вместимость учтена"
+                ));
+            } else {
+                result
+                    .warnings
+                    .push(format!("{name}: нет числовых эффектов выбранного ранга"));
+            }
             continue;
         }
         let set = m["modSet"].as_str().unwrap_or("");
         let count = *set_counts.get(set).unwrap_or(&1);
-        let known_set = set.contains("UmbraSetMod") || set.contains("Sacrifice");
+        let known_set = matches!(
+            set.rsplit('/').next(),
+            Some("UmbraSetMod" | "SacrificeSetMod" | "AllianceSetMod")
+        );
         let set_multiplier = if known_set && count >= 2 {
             1. + m["modSetValues"][count - 2].as_f64().unwrap_or(0.)
         } else {
             1.
         };
-        if !set.is_empty() && !known_set {
-            result
-                .warnings
-                .push(format!("{name}: бонус комплекта не включён"));
-        }
         for original in lines {
             let line = if let Some(prefix) = original.strip_suffix(" (x2 for Heavy Attacks)") {
-                result.warnings.push(format!(
-                    "{name}: показан обычный удар; удвоение шанса крита тяжёлой атаки не включено"
-                ));
+                if !heavy_attack {
+                    result
+                        .mechanics
+                        .push(format!("{name}: шанс крита при тяжёлом ударе удваивается"));
+                }
                 prefix.to_owned()
             } else if let Some(prefix) = original.strip_suffix(" (x2 for Bows)") {
                 prefix.to_owned()
@@ -662,17 +1083,114 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
             if let Some((key, value)) = effect(&line) {
                 *bonuses.entry(key.into()).or_default() += value
                     * set_multiplier
-                    * if original.ends_with(" (x2 for Bows)")
-                        && item.data["type"].as_str() == Some("Bow")
+                    * if (original.ends_with(" (x2 for Bows)")
+                        && item.data["type"].as_str() == Some("Bow"))
+                        || (original.ends_with(" (x2 for Heavy Attacks)") && heavy_attack)
                     {
                         2.
                     } else {
                         1.
                     };
+                if key == "Chance to explode on Bounce (Disables Punch Through)" {
+                    punch_locked = true;
+                }
+                result.applied.push(format!("{name} · {}: {line}", rank));
                 if ["Heat", "Cold", "Electricity", "Toxin"].contains(&key)
                     && !order.iter().any(|k| k.eq_ignore_ascii_case(key))
                 {
                     order.push(key.to_lowercase());
+                }
+            } else if let Some((key, value)) = flat_effect(&line) {
+                *flats.entry(key.into()).or_default() += value;
+                result.applied.push(format!("{name}: {line}"));
+            } else if let Some((key, value)) = multiplier_effect(&line) {
+                if key.starts_with("Faction ") {
+                    *multipliers.entry(key.into()).or_insert(1.) += (value - 1.) * set_multiplier;
+                } else {
+                    *multipliers.entry(key.into()).or_insert(1.) *= value;
+                }
+                result.applied.push(format!("{name}: {line}"));
+            } else if let Some(pairs) = paired_effects(&line) {
+                for (key, n) in pairs {
+                    *bonuses.entry(key.into()).or_default() += n;
+                }
+                result.applied.push(format!("{name}: {line}"));
+            } else if let Some((key, gate, n)) = gated_effect(&line) {
+                if (gate == "heavyAttack" && heavy_attack)
+                    || (gate != "heavyAttack" && c["scenario"][gate] == true)
+                {
+                    *bonuses.entry(key.into()).or_default() += n;
+                    result.applied.push(format!("{name}: {line}"));
+                } else {
+                    result
+                        .mechanics
+                        .push(format!("{name}: {line} · условие выключено"));
+                }
+            } else if let Some(n) = line
+                .strip_prefix("Squad Receives +")
+                .and_then(|v| v.strip_suffix("% Status Chance"))
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|_| name == "Elemental Focus")
+            {
+                result.values.push((
+                    "Elemental Focus · шанс статуса отряда".into(),
+                    n,
+                    "%".into(),
+                ));
+            } else if let Some(n) = line
+                .strip_prefix("Squad Receives +")
+                .and_then(|v| v.strip_suffix("% Overshield Capacity"))
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|_| name == "Sentient Training")
+            {
+                result.values.push((
+                    "Sentient Training · вместимость сверхщитов отряда".into(),
+                    n,
+                    "%".into(),
+                ));
+            } else if let Some(n) = line
+                .strip_prefix("Squad converts ")
+                .and_then(|v| {
+                    v.strip_suffix("% of Energy spent to Shields while Overshields are inactive")
+                })
+                .and_then(|v| v.parse::<f64>().ok())
+                .filter(|_| name == "Brief Respite")
+            {
+                result.values.push((
+                    "Brief Respite · энергия в щиты без сверхщитов".into(),
+                    n,
+                    "%".into(),
+                ));
+                result.mechanics.push("Brief Respite: преобразование энергии при применении способностей, только без активных сверхщитов".into());
+            } else if let Some((label, n)) = event_percent(&line) {
+                result.values.push((label.into(), n, "%".into()));
+                result
+                    .mechanics
+                    .push(format!("{name}: {line} · только для указанного события"));
+            } else if let Some(raw) =
+                line.strip_suffix("% Weak Point Critical Chance. Multishot cannot be modified.")
+                && matches!(name, "Primary Acuity" | "Pistol Acuity")
+                && let Ok(n) = raw.parse::<f64>()
+            {
+                multishot_locked = true;
+                *bonuses
+                    .entry("Weak Point Critical Chance".into())
+                    .or_default() += n / 100.;
+                result
+                    .applied
+                    .push(format!("{name}: мультивыстрел не изменяется"));
+            } else if let Some(raw) = line.strip_suffix("% Critical Chance and Damage when Aiming")
+                && name == "Critical Focus"
+                && let Ok(n) = raw.parse::<f64>()
+            {
+                if c["scenario"]["aiming"] == true {
+                    *bonuses.entry("Critical Chance".into()).or_default() += n / 100.;
+                    *bonuses.entry("Critical Damage".into()).or_default() += n / 100.;
+                    result.applied.push(format!("{name}: {line}"));
+                } else {
+                    result
+                        .mechanics
+                        .push(format!("{name}: {line} · прицеливание выключено"));
                 }
             } else if fx::is_riven(m) {
                 if let Some((n, key)) = line.split_once('%')
@@ -681,9 +1199,131 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
                     *bonuses.entry(key.trim().into()).or_default() += n / 100.;
                 }
             } else if !fx::covered_mod(m) {
-                result.warnings.push(format!("{name}: {line}"));
+                let scalar_terms = [
+                    "Damage",
+                    "Critical",
+                    "Status Chance",
+                    "Ability Strength",
+                    "Ability Duration",
+                    "Ability Range",
+                    "Ability Efficiency",
+                    "Health",
+                    "Shield",
+                    "Armor",
+                    "Multishot",
+                    "Fire Rate",
+                    "Reload Speed",
+                    "Attack Speed",
+                ];
+                if scalar_terms.iter().any(|term| line.contains(term)) {
+                    result.warnings.push(format!("{name}: {line}"));
+                } else {
+                    result.mechanics.push(format!("{name}: {line}"));
+                }
             }
         }
+    }
+    // Current game catalogue includes standalone set definitions; DE U41 fixed
+    // non-applying set bonuses, and U38.5 scopes them to active equipment.
+    // Count only this actual configuration, never unequipped external pieces.
+    for (set, count) in set_counts {
+        let count = count as f64;
+        let (label, amount, unit) = match set.rsplit('/').next().unwrap_or("") {
+            "AugurSetMod" => ("Augur · энергия в щиты", 40. * count.min(6.), "%"),
+            "GladiatorSetMod" => {
+                let percent = 10. * count.min(6.);
+                if uses_melee_damage(item) {
+                    let combo = c["scenario"]["combo"].as_u64().unwrap_or(1).clamp(1, 12) - 1;
+                    *bonuses.entry("Critical Chance".into()).or_default() +=
+                        percent * combo as f64 / 100.;
+                }
+                (
+                    "Gladiator · крит. шанс за уровень комбо ближнего боя",
+                    percent,
+                    "%",
+                )
+            }
+            "VigilanteSetMod" => (
+                "Vigilante · шанс повышения уровня крита основного оружия",
+                5. * count.min(6.),
+                "%",
+            ),
+            "BorealSetMod" => (
+                "Boreal · снижение урона в воздухе",
+                20. * count.min(3.),
+                "%",
+            ),
+            "SpiderSetMod" => (
+                "Proton · снижение урона при зацепе за стену",
+                [17., 33., 50.][count.clamp(1., 3.) as usize - 1],
+                "%",
+            ),
+            "RaptorSetMod" => (
+                "Motus · иммунитет к опрокидыванию в воздухе",
+                [33., 67., 100.][count.clamp(1., 3.) as usize - 1],
+                "%",
+            ),
+            "SynthSetMod" => (
+                "Synth · перезарядка убранного оружия в секунду",
+                5. * count.min(4.),
+                "%",
+            ),
+            "HunterSetMod" => (
+                "Hunter · урон компаньона по цели с разрезом",
+                25. * count.min(6.),
+                "%",
+            ),
+            "NiraSetMod" => (
+                "Nira · бонус урона ударом по земле",
+                150. * count.min(3.),
+                "%",
+            ),
+            "AmarSetMod" => (
+                "Amar · дальность телепорта при тяжёлом ударе",
+                10. * count.min(3.),
+                "м",
+            ),
+            "AshenSetMod" => (
+                "Carnis · снижение точности врагов после тяжёлого убийства",
+                10. * count.min(3.),
+                "%",
+            ),
+            "HawkSetMod" => (
+                "Aero · длительность сна после приземления",
+                3. * count.min(3.),
+                "с",
+            ),
+            "FemurSetMod" => (
+                "Saxum · взрыв поднятой цели от её максимального здоровья",
+                10. * count.min(3.),
+                "%",
+            ),
+            "BonebladeSetMod" => (
+                "Jugulus · урон пронзанием от щупалец",
+                25. * count.min(3.),
+                "",
+            ),
+            "StrainSetMod" => ("Strain · максимальное число кист", 2. * count.min(4.), ""),
+            "MechaSetMod" => (
+                "Mecha · радиус переноса статусов отмеченной цели",
+                7.5 * count.min(4.),
+                "м",
+            ),
+            "TekSetMod" => (
+                "Tek · урон в секунду в отмеченной зоне",
+                50. * count.min(4.),
+                "/с",
+            ),
+            "UmbraSetMod" | "SacrificeSetMod" | "AllianceSetMod" => continue,
+            _ => {
+                result
+                    .mechanics
+                    .push(format!("Комплект {set}: точный бонус не подтверждён"));
+                continue;
+            }
+        };
+        result.values.push((label.into(), amount, unit.into()));
+        result.mechanics.push(format!("{label}: учтены только {count} мод(а) текущего снаряжения; бонус другого оружия или варфрейма не предполагается"));
     }
     let mut ability_scenario = c.clone();
     let h = &c[crate::editor_upgrades::helminth_key(item)];
@@ -701,7 +1341,6 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
     scenario.applied.extend(upgrades.effects.applied);
     scenario.warnings.extend(upgrades.effects.warnings);
     result.values.extend(upgrades.values);
-    let mut flats = BTreeMap::<String, f64>::new();
     let mut final_crit = 0.;
     let mut gun_co = 0.;
     let mut final_damage = 1.;
@@ -718,7 +1357,7 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
             _ => *bonuses.entry(stat).or_default() += n,
         }
     }
-    result.applied = scenario.applied;
+    result.applied.extend(scenario.applied);
     result.warnings.extend(scenario.warnings);
     let helminth = crate::editor_upgrades::resolve_helminth(
         item,
@@ -728,10 +1367,14 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
             duration: 1. + bonuses.get("Ability Duration").copied().unwrap_or(0.),
             range: 1. + bonuses.get("Ability Range").copied().unwrap_or(0.),
             efficiency: 1. + bonuses.get("Ability Efficiency").copied().unwrap_or(0.),
-            shields: (item.data["shield"].as_f64().unwrap_or(0.)
+            shields: (base_stat("shield").unwrap_or(0.)
                 * (1. + bonuses.get("Shield Capacity").copied().unwrap_or(0.))
                 + flats.get("Shield Capacity").copied().unwrap_or(0.))
-            .max(0.),
+            .max(0.)
+                * multipliers
+                    .get("Max Shield Capacity")
+                    .copied()
+                    .unwrap_or(1.),
         },
     );
     for upgrade in [helminth] {
@@ -755,7 +1398,7 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
             }
         }
     }
-    let armor = (item.data["armor"].as_f64().unwrap_or(0.)
+    let armor = (base_stat("armor").unwrap_or(0.)
         * (1. + bonuses.get("Armor").copied().unwrap_or(0.))
         + flats.get("Armor").copied().unwrap_or(0.))
     .max(0.);
@@ -766,8 +1409,7 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
     result.applied.extend(derived.applied);
     result.warnings.extend(derived.warnings);
     let energy = if category(item) == "warframes" {
-        item.data["power"].as_f64().unwrap_or(0.)
-            * (1. + bonuses.get("Energy Max").copied().unwrap_or(0.))
+        base_stat("power").unwrap_or(0.) * (1. + bonuses.get("Energy Max").copied().unwrap_or(0.))
             + flats.get("Energy Max").copied().unwrap_or(0.)
     } else {
         0.
@@ -809,7 +1451,7 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
             ("power", "Energy Max", "Энергия", ""),
             ("sprint", "Sprint Speed", "Скорость", ""),
         ] {
-            if let Some(base) = item.data[key].as_f64() {
+            if let Some(base) = base_stat(key) {
                 result.values.push((
                     label.into(),
                     if bonus == "Shield Capacity"
@@ -822,6 +1464,11 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
                         (base * (1. + b(bonus)) + flats.get(bonus).copied().unwrap_or(0.)).max(0.)
                             * if bonus == "Sprint Speed" {
                                 movement_speed
+                            } else if bonus == "Shield Capacity" {
+                                multipliers
+                                    .get("Max Shield Capacity")
+                                    .copied()
+                                    .unwrap_or(1.)
                             } else {
                                 1.
                             }
@@ -830,8 +1477,8 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
                 ));
             }
         }
-        if category(item) == "warframes" {
-            let health = (item.data["health"].as_f64().unwrap_or(0.) * (1. + b("Health"))
+        if matches!(category(item), "warframes" | "archwing") {
+            let health = (base_stat("health").unwrap_or(0.) * (1. + b("Health"))
                 + flats.get("Health").copied().unwrap_or(0.))
             .max(0.);
             let regen = health * b("Health Regeneration")
@@ -870,10 +1517,21 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
                 }
             }
         }
+        let previous_total: f64 = raw.values().sum();
+        if incarnon.base_damage != 0. && previous_total > 0. {
+            let scale = (previous_total + incarnon.base_damage).max(0.) / previous_total;
+            for n in raw.values_mut() {
+                *n *= scale;
+            }
+        } else if incarnon.base_damage != 0. {
+            result
+                .warnings
+                .push("Инкарнон: нет базового распределения урона для прибавки".into());
+        }
         let total: f64 = raw.values().sum();
         let multiplier = (1.
             + b("Damage")
-            + if category(item) == "melee" {
+            + if uses_melee_damage(item) {
                 b("Melee Damage")
             } else {
                 0.
@@ -898,10 +1556,36 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
                 order.push(element.into());
             }
         }
-        for (element, key) in [("corrosive", "Corrosive"), ("viral", "Viral")] {
+        for (element, key) in [
+            ("corrosive", "Corrosive"),
+            ("viral", "Viral"),
+            ("radiation", "Radiation"),
+            ("magnetic", "Magnetic"),
+            ("blast", "Blast"),
+            ("gas", "Gas"),
+            ("tau", "Tau Damage"),
+        ] {
             let n = total * b(key);
             if n != 0. {
                 *raw.entry(element.into()).or_default() += n;
+            }
+        }
+        if b("Tau Damage") > 0. {
+            let combinations = [
+                ("impact", "Impact", "Bind"),
+                ("puncture", "Puncture", "Marrow"),
+                ("slash", "Slash", "Rend"),
+            ];
+            let paired: Vec<_> = combinations
+                .iter()
+                .filter(|(physical, key, _)| {
+                    b(key) > 0. && raw.get(*physical).is_some_and(|n| *n > 0.)
+                })
+                .map(|(_, _, combined)| *combined)
+                .collect();
+            if !paired.is_empty() {
+                result.warnings.push(format!("Тау + физический мод: возможны {}. DE U45 подтверждает сочетания, но не долю объединённого урона; показано распределение до объединения", paired.join(" / ")));
+                result.mechanics.push("Bind: притяжение к погибшим целям (5 м + 1 м за стак); Marrow: перенаправление урона (15% за стак, общий предел 80%); Rend: сферы здоровья/энергии (20%/5% за стак). Эти эффекты не входят в нейтральный DPS".into());
             }
         }
         // Scan installed mods left-to-right, then append innate basic elements.
@@ -949,24 +1633,60 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
         let base_crit = a["crit_chance"]
             .as_f64()
             .map(|n| n / 100.)
-            .or_else(|| item.data["criticalChance"].as_f64());
+            .or_else(|| item.data["criticalChance"].as_f64())
+            .map(|n| (n + incarnon.base.get("Critical Chance").copied().unwrap_or(0.)).max(0.));
+        let conditional_mult = if let Some((threshold, amount)) = incarnon.threshold_critical_damage
+        {
+            if base_crit.is_some_and(|value| {
+                (value * (1. + b("Critical Chance")) + final_crit).max(0.) < threshold
+            }) {
+                result.applied.push(format!(
+                    "Инкарнон: базовый крит. множитель +{amount} при шансе ниже {}%",
+                    threshold * 100.
+                ));
+                amount
+            } else {
+                result.mechanics.push(format!(
+                    "Инкарнон: эффект крит. множителя активен только при шансе ниже {}%",
+                    threshold * 100.
+                ));
+                0.
+            }
+        } else {
+            0.
+        };
         let base_mult = a["crit_mult"]
             .as_f64()
-            .or_else(|| item.data["criticalMultiplier"].as_f64());
+            .or_else(|| item.data["criticalMultiplier"].as_f64())
+            .map(|n| {
+                (n + conditional_mult + incarnon.base.get("Critical Damage").copied().unwrap_or(0.))
+                    .max(0.)
+            });
         let status = a["status_chance"]
             .as_f64()
             .map(|n| n / 100.)
-            .or_else(|| item.data["procChance"].as_f64());
+            .or_else(|| item.data["procChance"].as_f64())
+            .map(|n| (n + incarnon.base.get("Status Chance").copied().unwrap_or(0.)).max(0.));
         let speed = a["speed"]
             .as_f64()
             .or_else(|| item.data["fireRate"].as_f64());
         let pellets = if attack == 0 {
-            item.data["multishot"].as_f64().unwrap_or(1.).max(1.)
+            Some(
+                (item.data["multishot"].as_f64().unwrap_or(1.)
+                    + incarnon.base.get("Multishot").copied().unwrap_or(0.))
+                .max(1.),
+            )
         } else {
-            1.
+            a["multishot"].as_f64().filter(|n| *n > 0.)
         };
-        if attack > 0 {
-            result.warnings.push("Альтернативный режим: эволюции Инкарнона и число снарядов не добавлены автоматически".into());
+        let multishot_bonus = if multishot_locked { 0. } else { b("Multishot") };
+        if multishot_locked {
+            result
+                .mechanics
+                .push("Acuity: базовый мультивыстрел не изменяется модами".into());
+        }
+        if pellets.is_none() {
+            result.mechanics.push("Для этой отдельной атаки число снарядов не подтверждено; показан урон компонента без DPS всей очереди".into());
         }
         let hit: f64 = result.damage.values().sum();
         result.values.push(("Урон / снаряд".into(), hit, "".into()));
@@ -976,7 +1696,7 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
             (status, "Status Chance", "Шанс статуса", 100., "%"),
             (
                 speed,
-                if category(item) == "melee" {
+                if uses_melee_damage(item) {
                     "Attack Speed"
                 } else {
                     "Fire Rate"
@@ -994,6 +1714,8 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
                             final_crit
                         } else if bonus == "Critical Damage" {
                             flats.get("Critical Damage").copied().unwrap_or(0.)
+                        } else if bonus == "Status Chance" {
+                            flats.get("Final Status Chance").copied().unwrap_or(0.) / 100.
                         } else {
                             0.
                         })
@@ -1003,15 +1725,25 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
                 ));
             }
         }
-        result.values.push((
-            "Мультивыстрел · множитель".into(),
-            pellets * (1. + b("Multishot")).max(0.),
-            "×".into(),
-        ));
+        if let Some(pellets) = pellets {
+            result.values.push((
+                "Мультивыстрел · множитель".into(),
+                pellets * (1. + multishot_bonus).max(0.),
+                "×".into(),
+            ));
+        }
         if let Some(n) = item.data["magazineSize"].as_f64() {
             result.values.push((
                 "Магазин".into(),
-                (n * (1. + b("Magazine Capacity"))).round().max(1.),
+                ((n + incarnon
+                    .base
+                    .get("Magazine Capacity")
+                    .copied()
+                    .unwrap_or(0.))
+                    * (1. + b("Magazine Capacity"))
+                    + flats.get("Magazine Capacity").copied().unwrap_or(0.))
+                .round()
+                .max(1.),
                 "".into(),
             ));
         }
@@ -1022,7 +1754,9 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
                 "с".into(),
             ));
         }
-        if let (Some(crit), Some(mult), Some(speed)) = (base_crit, base_mult, speed) {
+        if let (Some(crit), Some(mult), Some(speed), Some(pellets)) =
+            (base_crit, base_mult, speed, pellets)
+        {
             let crit = (crit * (1. + b("Critical Chance")) + final_crit).max(0.);
             let mult = (mult * (1. + b("Critical Damage"))
                 + flats.get("Critical Damage").copied().unwrap_or(0.))
@@ -1033,7 +1767,7 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
                 + fraction * (1. + (tier + 1.) * (mult - 1.)).max(0.);
             let rate = (speed
                 * (1.
-                    + b(if category(item) == "melee" {
+                    + b(if uses_melee_damage(item) {
                         "Attack Speed"
                     } else {
                         "Fire Rate"
@@ -1041,9 +1775,68 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
             .max(0.);
             result.values.push((
                 "Условный burst DPS".into(),
-                hit * pellets * expected_crit * (1. + b("Multishot")).max(0.) * rate,
+                hit * pellets * expected_crit * (1. + multishot_bonus).max(0.) * rate,
                 "".into(),
             ));
+            if incarnon.noncritical_expected_bonus > 0. {
+                let expected =
+                    expected_crit + (1. - crit).clamp(0., 1.) * incarnon.noncritical_expected_bonus;
+                result.values.push((
+                    "Ожидаемый DPS · случайный эффект Инкарнона".into(),
+                    hit * pellets * expected * (1. + multishot_bonus).max(0.) * rate,
+                    "".into(),
+                ));
+                result.mechanics.push("Ожидаемый DPS Инкарнона учитывает подтверждённый шанс эффекта некритического попадания; это математическое среднее, не гарантированный урон".into());
+            }
+        }
+        for (key, source, label, unit) in [
+            ("Range", "range", "Дальность ближнего боя", "м"),
+            ("Combo Duration", "comboDuration", "Длительность комбо", "с"),
+            ("Ammo Maximum", "ammo", "Запас боеприпасов", ""),
+            ("Punch Through", "punchThrough", "Пронзание навылет", "м"),
+        ] {
+            let base = incarnon
+                .absolute
+                .get(key)
+                .copied()
+                .or_else(|| item.data[source].as_f64())
+                .or_else(|| {
+                    if key == "Punch Through" {
+                        Some(0.)
+                    } else {
+                        None
+                    }
+                });
+            let flat = incarnon.base.get(key).copied().unwrap_or(0.)
+                + flats.get(key).copied().unwrap_or(0.);
+            if let Some(base) = base {
+                if base != 0.
+                    || flat != 0.
+                    || b(key) != 0.
+                    || (key == "Punch Through" && punch_locked)
+                {
+                    let n = if key == "Punch Through" && punch_locked {
+                        0.
+                    } else {
+                        ((base + incarnon.base.get(key).copied().unwrap_or(0.)) * (1. + b(key))
+                            + flats.get(key).copied().unwrap_or(0.))
+                        .max(0.)
+                    };
+                    result.values.push((label.into(), n, unit.into()));
+                }
+            } else if flat != 0. {
+                result
+                    .values
+                    .push((format!("{label} · прибавка"), flat, unit.into()));
+            }
+        }
+        if let Some(base_efficiency) = incarnon.absolute.get("Heavy Attack Efficiency") {
+            result.values.push((
+                "Инкарнон · базовая эффективность тяжёлой атаки".into(),
+                base_efficiency * 100.,
+                "%".into(),
+            ));
+            result.mechanics.push("Базовая эффективность тяжёлой атаки Инкарнона указана отдельно от модов: взаимодействие с пределом и другими источниками не проверено".into());
         }
         if raw.is_empty() {
             result
@@ -1058,6 +1851,109 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
         ("Projectile Speed", "Бонус скорости снаряда"),
         ("Parkour Velocity", "Бонус скорости паркура"),
         ("Status Damage", "Бонус урона статусов"),
+        ("Accuracy", "Бонус точности"),
+        ("Ammo Maximum", "Бонус запаса боеприпасов"),
+        ("Shield Recharge", "Бонус регенерации щитов"),
+        ("Shield Recharge Delay", "Бонус задержки регенерации щитов"),
+        (
+            "Heavy Attack Efficiency",
+            "Бонус эффективности тяжёлых атак",
+        ),
+        (
+            "Heavy Attack Wind Up Speed",
+            "Бонус подготовки тяжёлых атак",
+        ),
+        ("Casting Speed", "Бонус скорости применения способностей"),
+        ("Finisher Damage", "Бонус урона добиваний"),
+        ("Weak Point Damage", "Бонус урона слабых точек"),
+        ("Blast Range", "Бонус радиуса взрыва"),
+        (
+            "Chance to Resist Knockdown",
+            "Бонус сопротивления опрокидыванию",
+        ),
+        ("Tau Resistance", "Бонус сопротивления урону Тау"),
+        (
+            "Adaptation Resistance",
+            "Адаптация · сопротивление одному типу",
+        ),
+        ("Toxin Resistance", "Сопротивление токсину · бонус"),
+        ("Heat Resistance", "Сопротивление огню · бонус"),
+        ("Cold Resistance", "Сопротивление холоду · бонус"),
+        (
+            "Electricity Resistance",
+            "Сопротивление электричеству · бонус",
+        ),
+        ("Radiation Resistance", "Сопротивление радиации · бонус"),
+        (
+            "Physical Damage Resistance",
+            "Физическое сопротивление · бонус",
+        ),
+        (
+            "Aim Glide/Wall Latch Duration",
+            "Длительность планирования и зацепа · бонус",
+        ),
+        ("Aim Glide Duration", "Длительность планирования · бонус"),
+        ("Mobility", "Мобильность · бонус"),
+        ("Slide", "Скольжение · бонус"),
+        ("Friction", "Трение · бонус"),
+        (
+            "Faster Knockdown Recovery",
+            "Скорость восстановления после опрокидывания · бонус",
+        ),
+        (
+            "Faster Stagger Recovery",
+            "Скорость восстановления после ошеломления · бонус",
+        ),
+        (
+            "Shield Resistance to Environmental Ice Hazards",
+            "Защита щитов от холода окружения",
+        ),
+        ("Combo Count Chance", "Шанс дополнительного комбо · бонус"),
+        (
+            "Additional Combo Count Chance",
+            "Дополнительный шанс комбо · бонус",
+        ),
+        ("Charge Rate", "Скорость заряда · бонус"),
+        ("Flight Speed", "Скорость полёта · бонус"),
+        ("Dodge Speed", "Скорость уклонения · бонус"),
+        ("Revive Speed", "Скорость воскрешения · бонус"),
+        ("Life Steal", "Вампиризм"),
+        ("Ammo Efficiency", "Эффективность боеприпасов"),
+        (
+            "Weak Point Critical Chance",
+            "Критический шанс слабой точки · бонус",
+        ),
+        ("Headshot Damage", "Урон в голову · бонус"),
+        ("Bodyshot Damage", "Урон в корпус · бонус"),
+        ("Heavy Attack Damage", "Тяжёлые атаки · бонус урона"),
+        ("Slam Damage", "Урон удара о землю · бонус"),
+        ("Slam Attack Damage", "Урон удара о землю · бонус"),
+        ("Blast Radius", "Радиус взрыва · бонус"),
+        ("Slam Radius", "Радиус удара о землю · бонус"),
+        ("Beam Range", "Длина луча · бонус"),
+        ("Bleedout Reduction", "Снижение времени кровотечения"),
+        (
+            "Status Duration on Self",
+            "Длительность статуса на себе · бонус",
+        ),
+        (
+            "Maximum Energy is filled on Spawn",
+            "Энергия при появлении · доля",
+        ),
+        ("from Health Orbs", "Эффективность сфер здоровья"),
+        (
+            "Magazine Reloaded/s when Holstered",
+            "Перезарядка магазина в кобуре",
+        ),
+        (
+            "Chance to explode on Bounce (Disables Punch Through)",
+            "Шанс взрыва при отскоке",
+        ),
+        ("Damage Block", "Блокирование урона · бонус"),
+        (
+            "Movement Speed when Aiming",
+            "Скорость при прицеливании · бонус",
+        ),
     ] {
         if b(key) != 0. {
             result
@@ -1065,8 +1961,75 @@ pub fn stats(item: &CatalogItem, c: &Value) -> Stats {
                 .push((label.into(), b(key) * 100., "%".into()));
         }
     }
+    for (key, label, unit) in [
+        ("Enemy Radar", "Радар врагов · прибавка", "м"),
+        ("Loot Radar", "Радар добычи · прибавка", "м"),
+        ("Initial Combo", "Начальное комбо", ""),
+        ("Beam Range", "Длина луча · прибавка", "м"),
+        ("Blast Radius", "Радиус взрыва · прибавка", "м"),
+        ("Bounce", "Количество отскоков · изменение", ""),
+        ("Parry Angle", "Угол парирования · прибавка", "°"),
+        (
+            "Attraction Range (In Space)",
+            "Дальность притяжения в космосе · прибавка",
+            "м",
+        ),
+        (
+            "Companion Recovery Time",
+            "Время восстановления компаньона · изменение",
+            "с",
+        ),
+        (
+            "Companion Health Regen",
+            "Регенерация здоровья компаньона",
+            "/с",
+        ),
+        ("Health per hit", "Здоровье за попадание", ""),
+        ("Overguard Max", "Максимальная сверхзащита · эффект", ""),
+        (
+            "Full Shield Gate",
+            "Неуязвимость при полном сбитии щитов",
+            "с",
+        ),
+        (
+            "Heavy Attack Efficiency",
+            "Эффективность тяжёлой атаки · прибавка",
+            "%",
+        ),
+    ] {
+        let amount =
+            flats.get(key).copied().unwrap_or(0.) + incarnon.base.get(key).copied().unwrap_or(0.);
+        if amount != 0. {
+            result.values.push((label.into(), amount, unit.into()));
+        }
+    }
+    for (key, label) in [
+        ("Faction Corpus", "Урон по Корпусу · множитель"),
+        ("Faction Grineer", "Урон по Гринир · множитель"),
+        ("Faction Infested", "Урон по Заражённым · множитель"),
+        ("Faction Orokin", "Урон по Орокин · множитель"),
+        ("Faction Murmur", "Урон по Шёпоту · множитель"),
+        ("Faction Sentients", "Урон по Владеющим Разумом · множитель"),
+        ("Faction Techrot", "Урон по Техроту · множитель"),
+        ("Faction Scaldra", "Урон по Скальдре · множитель"),
+    ] {
+        if let Some(n) = multipliers.get(key) {
+            result.values.push((label.into(), *n, "×".into()));
+        }
+    }
+    if multipliers.keys().any(|k| k.starts_with("Faction ")) {
+        result.mechanics.push("Фракционные множители показаны отдельно: нейтральный урон не подменяется выбранной целью".into());
+    }
+    if let Some(row) = result
+        .values
+        .iter_mut()
+        .find(|(label, _, _)| label == "Сила четвёртой способности · бонус")
+    {
+        row.0 = "Сила четвёртой способности".into();
+        row.1 = (100. * (1. + b("Ability Strength")) + row.1).max(0.);
+    }
     if b("Status Damage") != 0. {
-        result.warnings.push(
+        result.mechanics.push(
             "Бонус урона статусов показан отдельно; тики статусов не включены в burst DPS".into(),
         );
     }
@@ -1100,7 +2063,9 @@ mod tests {
         assert_eq!(slot_cost(7, "madurai", "madurai", true), 14);
         assert_eq!(slot_cost(7, "madurai", "vazarin", true), 5);
         assert_eq!(slot_cost(16, "umbra", "any", false), 20);
-        assert!(!polarities("normal-0").contains(&"any"));
+        assert!(polarities("normal-0").contains(&"any"));
+        assert_eq!(slot_cost(13, "vazarin", "any", false), 7);
+        assert_eq!(slot_cost(13, "vazarin", "universal", false), 7);
         assert!(polarities("aura-0").contains(&"any"));
         let i = item("Warframes", json!({"aura":"madurai"}));
         let mut c = new_config(&i);
@@ -1147,6 +2112,18 @@ mod tests {
         primed["mod"]["name"] = "Umbral Vitality".into();
         assert!(place(&i, &mut c, None, "normal-1", primed).is_err());
         assert_eq!(c, before);
+        assert!(conflicts(
+            &json!({"name":"Split Chamber"}),
+            &json!({"name":"Galvanized Chamber"})
+        ));
+        assert!(conflicts(
+            &json!({"name":"Umbral Intensify"}),
+            &json!({"name":"Precision Intensify"})
+        ));
+        assert!(!conflicts(
+            &json!({"name":"Transient Fortitude"}),
+            &json!({"name":"Intensify"})
+        ));
         let flow = placed("Flow", "WARFRAME", 2, 5, json!(["+100% Energy Max"]));
         place(&i, &mut c, None, "normal-1", flow.clone()).unwrap();
         place(&i, &mut c, Some("normal-0"), "normal-1", v.clone()).unwrap();
@@ -1162,9 +2139,75 @@ mod tests {
         );
     }
     #[test]
+    fn verified_kinbound_set_effects_only_count_current_equipment() {
+        let secondary = item(
+            "Secondary",
+            json!({"type":"Pistol","damage":{"impact":100},"fireRate":2.0}),
+        );
+        let mut c = new_config(&secondary);
+        for (slot, name, line) in [
+            ("normal-0", "Kinbound Hornet Strike", "+220% Damage"),
+            ("normal-1", "Kinbound Gunslinger", "+132% Fire Rate"),
+        ] {
+            let mut p = placed(
+                name,
+                "PISTOL",
+                6,
+                10,
+                json!([line, "x1.33 Damage to Sentients"]),
+            );
+            p["mod"]["modSet"] = "/Lotus/Upgrades/Mods/Sets/Alliance/AllianceSetMod".into();
+            p["mod"]["modSetValues"] = json!([0.25, 0.5]);
+            c["slots"][slot] = p;
+        }
+        let stats = stats(&secondary, &c);
+        assert!((stats.damage["impact"] - 375.).abs() < 1e-6);
+        assert!((value(&stats, "Темп атак") - 5.3).abs() < 1e-6);
+        assert!((value(&stats, "Урон по Владеющим Разумом · множитель") - 1.825).abs() < 1e-6);
+    }
+    #[test]
+    fn verified_gladiator_combo_starts_at_zero_extra_for_one_x() {
+        let melee = item(
+            "Melee",
+            json!({"type":"Sword","damage":{"slash":100},"criticalChance":0.2,"criticalMultiplier":2,"fireRate":1.0}),
+        );
+        let mut c = new_config(&melee);
+        let mut p = placed(
+            "Gladiator Might",
+            "Melee",
+            2,
+            5,
+            json!(["+60% Critical Damage"]),
+        );
+        p["mod"]["modSet"] = "/Lotus/Upgrades/Mods/Sets/Gladiator/GladiatorSetMod".into();
+        c["slots"]["normal-0"] = p;
+        assert!((value(&stats(&melee, &c), "Критический шанс") - 20.).abs() < 1e-6);
+        c["scenario"]["combo"] = 12.into();
+        assert!((value(&stats(&melee, &c), "Критический шанс") - 42.).abs() < 1e-6);
+    }
+    #[test]
+    fn verified_evasive_recovery_is_active_only_after_manual_parkour_event() {
+        let frame = item("Warframes", json!({"health":370,"armor":240,"power":150}));
+        let mut c = new_config(&frame);
+        c["equipmentRank"] = 0.into();
+        c["slots"]["normal-0"] = placed(
+            "Evasive Recovery",
+            "WARFRAME",
+            2,
+            5,
+            json!(["+450 Armor and +30 Health Regen for 5s after parkour move"]),
+        );
+        assert!((value(&stats(&frame, &c), "Броня") - 240.).abs() < 1e-6);
+        c["conditions"]["mod:normal-0:Evasive Recovery:active"]["stacks"] = 1.into();
+        let active = stats(&frame, &c);
+        assert!((value(&active, "Броня") - 690.).abs() < 1e-6);
+        assert!((value(&active, "Регенерация здоровья") - 30.).abs() < 1e-6);
+    }
+    #[test]
     fn frame_stats_sets_and_conditional_effects() {
         let i = item("Warframes", json!({"health":370,"power":150}));
         let mut c = new_config(&i);
+        c["equipmentRank"] = 0.into();
         let mut v = placed(
             "Umbral Vitality",
             "WARFRAME",
@@ -1224,6 +2267,195 @@ mod tests {
         assert_eq!(s.damage["heat"], 18.);
     }
     #[test]
+    fn ranked_tagged_elements_and_duplicate_imports() {
+        let i = item(
+            "Primary",
+            json!({"type":"Rifle","damage":{"impact":40,"slash":60}}),
+        );
+        let mut c = new_config(&i);
+        let mut m = placed(
+            "Hellfire",
+            "Rifle",
+            1,
+            1,
+            json!(["+30% <DT_FIRE_COLOR>Heat"]),
+        );
+        m["mod"]["levelStats"][0]["stats"] = json!(["+15% <DT_FIRE_COLOR>Heat"]);
+        place(&i, &mut c, None, "normal-0", m.clone()).unwrap();
+        assert_eq!(stats(&i, &c).damage["heat"], 30.);
+        c["slots"]["normal-0"]["rank"] = 0.into();
+        assert_eq!(stats(&i, &c).damage["heat"], 15.);
+        let mut variant = m.clone();
+        variant["mod"]["name"] = "Primed Hellfire".into();
+        assert!(place(&i, &mut c, None, "normal-1", variant.clone()).is_err());
+        c["slots"]["normal-1"] = variant;
+        c["slots"]["normal-2"] = placed(
+            "Radiation",
+            "Rifle",
+            1,
+            0,
+            json!(["+60% <DT_RADIATION_COLOR>Radiation"]),
+        );
+        c["slots"]["normal-3"] = placed(
+            "Conditional",
+            "Rifle",
+            1,
+            0,
+            json!(["On Kill:\\n+100% <DT_FIRE_COLOR>Heat for 20s."]),
+        );
+        let before = c.clone();
+        let result = stats(&i, &c);
+        assert_eq!(result.damage["heat"], 15.);
+        assert_eq!(result.damage["radiation"], 60.);
+        assert!(
+            result
+                .warnings
+                .iter()
+                .any(|w| w.contains("Primed Hellfire"))
+        );
+        assert_eq!(c, before);
+        let mut partial = json!({"slots":{"normal-0":{"mod":{"uniqueName":"Hellfire"},"rank":0}}});
+        hydrate_catalog(&mut partial, |id| (id == "Hellfire").then_some(&m["mod"]));
+        assert_eq!(partial["slots"]["normal-0"]["rank"], 0);
+        assert_eq!(stats(&i, &imported(&i, &partial)).damage["heat"], 15.);
+    }
+    #[test]
+    fn exilus_uses_verified_utility_field_without_accepting_regular_mods() {
+        let i = item("Secondary", json!({"type":"Pistol"}));
+        let utility = json!({"name":"Primed Pistol Ammo Mutation","uniqueName":"/Lotus/Upgrades/Mods/Pistol/Expert/WeaponPistolConvertAmmoModExpert","type":"Secondary Mod","compatName":"Pistol","isUtility":true});
+        assert!(compatible(&i, &utility, "exilus").is_ok());
+        let ordinary = json!({"name":"Hornet Strike","type":"Secondary Mod","compatName":"Pistol"});
+        assert!(compatible(&i, &ordinary, "exilus").is_err());
+        let mut explicit_not_exilus = utility.clone();
+        explicit_not_exilus["isExilus"] = false.into();
+        assert!(compatible(&i, &explicit_not_exilus, "exilus").is_err());
+    }
+    #[test]
+    fn imported_riven_roll_is_never_replaced_by_generic_catalogue_record() {
+        let generic = json!({"uniqueName":"/Lotus/GenericRiven","name":"Riven Mod","type":"Riven"});
+        let mut c = json!({"slots":{"normal-0":{"rank":8,"mod":{"uniqueName":"/Lotus/GenericRiven","type":"Riven","rivenStats":{"positives":[{"stat":"Critical Chance","value":108.8}],"negatives":[]}}}}});
+        let before = c.clone();
+        hydrate_catalog(&mut c, |id| {
+            (id == "/Lotus/GenericRiven").then_some(&generic)
+        });
+        assert_eq!(c, before);
+    }
+    #[test]
+    fn verified_frame_rank_flat_regeneration_and_shield_gate_are_consistent() {
+        let mut i = item(
+            "Warframes",
+            json!({"health":270,"shield":270,"armor":240,"power":100}),
+        );
+        i.id = "/Lotus/Powersuits/Excalibur/Excalibur".into();
+        i.name = "Excalibur".into();
+        let mut c = new_config(&i);
+        let s = stats(&i, &c);
+        assert_eq!(value(&s, "Здоровье"), 370.);
+        assert_eq!(value(&s, "Щиты"), 370.);
+        place(
+            &i,
+            &mut c,
+            None,
+            "normal-0",
+            placed(
+                "Regenerating Vitality",
+                "WARFRAME",
+                6,
+                10,
+                json!(["+75% Health", "+25 Health Regen/s"]),
+            ),
+        )
+        .unwrap();
+        place(
+            &i,
+            &mut c,
+            None,
+            "normal-1",
+            placed(
+                "Catalyzing Shields",
+                "WARFRAME",
+                6,
+                3,
+                json!([
+                    "x0.20 Max Shield Capacity",
+                    "1.33s Full Shield Gate immunity duration"
+                ]),
+            ),
+        )
+        .unwrap();
+        let s = stats(&i, &c);
+        assert_eq!(value(&s, "Здоровье"), 647.5);
+        assert_eq!(value(&s, "Щиты"), 74.);
+        assert_eq!(value(&s, "Регенерация здоровья"), 25.);
+        assert_eq!(value(&s, "Неуязвимость при полном сбитии щитов"), 1.33);
+        c["equipmentRank"] = 0.into();
+        assert_eq!(value(&stats(&i, &c), "Здоровье"), 472.5);
+        c["equipmentRank"] = 12.into();
+        assert!(stats(&i, &c).warnings.iter().any(|w| w.contains("Ранг 12")));
+    }
+    #[test]
+    fn actual_author_spliced_riven_keeps_rank_roll_and_drain() {
+        let i = item(
+            "Secondary",
+            json!({"type":"Pistol","damage":{"viral":2},"criticalChance":0.16,"criticalMultiplier":1.8,"fireRate":3.33,"multishot":4}),
+        );
+        let raw = json!({"rank":8,"mod":{"uniqueName":"/riven","name":"Riven Mod","type":"Riven","polarity":"naramon","baseDrain":18,"fusionLimit":8,"rivenStats":{"checkedAgainstRanges":true,"positives":[{"stat":"Fire Rate","value":80.6},{"stat":"Blast Damage","value":101.5},{"stat":"Multishot","value":145.1}],"negatives":[{"stat":"Weapon Recoil","value":-88.8}]}}});
+        let c = imported(&i, &json!({"slots":{"normal-0":raw}}));
+        assert_eq!(raw_drain(&raw), Some(18));
+        assert_eq!(raw_drain(&c["slots"]["normal-0"]), Some(18));
+        assert_eq!(
+            c["slots"]["normal-0"]["mod"]["nexusRivenSource"],
+            raw["mod"]
+        );
+        let stat = stats(&i, &c);
+        assert!((stat.damage["blast"] - 2.03).abs() < 1e-8);
+        assert!((value(&stat, "Мультивыстрел · множитель") - 9.804).abs() < 1e-8);
+        assert!((value(&stat, "Темп атак") - 3.33 * 1.806).abs() < 1e-8);
+        let mut unknown = raw.clone();
+        unknown["rank"] = 7.into();
+        assert!(fx::imported_riven(&i, &unknown).is_none());
+    }
+    #[test]
+    fn flat_punch_through_and_faction_bonuses_and_acuity_are_separate_from_neutral_dps() {
+        let i = item(
+            "Primary",
+            json!({"type":"Rifle","damage":{"impact":40,"slash":60},"criticalChance":0.2,"criticalMultiplier":2,"fireRate":5,"multishot":2,"punchThrough":0}),
+        );
+        let mut c = new_config(&i);
+        for (slot, name, lines) in [
+            (
+                "normal-0",
+                "Shred",
+                json!(["+1.2 Punch Through", "+30% Fire Rate"]),
+            ),
+            ("normal-1", "Bane", json!(["x1.55 Damage to Grineer"])),
+            (
+                "normal-2",
+                "Primary Acuity",
+                json!([
+                    "+350% Weak Point Damage",
+                    "+350% Weak Point Critical Chance. Multishot cannot be modified."
+                ]),
+            ),
+            ("normal-3", "Split Chamber", json!(["+90% Multishot"])),
+            (
+                "normal-4",
+                "Spectral Serration",
+                json!(["+330% Damage while Invisible"]),
+            ),
+        ] {
+            place(&i, &mut c, None, slot, placed(name, "Rifle", 1, 0, lines)).unwrap();
+        }
+        let s = stats(&i, &c);
+        assert_eq!(value(&s, "Пронзание навылет"), 1.2);
+        assert_eq!(value(&s, "Урон по Гринир · множитель"), 1.55);
+        assert_eq!(value(&s, "Мультивыстрел · множитель"), 2.);
+        assert_eq!(value(&s, "Урон / снаряд"), 100.);
+        assert_eq!(value(&s, "Критический шанс слабой точки · бонус"), 350.);
+        c["scenario"]["invisible"] = true.into();
+        assert!((value(&stats(&i, &c), "Урон / снаряд") - 430.).abs() < 1e-8);
+    }
+    #[test]
     fn purpose_uses_actual_improvement_and_allows_overrides() {
         let i = item("Warframes", json!({"health":370,"power":150}));
         let mut c = new_config(&i);
@@ -1244,5 +2476,154 @@ mod tests {
         p["mod"]["type"] = "Stance Mod".into();
         place(&i, &mut c, None, "stance", p).unwrap();
         assert_eq!(capacity(&i, &c).available, 70);
+    }
+    #[test]
+    #[ignore = "optional audit of current locally cached public catalogue"]
+    fn current_catalogue_stats_audit() {
+        let path = std::env::var("NEXUS_CATALOG_AUDIT")
+            .expect("set NEXUS_CATALOG_AUDIT to a public catalogue JSON export");
+        let items: Vec<CatalogItem> =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mods: Vec<_> = items
+            .iter()
+            .filter(|item| item.category == "Mods")
+            .collect();
+        let equipment: Vec<_> = items
+            .iter()
+            .filter(|item| category(item) != "unsupported")
+            .collect();
+        let mut complete = 0;
+        let mut checked_ranks = 0;
+        let mut direct = 0;
+        let mut unparsed = 0;
+        let mut tagged = 0;
+        let mut duplicate_checks = 0;
+        let mut unsupported = BTreeMap::<String, usize>::new();
+        for m in &mods {
+            let Some(max) = m.data["fusionLimit"].as_u64() else {
+                continue;
+            };
+            if m.data["levelStats"]
+                .as_array()
+                .is_some_and(|r| r.len() > max as usize)
+            {
+                complete += 1;
+            }
+            for rank in 0..=max.min(20) {
+                if !m.data["levelStats"][rank as usize]["stats"].is_array() {
+                    continue;
+                }
+                checked_ranks += 1;
+                let lines = fx::lines(&m.data, rank as usize);
+                for (line, raw) in lines.iter().zip(
+                    m.data["levelStats"][rank as usize]["stats"]
+                        .as_array()
+                        .unwrap(),
+                ) {
+                    let text = line
+                        .trim_end_matches(" (x2 for Heavy Attacks)")
+                        .trim_end_matches(" (x2 for Bows)");
+                    if effect(text).is_some() {
+                        direct += 1;
+                        if raw.as_str().is_some_and(|raw| raw.contains("<DT_")) {
+                            tagged += 1;
+                        }
+                    } else if text.starts_with(['+', '-'])
+                        && text.contains('%')
+                        && !text.contains('\n')
+                    {
+                        unparsed += 1;
+                        if let Some((_, name)) = text.split_once('%') {
+                            *unsupported.entry(name.trim().to_owned()).or_default() += 1;
+                        }
+                    }
+                }
+            }
+            let Some(i) = equipment
+                .iter()
+                .find(|i| compatible(i, &m.data, "normal-0").is_ok())
+            else {
+                continue;
+            };
+            let mut c = new_config(i);
+            let p = json!({"mod":m.data,"rank":max.min(20)});
+            if place(i, &mut c, None, "normal-0", p.clone()).is_ok() {
+                assert!(
+                    place(i, &mut c, None, "normal-1", p).is_err(),
+                    "duplicate {}",
+                    m.name
+                );
+                duplicate_checks += 1;
+            }
+        }
+        println!(
+            "catalogue mods={} equipment={} complete_rank_arrays={} checked_ranks={} supported_direct_lines={} formerly_tagged_lines={} other_signed_percent_lines={} duplicate_placements_rejected={}",
+            mods.len(),
+            equipment.len(),
+            complete,
+            checked_ranks,
+            direct,
+            tagged,
+            unparsed,
+            duplicate_checks
+        );
+        let mut missing: Vec<_> = unsupported.into_iter().collect();
+        missing.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+        println!(
+            "largest unsupported labels {:?}",
+            &missing[..missing.len().min(12)]
+        );
+        for (equipment_name, mod_id_suffix, label, expected_factor) in [
+            ("Excalibur", "/AvatarHealthMaxMod", "Здоровье", 2.0),
+            (
+                "Nova",
+                "/AvatarAbilityDurationModExpert",
+                "Длительность",
+                1.55,
+            ),
+            ("Braton", "/WeaponDamageAmountMod", "Урон / снаряд", 2.65),
+            ("Lex", "/WeaponDamageAmountMod", "Урон / снаряд", 3.2),
+            ("Skana", "/WeaponMeleeDamageMod", "Урон / снаряд", 2.2),
+            ("Odonata", "/ArchwingSuitAbilityRangeMod", "Радиус", 1.6),
+            ("Dethcube", "/SentinelShieldMaxMod", "Щиты", 3.5),
+            (
+                "Imperator",
+                "/ArchwingRifleDamageAmountMod",
+                "Урон / снаряд",
+                2.0,
+            ),
+            ("Veritux", "/ArchwingMeleeDamageMod", "Урон / снаряд", 2.1),
+            ("Sweeper", "/WeaponDamageAmountMod", "Урон / снаряд", 1.9),
+        ] {
+            let i = equipment.iter().find(|i| i.name == equipment_name).unwrap();
+            let m = mods
+                .iter()
+                .find(|m| {
+                    m.id.ends_with(mod_id_suffix) && compatible(i, &m.data, "normal-0").is_ok()
+                })
+                .unwrap();
+            let max = m.data["fusionLimit"].as_u64().unwrap();
+            let mut c = new_config(i);
+            let base = value(&stats(i, &c), label);
+            place(i, &mut c, None, "normal-0", json!({"mod":m.data,"rank":0})).unwrap();
+            let rank0 = value(&stats(i, &c), label);
+            c["slots"]["normal-0"]["rank"] = max.into();
+            let full = value(&stats(i, &c), label);
+            assert!(
+                full > rank0 && rank0 > base,
+                "{equipment_name} {} {base} {rank0} {full}",
+                m.name
+            );
+            assert!(
+                (full / base - expected_factor).abs() < 1e-5,
+                "{equipment_name} {} expected {expected_factor}, got {}",
+                m.name,
+                full / base
+            );
+            println!(
+                "{equipment_name} / {}: {base:.3} -> {rank0:.3} -> {full:.3} {label}",
+                m.name
+            );
+        }
     }
 }

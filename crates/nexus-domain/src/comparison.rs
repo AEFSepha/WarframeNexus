@@ -154,11 +154,26 @@ pub fn rows(items: &[CatalogItem], differences_only: bool) -> Vec<Row> {
         ("polarities", "Полярности"),
         ("aura", "Аура"),
         ("stancePolarity", "Стойка"),
-        ("tradable", "Обмен"),
         ("vaulted", "В хранилище"),
     ] {
         push(label, items.iter().map(|i| scalar(&i.data[key])).collect());
     }
+    // No Market manifest is available for this comparison snapshot. Distinguish
+    // official trade rules from the fallible catalogue flag, not a categorical
+    // yes/no that could contradict the item card after its Market link loads.
+    use crate::live::{TradeEvidence, trade_evidence};
+    push(
+        "Обмен",
+        items
+            .iter()
+            .map(|item| match trade_evidence(item, None) {
+                TradeEvidence::Official(_) => Cell::Text("Официально разрешён".into()),
+                TradeEvidence::CatalogAllows => Cell::Text("Каталог: да".into()),
+                TradeEvidence::CatalogDisallows => Cell::Text("Каталог: нет".into()),
+                _ => Cell::Missing,
+            })
+            .collect(),
+    );
     for (key, label, scale, unit) in [
         ("masteryReq", "Ранг мастерства", 1., ""),
         ("health", "Здоровье", 1., ""),
@@ -300,6 +315,34 @@ mod tests {
         assert_eq!(r[0].cells, [Cell::Number(0., ""), Cell::Missing]);
         assert_eq!(r[0].cells[1].delta(&r[0].cells[0]), None);
         assert_eq!(number(&json!(1e308), 100., "%"), Cell::Missing);
+    }
+    #[test]
+    fn comparison_distinguishes_official_trade_rule_catalogue_and_unknown() {
+        let r = rows(
+            &[
+                item(
+                    "/Lotus/Types/Items/Gems/Eidolon/RareGemACutAItem",
+                    "Resources",
+                    json!({"type":"Gem","tradable":false}),
+                ),
+                item(
+                    "/Lotus/Types/Items/Gems/Eidolon/RareGemAItem",
+                    "Resources",
+                    json!({"type":"Gem","tradable":false}),
+                ),
+                item("unknown", "Resources", json!({"type":"Gem"})),
+            ],
+            true,
+        );
+        let trade = r.iter().find(|row| row.label == "Обмен").unwrap();
+        assert_eq!(
+            trade.cells,
+            [
+                Cell::Text("Официально разрешён".into()),
+                Cell::Text("Каталог: нет".into()),
+                Cell::Missing
+            ]
+        );
     }
     #[test]
     fn differences_filter_keeps_missing_cells_and_damage_is_not_inferred() {

@@ -691,6 +691,11 @@ impl Render for TextInput {
             self.reset_caret_blink();
         }
         div()
+            .id("text-input")
+            .role(gpui::Role::TextInput)
+            .aria_label(crate::i18n::text(&self.placeholder))
+            .aria_value(self.content.clone())
+            .aria_placeholder(crate::i18n::text(&self.placeholder))
             .flex()
             .items_center()
             .min_w_0()
@@ -787,7 +792,7 @@ impl TextInput {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             theme: nexus_glass::THEMES[0],
-            focus_handle: cx.focus_handle(),
+            focus_handle: cx.focus_handle().tab_index(0).tab_stop(true),
             content: "".into(),
             placeholder: "Поиск по названию · русский / English".into(),
             clearable: false,

@@ -1,4 +1,5 @@
 pub mod world_cycles;
+mod world_events;
 use super::{Database, Event, Http};
 use anyhow::{Context, Result, ensure};
 use nexus_domain::{
@@ -213,6 +214,49 @@ async fn fetch_world_from(http: &Http, urls: &[&str]) -> Result<Value> {
     }
     Err(last)
 }
+// A successful HTTP transfer is not proof that the upstream snapshot is current.
+// Keep the event clock separate from both transfer time and cycle recalculation time.
+fn world_data_time(data: &Value, fetched_at: i64, current: i64) -> Option<i64> {
+    data["timestamp"].as_str().and_then(timestamp).filter(|&t| {
+        t <= current.saturating_add(60)
+            && t <= fetched_at.saturating_add(60)
+            && fetched_at <= current.saturating_add(60)
+    })
+}
+fn world_server_time(snapshot: &Snapshot<Value>, current: i64) -> Option<i64> {
+    world_data_time(&snapshot.data, snapshot.fetched_at, current)
+}
+fn world_data_current(data: &Value, fetched_at: i64, current: i64) -> bool {
+    world_data_time(data, fetched_at, current).is_some_and(|t| {
+        fetched_at.saturating_sub(t) <= 180
+            && current.saturating_sub(t) <= 660
+            && current.saturating_sub(fetched_at) <= 660
+    })
+}
+fn world_current(snapshot: &Snapshot<Value>, current: i64) -> bool {
+    world_data_current(&snapshot.data, snapshot.fetched_at, current)
+}
+fn official_events(snapshot: Snapshot<world_cycles::CycleSnapshot>) -> Option<Snapshot<Value>> {
+    let mut data = snapshot.data.world_events?;
+    if data["_nexus_source"] != "Digital Extremes" {
+        return None;
+    }
+    let fetched_at = data["_nexus_de_fetched_at"]
+        .as_i64()
+        .unwrap_or(snapshot.fetched_at);
+    data["_nexus_de_fetched_at"] = fetched_at.into();
+    Some(Snapshot { fetched_at, data })
+}
+fn fresher_official_events(
+    primary: &Snapshot<Value>,
+    direct: &Snapshot<Value>,
+    current: i64,
+) -> bool {
+    direct.data["_nexus_source"] == "Digital Extremes"
+        && world_current(direct, current)
+        && !world_current(primary, current)
+        && world_server_time(direct, current) > world_server_time(primary, current)
+}
 fn localized_market_name(item: &MarketItem) -> Option<String> {
     item.i18n["ru"]["name"]
         .as_str()
@@ -299,9 +343,13 @@ impl Service {
             price_generation: Arc::default(),
         }
     }
-    async fn refresh_cycle_fallback(&self, events: &mpsc::Sender<Event>, url: &str) {
+    async fn refresh_cycle_fallback(
+        &self,
+        events: &mpsc::Sender<Event>,
+        url: &str,
+    ) -> Option<Snapshot<world_cycles::CycleSnapshot>> {
         let Ok(mut attempt) = self.cycle_attempt.try_lock() else {
-            return;
+            return None;
         };
         let current = now();
         let cached = tokio::time::timeout(
@@ -316,8 +364,21 @@ impl Service {
         let usable = cached.as_ref().is_some_and(|s| {
             !s.stale(current, 600)
                 && s.data.fresh(current)
+                && s.data.world_events.as_ref().is_some_and(|events| {
+                    world_data_current(
+                        events,
+                        events["_nexus_de_fetched_at"]
+                            .as_i64()
+                            .unwrap_or(s.fetched_at),
+                        current,
+                    )
+                })
                 && s.data.cycles.len() == world_cycles::KEYS.len()
                 && s.data.cycles.values().all(|c| c.expires_at > current)
+                && s.data
+                    .prime_rotation
+                    .as_ref()
+                    .is_some_and(|r| r.current(current))
         });
         if let Some(snapshot) = &cached {
             let _ = events.send(Event::Live(LiveEvent::WorldCycles {
@@ -326,16 +387,33 @@ impl Service {
             }));
         }
         if usable || current.saturating_sub(*attempt) < 60 {
-            return;
+            return cached;
         }
         *attempt = current;
         match world_cycles::fetch(&self.http, url).await {
-            Ok(data) => {
+            Ok(mut data) => {
+                if data.prime_rotation.is_none() {
+                    data.prime_rotation =
+                        cached.as_ref().and_then(|s| s.data.prime_rotation.clone());
+                }
+                if data.world_events.is_none() {
+                    data.world_events = cached.as_ref().and_then(|s| {
+                        s.data.world_events.clone().map(|mut v| {
+                            if v["_nexus_de_fetched_at"].as_i64().is_none() {
+                                v["_nexus_de_fetched_at"] = s.fetched_at.into();
+                            }
+                            v
+                        })
+                    });
+                }
                 let missing = data.cycles.len() != world_cycles::KEYS.len();
-                let snapshot = Snapshot {
-                    fetched_at: now(),
-                    data,
-                };
+                let fetched_at = now();
+                if let Some(world) = &mut data.world_events
+                    && world["_nexus_de_fetched_at"].as_i64().is_none()
+                {
+                    world["_nexus_de_fetched_at"] = fetched_at.into();
+                }
+                let snapshot = Snapshot { fetched_at, data };
                 let _ = events.send(Event::Live(LiveEvent::WorldCycles {
                     snapshot: Some(snapshot.clone()),
                     error: missing.then(|| "DE did not supply all required cycle anchors".into()),
@@ -345,13 +423,15 @@ impl Service {
                     self.db.cache(world_cycles::CACHE_KEY, &snapshot),
                 )
                 .await;
+                Some(snapshot)
             }
             Err(error) => {
                 eprintln!("DE cycle fallback failed: {error:#}");
                 let _ = events.send(Event::Live(LiveEvent::WorldCycles {
-                    snapshot: cached,
+                    snapshot: cached.clone(),
                     error: Some(format!("{error:#}")),
                 }));
+                cached
             }
         }
     }
@@ -360,13 +440,29 @@ impl Service {
         urls: &[&str],
         cycle_url: &str,
         events: &mpsc::Sender<Event>,
-    ) -> Result<Value> {
-        match fetch_world_from(&self.http, urls).await {
-            Ok(data) => Ok(data),
-            Err(error) => {
-                self.refresh_cycle_fallback(events, cycle_url).await;
-                Err(error)
+    ) -> Result<Snapshot<Value>> {
+        let primary = fetch_world_from(&self.http, urls)
+            .await
+            .map(|data| Snapshot {
+                fetched_at: now(),
+                data,
+            });
+        if primary.as_ref().is_ok_and(|s| world_current(s, now())) {
+            return primary;
+        }
+        let direct = self
+            .refresh_cycle_fallback(events, cycle_url)
+            .await
+            .and_then(official_events);
+        match (primary, direct) {
+            (Ok(primary), Some(direct)) if fresher_official_events(&primary, &direct, now()) => {
+                Ok(direct)
             }
+            // No better observation exists. A stale primary stays explicitly stale;
+            // the caller retains any newer saved primary observation.
+            (Ok(primary), _) => Ok(primary),
+            (Err(_), Some(direct)) => Ok(direct),
+            (Err(error), None) => Err(error),
         }
     }
     /// Attach local translated names to a presentation-only world snapshot. Raw cached/API
@@ -376,6 +472,18 @@ impl Service {
         mut snapshot: Snapshot<Value>,
         language: &str,
     ) -> Snapshot<Value> {
+        if snapshot.data["_nexus_source"] == "Digital Extremes" {
+            self.hydrate_official_world(&mut snapshot.data).await;
+            if language == "ru"
+                && let Some(news) = snapshot.data["news"].as_array_mut()
+            {
+                for row in news {
+                    if row["messageRu"].is_string() {
+                        row["message"] = row["messageRu"].clone();
+                    }
+                }
+            }
+        }
         if language != "ru" {
             return snapshot;
         }
@@ -421,6 +529,107 @@ impl Service {
         snapshot
     }
 
+    /// Only stable DE game IDs are enriched. Avoid substring matches and keep
+    /// unknown source codes visible instead of implying a different item.
+    async fn hydrate_official_world(&self, data: &mut Value) {
+        use std::collections::{BTreeMap, BTreeSet};
+        fn keys(v: &Value, nodes: &mut BTreeSet<String>, items: &mut BTreeSet<String>) {
+            match v {
+                Value::Array(rows) => {
+                    for row in rows {
+                        keys(row, nodes, items);
+                    }
+                }
+                Value::Object(o) => {
+                    if let Some(id) = v["nodeKey"].as_str() {
+                        nodes.insert(id.to_owned());
+                    }
+                    if let Some(id) = v["uniqueName"].as_str() {
+                        items.insert(id.to_owned());
+                    }
+                    for row in o.values() {
+                        keys(row, nodes, items);
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn hydrate(
+            v: &mut Value,
+            nodes: &BTreeMap<String, String>,
+            items: &BTreeMap<String, String>,
+        ) {
+            if let Some(name) = v["nodeKey"].as_str().and_then(|id| nodes.get(id)) {
+                if v.get("node").is_some() {
+                    v["node"] = name.clone().into();
+                }
+                if v.get("location").is_some() {
+                    v["location"] = name.clone().into();
+                }
+            }
+            if let Some(name) = v["uniqueName"].as_str().and_then(|id| items.get(id))
+                && v.get("type").is_some()
+            {
+                v["type"] = name.clone().into();
+            }
+            match v {
+                Value::Array(rows) => {
+                    for row in rows {
+                        hydrate(row, nodes, items);
+                    }
+                }
+                Value::Object(o) => {
+                    for row in o.values_mut() {
+                        hydrate(row, nodes, items);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut node_ids = BTreeSet::new();
+        let mut item_ids = BTreeSet::new();
+        keys(data, &mut node_ids, &mut item_ids);
+        let mut nodes = BTreeMap::new();
+        let mut items = BTreeMap::new();
+        for id in node_ids.into_iter().take(256) {
+            if let Ok(item) = self.db.item(&id).await
+                && item.category == "Node"
+                && !item.name.trim().is_empty()
+            {
+                let name = item.data["systemName"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map_or(item.name.clone(), |s| format!("{} ({s})", item.name));
+                nodes.insert(id, name);
+            }
+        }
+        for id in item_ids.into_iter().take(128) {
+            if let Ok(Some(item)) = self.db.market_by_game_ref(&id).await
+                && let Some(name) = item.i18n["en"]["name"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+            {
+                items.insert(id, name.to_owned());
+                continue;
+            }
+            if let Ok(item) = self.db.item(&id).await
+                && !item.name.trim().is_empty()
+            {
+                let mut name = item.name.clone();
+                if item.category == "Components"
+                    && let Some(parents) = item.data["parentUniqueNames"].as_array()
+                    && parents.len() == 1
+                    && let Some(parent) = parents[0].as_str()
+                    && let Ok(parent) = self.db.item(parent).await
+                    && !parent.name.trim().is_empty()
+                {
+                    name = format!("{} {}", parent.name, name);
+                }
+                items.insert(id, name);
+            }
+        }
+        hydrate(data, &nodes, &items);
+    }
     async fn world_node_ru(&self, source: &str) -> Option<String> {
         let (name, system) = source
             .strip_suffix(')')
@@ -738,22 +947,60 @@ impl Service {
                     }
                     if refresh {
                         let url = format!("https://api.warframestat.us/pc?language={language}");
-                        let data = self
+                        let snapshot = self
                             .fetch_world_or_cycles(
                                 &[&url, "https://api.warframestat.us/pc"],
                                 world_cycles::URL,
                                 &events,
                             )
                             .await?;
-                        let snapshot = Snapshot {
-                            fetched_at: now(),
-                            data,
-                        };
-                        // Render and forward the real response before optional database work.
+                        let is_de = snapshot.data["_nexus_source"] == "Digital Extremes";
+                        let current = now();
+                        // Never let an older observation or an invalid future server clock replace
+                        // a newer saved primary. Transfer time must not conceal source regression.
+                        if let Some(old) = old.filter(|old| {
+                            world_server_time(old, current) > world_server_time(&snapshot, current)
+                        }) {
+                            let localized = tokio::time::timeout(
+                                std::time::Duration::from_secs(5),
+                                self.localized_world(old.clone(), language),
+                            )
+                            .await
+                            .unwrap_or(old);
+                            emit(LiveEvent::World {
+                                language,
+                                snapshot: localized,
+                                cached: true,
+                                refreshing: false,
+                            });
+                            return Ok(());
+                        }
+                        if is_de {
+                            // Official partial fallback has its own cache; never overwrite the
+                            // primary provider snapshot or pretend it includes all event fields.
+                            let localized = tokio::time::timeout(
+                                std::time::Duration::from_secs(8),
+                                self.localized_world(snapshot.clone(), language),
+                            )
+                            .await
+                            .unwrap_or(snapshot);
+                            let cached =
+                                localized.stale(now(), 180) || !world_current(&localized, now());
+                            emit(LiveEvent::World {
+                                language,
+                                snapshot: localized,
+                                cached,
+                                refreshing: false,
+                            });
+                            return Ok(());
+                        }
+                        // Render the actual source before optional database work. The snapshot
+                        // can be an upstream stale response even when HTTP returned 200.
+                        let cached = !world_current(&snapshot, now());
                         emit(LiveEvent::World {
                             language,
                             snapshot: snapshot.clone(),
-                            cached: false,
+                            cached,
                             refreshing: true,
                         });
                         let cache_key =
@@ -789,13 +1036,19 @@ impl Service {
                         emit(LiveEvent::World {
                             language,
                             snapshot: localized.unwrap_or(snapshot),
-                            cached: false,
+                            cached,
                             refreshing: false,
                         });
-                    } else if let Some(old) = old {
-                        if world_cycles::needs_fallback(&old.data, old.fetched_at, now()) {
-                            self.refresh_cycle_fallback(&events, world_cycles::URL)
-                                .await;
+                    } else if let Some(mut old) = old {
+                        if (!world_current(&old, now())
+                            || world_cycles::needs_fallback(&old.data, old.fetched_at, now()))
+                            && let Some(direct) = self
+                                .refresh_cycle_fallback(&events, world_cycles::URL)
+                                .await
+                                .and_then(official_events)
+                            && fresher_official_events(&old, &direct, now())
+                        {
+                            old = direct;
                         }
                         let localized = tokio::time::timeout(
                             std::time::Duration::from_secs(5),
@@ -881,6 +1134,150 @@ mod tests {
             None
         );
     }
+    #[test]
+    fn direct_event_clock_is_independent_of_cycle_refresh() {
+        let current = now();
+        let snapshot = Snapshot {
+            fetched_at: current,
+            data: world_cycles::CycleSnapshot {
+                source_at: current,
+                cycles: Default::default(),
+                prime_rotation: None,
+                world_events: Some(serde_json::json!({
+                    "timestamp": nexus_domain::live::iso_timestamp(current-900).unwrap(),
+                    "_nexus_source": "Digital Extremes",
+                    "_nexus_de_fetched_at": current-850,
+                    "fissures": []
+                })),
+            },
+        };
+        let direct = official_events(snapshot).unwrap();
+        assert_eq!(direct.fetched_at, current - 850);
+        assert!(!world_current(&direct, current));
+        let stale_primary = Snapshot {
+            fetched_at: current,
+            data: serde_json::json!({
+                "timestamp": nexus_domain::live::iso_timestamp(current-1200).unwrap(), "fissures": []
+            }),
+        };
+        assert!(!fresher_official_events(&stale_primary, &direct, current));
+        let fresh_primary = Snapshot {
+            fetched_at: current,
+            data: serde_json::json!({
+                "timestamp": nexus_domain::live::iso_timestamp(current-50).unwrap(), "fissures": []
+            }),
+        };
+        assert!(world_current(&fresh_primary, current));
+        let future_primary = Snapshot {
+            fetched_at: current,
+            data: serde_json::json!({
+                "timestamp": nexus_domain::live::iso_timestamp(current+300).unwrap(), "fissures": []
+            }),
+        };
+        assert!(world_server_time(&future_primary, current).is_none());
+    }
+
+    #[tokio::test]
+    async fn stale_http_200_prefers_fresh_direct_events_without_polluting_locale_cache() {
+        use std::io::{Read, Write};
+        let folder = std::env::temp_dir().join(format!(
+            "nexus-world-freshness-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&folder).unwrap();
+        let db = Database::open(&folder.join("test.sqlite3")).await.unwrap();
+        let service = Service::new(db.clone(), Http::new().unwrap());
+        let current = now();
+        let original = Snapshot {
+            fetched_at: current - 700,
+            data: serde_json::json!({
+                "timestamp": nexus_domain::live::iso_timestamp(current-700).unwrap(), "fissures": [{"id":"saved-primary"}]
+            }),
+        };
+        db.cache(world_cache_key("ru"), &original).await.unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            // Exactly one valid fresh primary, then a stale HTTP 200 and a fresher official snapshot.
+            for body in [
+                serde_json::json!({"timestamp":nexus_domain::live::iso_timestamp(current-30).unwrap(),"fissures": [{"id":"healthy"}]}),
+                serde_json::json!({"timestamp":nexus_domain::live::iso_timestamp(current-1200).unwrap(),"fissures": [{"id":"stale"}]}),
+                serde_json::json!({"Time":current,"BuildLabel":"test","SyndicateMissions":[],"ActiveMissions":[],"VoidStorms":[]}),
+            ] {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = [0; 4096];
+                assert!(socket.read(&mut request).unwrap() > 0);
+                let body = body.to_string();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+        });
+        let (sender, receiver) = mpsc::channel();
+        let healthy = service
+            .fetch_world_or_cycles(&[&url], &url, &sender)
+            .await
+            .unwrap();
+        assert_eq!(healthy.data["fissures"][0]["id"], "healthy");
+        assert!(receiver.try_recv().is_err());
+        let selected = service
+            .fetch_world_or_cycles(&[&url], &url, &sender)
+            .await
+            .unwrap();
+        server.join().unwrap();
+        assert_eq!(selected.data["_nexus_source"], "Digital Extremes");
+        assert_eq!(
+            selected.data["_nexus_de_fetched_at"].as_i64(),
+            Some(selected.fetched_at)
+        );
+        assert!(world_current(&selected, now()));
+        assert_eq!(selected.data["fissures"], serde_json::json!([]));
+        let retained = db
+            .cached::<Value>(world_cache_key("ru"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(retained.fetched_at, original.fetched_at);
+        assert_eq!(retained.data, original.data);
+        assert!(
+            db.cached::<world_cycles::CycleSnapshot>(world_cycles::CACHE_KEY)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(matches!(
+            receiver.try_recv().unwrap(),
+            Event::Live(LiveEvent::WorldCycles {
+                snapshot: Some(_),
+                ..
+            })
+        ));
+        // If neither new endpoint can respond, the separately cached direct source stays
+        // available with its original event-fetch time, rather than a new observation.
+        let cached = service
+            .fetch_world_or_cycles(&[&url], &url, &sender)
+            .await
+            .unwrap();
+        assert_eq!(cached.fetched_at, selected.fetched_at);
+        assert_eq!(cached.data, selected.data);
+        drop(service);
+        drop(db);
+        let _ = std::fs::remove_file(folder.join("test.sqlite3"));
+        let _ = std::fs::remove_file(folder.join("test.sqlite3-wal"));
+        let _ = std::fs::remove_file(folder.join("test.sqlite3-shm"));
+        let _ = std::fs::remove_dir(&folder);
+    }
+
     #[tokio::test]
     async fn malformed_world_falls_back_to_real_valid_response_and_failure_is_not_data() {
         use std::io::{Read, Write};

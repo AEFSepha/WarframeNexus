@@ -1,0 +1,1790 @@
+{
+  "provenance": "Manual transcription of line relationships observed directly on live Warframe navigation screens on 2026-12-25. Approximate, incomplete and undirected; not unlock prerequisites or exported graph. Explicitly ambiguous and partly obscured branches omitted.",
+  "regions": {
+    "Earth": {
+      "nodes": {
+        "SolNode27": "E Prime",
+        "SolNode89": "Mariana",
+        "SolNode26": "Lith",
+        "SolNode59": "Eurasia",
+        "SolNode228": "Plains Of Eidolon",
+        "SolNode451": "Saya's Visions",
+        "SolNode63": "Mantle",
+        "SolNode85": "Gaia",
+        "SolNode79": "Cambria",
+        "SolNode15": "Pacific",
+        "SolNode39": "Everest",
+        "ClanNode2": "Coba",
+        "SolNode75": "Cervantes",
+        "SolNode903": "Erpo",
+        "SolNode24": "Oro",
+        "ClanNode3": "Tikal"
+      },
+      "reference_nodes": {
+        "observed:Earth:Cetus": {
+          "name": "Cetus",
+          "kind": "hub"
+        },
+        "observed:Earth:Venus Junction": {
+          "name": "Venus Junction",
+          "kind": "junction"
+        },
+        "observed:Earth:Mars Junction": {
+          "name": "Mars Junction",
+          "kind": "junction"
+        },
+        "observed:Earth:Lua": {
+          "name": "Lua",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode2",
+          "SolNode39"
+        ],
+        [
+          "ClanNode3",
+          "SolNode24"
+        ],
+        [
+          "SolNode15",
+          "SolNode85"
+        ],
+        [
+          "SolNode228",
+          "SolNode39"
+        ],
+        [
+          "SolNode228",
+          "observed:Earth:Cetus"
+        ],
+        [
+          "SolNode24",
+          "SolNode903"
+        ],
+        [
+          "SolNode26",
+          "SolNode59"
+        ],
+        [
+          "SolNode26",
+          "SolNode89"
+        ],
+        [
+          "SolNode27",
+          "SolNode89"
+        ],
+        [
+          "SolNode39",
+          "SolNode75"
+        ],
+        [
+          "SolNode451",
+          "observed:Earth:Cetus"
+        ],
+        [
+          "SolNode59",
+          "observed:Earth:Mars Junction"
+        ],
+        [
+          "SolNode63",
+          "SolNode85"
+        ],
+        [
+          "SolNode63",
+          "SolNode89"
+        ],
+        [
+          "SolNode63",
+          "observed:Earth:Cetus"
+        ],
+        [
+          "SolNode75",
+          "SolNode903"
+        ],
+        [
+          "SolNode75",
+          "observed:Earth:Lua"
+        ],
+        [
+          "SolNode79",
+          "SolNode85"
+        ],
+        [
+          "SolNode79",
+          "observed:Earth:Venus Junction"
+        ]
+      ]
+    },
+    "Mars": {
+      "nodes": {
+        "SolNode904": "Syrtis",
+        "SolNode14": "Ultor",
+        "ClanNode9": "Wahiba",
+        "SolNode106": "Alator",
+        "ClanNode8": "Kadesh",
+        "SolNode45": "Ara",
+        "SolNode450": "Tyana Pass",
+        "SolNode46": "Spear",
+        "SolNode58": "Hellas",
+        "SolNode30": "Olympus",
+        "SolNode65": "Gradivus",
+        "SolNode68": "Vallis",
+        "SolNode36": "Martialis",
+        "SolNode41": "Arval",
+        "SolNode99": "War",
+        "SolNode16": "Augustus",
+        "SolNode113": "Ares",
+        "SolNode11": "Tharsis"
+      },
+      "reference_nodes": {
+        "observed:Mars:Maroo's Bazaar": {
+          "name": "Maroo's Bazaar",
+          "kind": "hub"
+        },
+        "observed:Mars:Ceres": {
+          "name": "Ceres",
+          "kind": "region"
+        },
+        "observed:Mars:Deimos": {
+          "name": "Deimos",
+          "kind": "region"
+        },
+        "observed:Mars:Earth": {
+          "name": "Earth",
+          "kind": "region"
+        },
+        "observed:Mars:Phobos": {
+          "name": "Phobos",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode8",
+          "SolNode14"
+        ],
+        [
+          "ClanNode9",
+          "SolNode14"
+        ],
+        [
+          "SolNode106",
+          "SolNode14"
+        ],
+        [
+          "SolNode106",
+          "SolNode45"
+        ],
+        [
+          "SolNode11",
+          "SolNode113"
+        ],
+        [
+          "SolNode11",
+          "SolNode65"
+        ],
+        [
+          "SolNode11",
+          "observed:Mars:Maroo's Bazaar"
+        ],
+        [
+          "SolNode113",
+          "SolNode16"
+        ],
+        [
+          "SolNode113",
+          "observed:Mars:Earth"
+        ],
+        [
+          "SolNode16",
+          "SolNode41"
+        ],
+        [
+          "SolNode16",
+          "SolNode99"
+        ],
+        [
+          "SolNode30",
+          "SolNode58"
+        ],
+        [
+          "SolNode36",
+          "SolNode45"
+        ],
+        [
+          "SolNode36",
+          "SolNode68"
+        ],
+        [
+          "SolNode36",
+          "SolNode99"
+        ],
+        [
+          "SolNode36",
+          "observed:Mars:Ceres"
+        ],
+        [
+          "SolNode41",
+          "SolNode46"
+        ],
+        [
+          "SolNode41",
+          "SolNode58"
+        ],
+        [
+          "SolNode45",
+          "SolNode46"
+        ],
+        [
+          "SolNode45",
+          "SolNode904"
+        ],
+        [
+          "SolNode450",
+          "SolNode46"
+        ],
+        [
+          "SolNode58",
+          "SolNode65"
+        ],
+        [
+          "SolNode65",
+          "observed:Mars:Phobos"
+        ],
+        [
+          "SolNode99",
+          "observed:Mars:Deimos"
+        ]
+      ]
+    },
+    "Venus": {
+      "nodes": {
+        "SolNode902": "Montes",
+        "ClanNode1": "Malva",
+        "SolNode61": "Ishtar",
+        "SolNode109": "Linea",
+        "SolNode107": "Venera",
+        "SolNode22": "Tessera",
+        "SolNode66": "Unda",
+        "SolNode128": "E Gate",
+        "SolNode129": "Orb Vallis",
+        "SolNode104": "Fossa",
+        "ClanNode0": "Romula",
+        "SolNode2": "Aphrodite",
+        "SolNode101": "Kiliken",
+        "SolNode23": "Cytherean",
+        "SolNode123": "V Prime",
+        "SolNode239": "Vesper Relay"
+      },
+      "reference_nodes": {
+        "observed:Venus:Fortuna": {
+          "name": "Fortuna",
+          "kind": "hub"
+        },
+        "observed:Venus:Mercury": {
+          "name": "Mercury",
+          "kind": "region"
+        },
+        "observed:Venus:Earth": {
+          "name": "Earth",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode0",
+          "SolNode23"
+        ],
+        [
+          "ClanNode1",
+          "SolNode61"
+        ],
+        [
+          "SolNode101",
+          "SolNode128"
+        ],
+        [
+          "SolNode101",
+          "SolNode2"
+        ],
+        [
+          "SolNode104",
+          "SolNode129"
+        ],
+        [
+          "SolNode104",
+          "SolNode2"
+        ],
+        [
+          "SolNode104",
+          "SolNode66"
+        ],
+        [
+          "SolNode104",
+          "observed:Venus:Mercury"
+        ],
+        [
+          "SolNode107",
+          "SolNode22"
+        ],
+        [
+          "SolNode107",
+          "SolNode66"
+        ],
+        [
+          "SolNode109",
+          "SolNode22"
+        ],
+        [
+          "SolNode109",
+          "SolNode61"
+        ],
+        [
+          "SolNode123",
+          "SolNode23"
+        ],
+        [
+          "SolNode128",
+          "SolNode22"
+        ],
+        [
+          "SolNode128",
+          "observed:Venus:Earth"
+        ],
+        [
+          "SolNode128",
+          "observed:Venus:Fortuna"
+        ],
+        [
+          "SolNode129",
+          "observed:Venus:Fortuna"
+        ],
+        [
+          "SolNode2",
+          "SolNode23"
+        ],
+        [
+          "SolNode239",
+          "observed:Venus:Earth"
+        ],
+        [
+          "SolNode61",
+          "SolNode902"
+        ]
+      ]
+    },
+    "Mercury": {
+      "nodes": {
+        "SolNode108": "Tolstoj",
+        "SolNode224": "Odin",
+        "SolNode225": "Suisei",
+        "SolNode12": "Elion",
+        "SolNode119": "Caloris",
+        "SolNode226": "Pantheon",
+        "SolNode103": "M Prime",
+        "SolNode28": "Terminus",
+        "SolNode130": "Lares",
+        "SolNode223": "Boethius",
+        "SolNode94": "Apollodorus"
+      },
+      "reference_nodes": {
+        "observed:Mercury:Larunda Relay": {
+          "name": "Larunda Relay",
+          "kind": "hub"
+        },
+        "observed:Mercury:Venus": {
+          "name": "Venus",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "SolNode103",
+          "SolNode223"
+        ],
+        [
+          "SolNode103",
+          "SolNode28"
+        ],
+        [
+          "SolNode103",
+          "observed:Mercury:Venus"
+        ],
+        [
+          "SolNode108",
+          "SolNode225"
+        ],
+        [
+          "SolNode119",
+          "SolNode12"
+        ],
+        [
+          "SolNode119",
+          "SolNode226"
+        ],
+        [
+          "SolNode12",
+          "SolNode225"
+        ],
+        [
+          "SolNode130",
+          "SolNode28"
+        ],
+        [
+          "SolNode223",
+          "SolNode94"
+        ],
+        [
+          "SolNode224",
+          "SolNode225"
+        ],
+        [
+          "SolNode226",
+          "observed:Mercury:Venus"
+        ],
+        [
+          "observed:Mercury:Larunda Relay",
+          "observed:Mercury:Venus"
+        ]
+      ]
+    },
+    "Ceres": {
+      "nodes": {
+        "SolNode146": "Draco",
+        "SolNode141": "Ker",
+        "SolNode140": "Kiste",
+        "SolNode135": "Thon",
+        "SolNode147": "Cinxia",
+        "SolNode137": "Nuovo",
+        "SolNode144": "Exta",
+        "SolNode131": "Pallas",
+        "SolNode132": "Bode",
+        "SolNode138": "Ludi",
+        "ClanNode22": "Seimeni",
+        "SolNode149": "Casta",
+        "SolNode139": "Lex",
+        "ClanNode23": "Gabii"
+      },
+      "reference_nodes": {
+        "observed:Ceres:Mars": {
+          "name": "Mars",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode22",
+          "SolNode149"
+        ],
+        [
+          "ClanNode23",
+          "SolNode139"
+        ],
+        [
+          "SolNode131",
+          "SolNode132"
+        ],
+        [
+          "SolNode131",
+          "SolNode147"
+        ],
+        [
+          "SolNode131",
+          "observed:Ceres:Mars"
+        ],
+        [
+          "SolNode132",
+          "SolNode137"
+        ],
+        [
+          "SolNode132",
+          "SolNode149"
+        ],
+        [
+          "SolNode135",
+          "SolNode140"
+        ],
+        [
+          "SolNode137",
+          "SolNode144"
+        ],
+        [
+          "SolNode137",
+          "SolNode147"
+        ],
+        [
+          "SolNode138",
+          "SolNode139"
+        ],
+        [
+          "SolNode138",
+          "SolNode141"
+        ],
+        [
+          "SolNode138",
+          "SolNode144"
+        ],
+        [
+          "SolNode139",
+          "SolNode149"
+        ],
+        [
+          "SolNode140",
+          "SolNode141"
+        ],
+        [
+          "SolNode140",
+          "SolNode147"
+        ],
+        [
+          "SolNode141",
+          "SolNode146"
+        ]
+      ]
+    },
+    "Jupiter": {
+      "nodes": {
+        "SolNode74": "Carme",
+        "SolNode126": "Metis",
+        "SolNode73": "Ananke",
+        "ClanNode5": "Cameria",
+        "SolNode121": "Carpo",
+        "SolNode25": "Callisto",
+        "SolNode100": "Elara",
+        "SolNode97": "Amalthea",
+        "SolNode740": "The Ropalolyst",
+        "SolNode88": "Adrastea",
+        "ClanNode4": "Sinai",
+        "SolNode87": "Ganymede",
+        "SolNode10": "Thebe",
+        "SolNode53": "Themisto",
+        "SolNode125": "Io",
+        "SolNode905": "Galilea"
+      },
+      "reference_nodes": {
+        "observed:Jupiter:Europa": {
+          "name": "Europa",
+          "kind": "region"
+        },
+        "observed:Jupiter:Deimos": {
+          "name": "Deimos",
+          "kind": "region"
+        },
+        "observed:Jupiter:Saturn": {
+          "name": "Saturn",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode4",
+          "SolNode97"
+        ],
+        [
+          "ClanNode5",
+          "SolNode25"
+        ],
+        [
+          "SolNode10",
+          "SolNode121"
+        ],
+        [
+          "SolNode10",
+          "SolNode53"
+        ],
+        [
+          "SolNode10",
+          "SolNode905"
+        ],
+        [
+          "SolNode10",
+          "SolNode97"
+        ],
+        [
+          "SolNode100",
+          "SolNode126"
+        ],
+        [
+          "SolNode100",
+          "SolNode88"
+        ],
+        [
+          "SolNode100",
+          "observed:Jupiter:Deimos"
+        ],
+        [
+          "SolNode121",
+          "SolNode74"
+        ],
+        [
+          "SolNode121",
+          "observed:Jupiter:Europa"
+        ],
+        [
+          "SolNode125",
+          "SolNode53"
+        ],
+        [
+          "SolNode125",
+          "SolNode88"
+        ],
+        [
+          "SolNode126",
+          "SolNode73"
+        ],
+        [
+          "SolNode126",
+          "SolNode74"
+        ],
+        [
+          "SolNode25",
+          "SolNode73"
+        ],
+        [
+          "SolNode53",
+          "SolNode87"
+        ],
+        [
+          "SolNode53",
+          "observed:Jupiter:Saturn"
+        ],
+        [
+          "SolNode73",
+          "SolNode97"
+        ],
+        [
+          "SolNode740",
+          "SolNode87"
+        ]
+      ]
+    },
+    "Saturn": {
+      "nodes": {
+        "SolNode70": "Cassini",
+        "SolNode50": "Numa",
+        "SolNode906": "Pandora",
+        "ClanNode12": "Caracol",
+        "SolNode19": "Enceladus",
+        "SolNode96": "Titan",
+        "SolNode42": "Helene",
+        "SolNode32": "Tethys",
+        "SolNode93": "Keeler",
+        "SolNode82": "Calypso",
+        "ClanNode13": "Piscinas",
+        "SolNode18": "Rhea",
+        "SolNode31": "Anthe",
+        "SolNode67": "Dione",
+        "SolNode20": "Telesto"
+      },
+      "reference_nodes": {
+        "observed:Saturn:Kronia Relay": {
+          "name": "Kronia Relay",
+          "kind": "hub"
+        },
+        "observed:Saturn:Jupiter": {
+          "name": "Jupiter",
+          "kind": "region"
+        },
+        "observed:Saturn:Uranus": {
+          "name": "Uranus",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode13",
+          "SolNode18"
+        ],
+        [
+          "ClanNode13",
+          "SolNode82"
+        ],
+        [
+          "SolNode18",
+          "SolNode31"
+        ],
+        [
+          "SolNode19",
+          "SolNode42"
+        ],
+        [
+          "SolNode19",
+          "SolNode50"
+        ],
+        [
+          "SolNode20",
+          "SolNode32"
+        ],
+        [
+          "SolNode20",
+          "SolNode67"
+        ],
+        [
+          "SolNode31",
+          "SolNode67"
+        ],
+        [
+          "SolNode32",
+          "SolNode42"
+        ],
+        [
+          "SolNode32",
+          "SolNode93"
+        ],
+        [
+          "SolNode32",
+          "observed:Saturn:Uranus"
+        ],
+        [
+          "SolNode50",
+          "SolNode70"
+        ],
+        [
+          "SolNode50",
+          "SolNode906"
+        ],
+        [
+          "SolNode67",
+          "observed:Saturn:Jupiter"
+        ],
+        [
+          "SolNode70",
+          "observed:Saturn:Jupiter"
+        ],
+        [
+          "SolNode82",
+          "SolNode93"
+        ],
+        [
+          "observed:Saturn:Jupiter",
+          "observed:Saturn:Kronia Relay"
+        ]
+      ]
+    },
+    "Uranus": {
+      "nodes": {
+        "ClanNode16": "Ur",
+        "SolNode907": "Caelus",
+        "SolNode83": "Cressida",
+        "SolNode33": "Ariel",
+        "SolNode98": "Desdemona",
+        "SolNode9": "Rosalind",
+        "SolNode34": "Sycorax",
+        "SolNode105": "Titania",
+        "SolNode64": "Umbriel",
+        "SolNode122": "Stephano",
+        "SolNode69": "Ophelia",
+        "SolNode114": "Puck",
+        "SolNode60": "Caliban",
+        "ClanNode17": "Assur"
+      },
+      "reference_nodes": {
+        "observed:Uranus:Brutus": {
+          "name": "Brutus",
+          "kind": "landmark"
+        },
+        "observed:Uranus:Neptune": {
+          "name": "Neptune",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode16",
+          "SolNode83"
+        ],
+        [
+          "ClanNode17",
+          "SolNode114"
+        ],
+        [
+          "SolNode105",
+          "SolNode114"
+        ],
+        [
+          "SolNode105",
+          "SolNode83"
+        ],
+        [
+          "SolNode105",
+          "SolNode9"
+        ],
+        [
+          "SolNode105",
+          "observed:Uranus:Neptune"
+        ],
+        [
+          "SolNode114",
+          "SolNode60"
+        ],
+        [
+          "SolNode114",
+          "SolNode69"
+        ],
+        [
+          "SolNode122",
+          "SolNode60"
+        ],
+        [
+          "SolNode122",
+          "SolNode64"
+        ],
+        [
+          "SolNode33",
+          "SolNode34"
+        ],
+        [
+          "SolNode33",
+          "SolNode83"
+        ],
+        [
+          "SolNode34",
+          "SolNode60"
+        ],
+        [
+          "SolNode34",
+          "SolNode98"
+        ],
+        [
+          "SolNode64",
+          "SolNode69"
+        ],
+        [
+          "SolNode83",
+          "SolNode907"
+        ],
+        [
+          "SolNode9",
+          "SolNode98"
+        ],
+        [
+          "SolNode98",
+          "observed:Uranus:Brutus"
+        ]
+      ]
+    },
+    "Neptune": {
+      "nodes": {
+        "SolNode17": "Proteus",
+        "ClanNode21": "Kelashin",
+        "SolNode127": "Psamathe",
+        "SolNode6": "Despina",
+        "SolNode1": "Galatea",
+        "SolNode118": "Laomedeia",
+        "SolNode57": "Sao",
+        "SolNode84": "Nereid",
+        "ClanNode20": "Yursa",
+        "SolNode78": "Triton",
+        "SolNode62": "Neso",
+        "SolNode908": "Salacia",
+        "SolNode49": "Larissa"
+      },
+      "reference_nodes": {
+        "observed:Neptune:Index Endurance": {
+          "name": "Index Endurance",
+          "kind": "landmark"
+        },
+        "observed:Neptune:Uranus": {
+          "name": "Uranus",
+          "kind": "region"
+        },
+        "observed:Neptune:Pluto": {
+          "name": "Pluto",
+          "kind": "region"
+        },
+        "observed:Neptune:Void": {
+          "name": "Void",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode20",
+          "SolNode908"
+        ],
+        [
+          "ClanNode21",
+          "SolNode17"
+        ],
+        [
+          "SolNode1",
+          "SolNode6"
+        ],
+        [
+          "SolNode1",
+          "SolNode78"
+        ],
+        [
+          "SolNode1",
+          "observed:Neptune:Uranus"
+        ],
+        [
+          "SolNode118",
+          "SolNode127"
+        ],
+        [
+          "SolNode118",
+          "SolNode57"
+        ],
+        [
+          "SolNode127",
+          "SolNode17"
+        ],
+        [
+          "SolNode127",
+          "SolNode6"
+        ],
+        [
+          "SolNode127",
+          "observed:Neptune:Pluto"
+        ],
+        [
+          "SolNode49",
+          "SolNode78"
+        ],
+        [
+          "SolNode49",
+          "observed:Neptune:Void"
+        ],
+        [
+          "SolNode57",
+          "SolNode84"
+        ],
+        [
+          "SolNode57",
+          "observed:Neptune:Pluto"
+        ],
+        [
+          "SolNode62",
+          "SolNode78"
+        ],
+        [
+          "SolNode62",
+          "SolNode84"
+        ],
+        [
+          "SolNode62",
+          "SolNode908"
+        ],
+        [
+          "SolNode84",
+          "observed:Neptune:Index Endurance"
+        ]
+      ]
+    },
+    "Pluto": {
+      "nodes": {
+        "ClanNode25": "Hieracon",
+        "SolNode51": "Hades",
+        "SolNode48": "Regna",
+        "SolNode4": "Acheron",
+        "SolNode81": "Palus",
+        "ClanNode24": "Sechura",
+        "SolNode72": "Outer Terminus",
+        "SolNode43": "Cerberus",
+        "SolNode102": "Oceanum",
+        "SolNode56": "Cypress",
+        "SolNode21": "Narcissus",
+        "SolNode38": "Minthe",
+        "SolNode76": "Hydra"
+      },
+      "reference_nodes": {
+        "observed:Pluto:Orcus Relay": {
+          "name": "Orcus Relay",
+          "kind": "hub"
+        },
+        "observed:Pluto:Eris Mortem": {
+          "name": "Eris Mortem",
+          "kind": "region"
+        },
+        "observed:Pluto:Neptune": {
+          "name": "Neptune",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode24",
+          "SolNode72"
+        ],
+        [
+          "ClanNode25",
+          "SolNode48"
+        ],
+        [
+          "SolNode102",
+          "SolNode38"
+        ],
+        [
+          "SolNode102",
+          "SolNode4"
+        ],
+        [
+          "SolNode102",
+          "SolNode48"
+        ],
+        [
+          "SolNode102",
+          "SolNode72"
+        ],
+        [
+          "SolNode21",
+          "SolNode56"
+        ],
+        [
+          "SolNode21",
+          "SolNode72"
+        ],
+        [
+          "SolNode21",
+          "SolNode76"
+        ],
+        [
+          "SolNode38",
+          "observed:Pluto:Neptune"
+        ],
+        [
+          "SolNode4",
+          "observed:Pluto:Eris Mortem"
+        ],
+        [
+          "SolNode43",
+          "SolNode56"
+        ],
+        [
+          "SolNode43",
+          "SolNode81"
+        ],
+        [
+          "SolNode51",
+          "SolNode81"
+        ],
+        [
+          "SolNode76",
+          "observed:Pluto:Neptune"
+        ],
+        [
+          "observed:Pluto:Neptune",
+          "observed:Pluto:Orcus Relay"
+        ]
+      ]
+    },
+    "Sedna": {
+      "nodes": {
+        "ClanNode14": "Amarna",
+        "SolNode177": "Kappa",
+        "SolNode195": "Hydron",
+        "SolNode193": "Merrow",
+        "SolNode199": "Yam",
+        "SolNode183": "Vodyanoi",
+        "SolNode190": "Nakki",
+        "SolNode185": "Berehynia",
+        "SolNode184": "Rusalka",
+        "ClanNode15": "Sangeru",
+        "SolNode189": "Naga",
+        "SolNode181": "Adaro",
+        "SolNode187": "Selkie",
+        "SolNode196": "Charybdis",
+        "SolNode188": "Kelpie",
+        "SolNode191": "Marid"
+      },
+      "reference_nodes": {
+        "observed:Sedna:Void": {
+          "name": "Void",
+          "kind": "region"
+        },
+        "observed:Sedna:Eris Mortem": {
+          "name": "Eris Mortem",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode14",
+          "SolNode195"
+        ],
+        [
+          "ClanNode15",
+          "SolNode185"
+        ],
+        [
+          "SolNode177",
+          "SolNode195"
+        ],
+        [
+          "SolNode181",
+          "SolNode187"
+        ],
+        [
+          "SolNode181",
+          "SolNode189"
+        ],
+        [
+          "SolNode183",
+          "SolNode199"
+        ],
+        [
+          "SolNode184",
+          "SolNode185"
+        ],
+        [
+          "SolNode184",
+          "SolNode189"
+        ],
+        [
+          "SolNode184",
+          "SolNode195"
+        ],
+        [
+          "SolNode187",
+          "SolNode191"
+        ],
+        [
+          "SolNode187",
+          "SolNode196"
+        ],
+        [
+          "SolNode188",
+          "SolNode196"
+        ],
+        [
+          "SolNode188",
+          "observed:Sedna:Void"
+        ],
+        [
+          "SolNode189",
+          "observed:Sedna:Eris Mortem"
+        ],
+        [
+          "SolNode190",
+          "SolNode191"
+        ],
+        [
+          "SolNode190",
+          "SolNode193"
+        ],
+        [
+          "SolNode190",
+          "SolNode199"
+        ]
+      ]
+    },
+    "Phobos": {
+      "nodes": {
+        "SettlementNode3": "Stickney",
+        "SettlementNode12": "Monolith",
+        "SettlementNode20": "Iliad",
+        "SettlementNode2": "Skyresh",
+        "ClanNode10": "Memphis",
+        "ClanNode11": "Zeugma",
+        "SettlementNode10": "Kepler",
+        "SettlementNode14": "Shklovsky",
+        "SettlementNode11": "Gulliver",
+        "SettlementNode1": "Roche",
+        "SettlementNode15": "Sharpless"
+      },
+      "reference_nodes": {
+        "observed:Phobos:Void": {
+          "name": "Void",
+          "kind": "region"
+        },
+        "observed:Phobos:Mars": {
+          "name": "Mars",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode10",
+          "SettlementNode10"
+        ],
+        [
+          "ClanNode11",
+          "SettlementNode10"
+        ],
+        [
+          "SettlementNode1",
+          "SettlementNode14"
+        ],
+        [
+          "SettlementNode1",
+          "SettlementNode15"
+        ],
+        [
+          "SettlementNode1",
+          "observed:Phobos:Mars"
+        ],
+        [
+          "SettlementNode10",
+          "SettlementNode15"
+        ],
+        [
+          "SettlementNode10",
+          "SettlementNode20"
+        ],
+        [
+          "SettlementNode11",
+          "SettlementNode15"
+        ],
+        [
+          "SettlementNode12",
+          "SettlementNode2"
+        ],
+        [
+          "SettlementNode12",
+          "SettlementNode20"
+        ],
+        [
+          "SettlementNode14",
+          "SettlementNode2"
+        ],
+        [
+          "SettlementNode2",
+          "SettlementNode3"
+        ],
+        [
+          "SettlementNode3",
+          "observed:Phobos:Void"
+        ]
+      ]
+    },
+    "Europa": {
+      "nodes": {
+        "SolNode204": "Armaros",
+        "SolNode210": "Naamah",
+        "ClanNode7": "Cholistan",
+        "SolNode203": "Abaddon",
+        "SolNode220": "Kokabiel",
+        "SolNode215": "Valac",
+        "ClanNode6": "Larzac",
+        "SolNode205": "Baal",
+        "SolNode217": "Orias",
+        "SolNode216": "Valefor",
+        "SolNode212": "Paimon",
+        "SolNode209": "Morax",
+        "SolNode214": "Sorath",
+        "SolNode211": "Ose"
+      },
+      "reference_nodes": {
+        "observed:Europa:Void": {
+          "name": "Void",
+          "kind": "region"
+        },
+        "observed:Europa:Jupiter": {
+          "name": "Jupiter",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode6",
+          "SolNode203"
+        ],
+        [
+          "ClanNode7",
+          "SolNode205"
+        ],
+        [
+          "SolNode203",
+          "SolNode220"
+        ],
+        [
+          "SolNode204",
+          "SolNode210"
+        ],
+        [
+          "SolNode205",
+          "SolNode214"
+        ],
+        [
+          "SolNode205",
+          "observed:Europa:Void"
+        ],
+        [
+          "SolNode209",
+          "SolNode211"
+        ],
+        [
+          "SolNode209",
+          "SolNode216"
+        ],
+        [
+          "SolNode209",
+          "SolNode217"
+        ],
+        [
+          "SolNode209",
+          "observed:Europa:Jupiter"
+        ],
+        [
+          "SolNode210",
+          "SolNode220"
+        ],
+        [
+          "SolNode211",
+          "SolNode214"
+        ],
+        [
+          "SolNode212",
+          "SolNode214"
+        ],
+        [
+          "SolNode215",
+          "SolNode217"
+        ],
+        [
+          "SolNode216",
+          "SolNode220"
+        ],
+        [
+          "SolNode217",
+          "SolNode220"
+        ]
+      ]
+    },
+    "Lua": {
+      "nodes": {
+        "SolNode307": "Zeipel",
+        "SolNode300": "Plato",
+        "SolNode304": "Copernicus",
+        "SolNode302": "Tycho",
+        "SolNode310": "Circulus",
+        "SolNode309": "Yuvarium",
+        "SolNode301": "Grimaldi",
+        "SolNode306": "Pavlov",
+        "SolNode305": "Stöfler",
+        "SolNode308": "Apollo"
+      },
+      "reference_nodes": {
+        "observed:Lua:Earth": {
+          "name": "Earth",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "SolNode300",
+          "SolNode304"
+        ],
+        [
+          "SolNode300",
+          "SolNode307"
+        ],
+        [
+          "SolNode300",
+          "observed:Lua:Earth"
+        ],
+        [
+          "SolNode301",
+          "SolNode304"
+        ],
+        [
+          "SolNode301",
+          "SolNode305"
+        ],
+        [
+          "SolNode301",
+          "SolNode309"
+        ],
+        [
+          "SolNode302",
+          "SolNode306"
+        ],
+        [
+          "SolNode302",
+          "SolNode307"
+        ],
+        [
+          "SolNode305",
+          "SolNode308"
+        ],
+        [
+          "SolNode309",
+          "SolNode310"
+        ]
+      ]
+    },
+    "Deimos": {
+      "nodes": {
+        "SolNode706": "Horend",
+        "SolNode708": "Phlegyas",
+        "SolNode710": "Formido",
+        "SolNode707": "Hyf",
+        "SolNode709": "Dirus",
+        "SolNode712": "Magnacidium",
+        "SolNode711": "Terrorem",
+        "SolNode713": "Exequias",
+        "SolNode718": "Cambire",
+        "SolNode717": "Persto",
+        "SolNode716": "Nex",
+        "SolNode719": "Munio",
+        "SolNode715": "Effervo",
+        "SolNode721": "Armatus",
+        "SolNode229": "Cambion Drift"
+      },
+      "reference_nodes": {
+        "observed:Deimos:Necralisk": {
+          "name": "Necralisk",
+          "kind": "hub"
+        },
+        "observed:Deimos:Sanctum Anatomica": {
+          "name": "Sanctum Anatomica",
+          "kind": "hub"
+        },
+        "observed:Deimos:Mars": {
+          "name": "Mars",
+          "kind": "region"
+        },
+        "observed:Deimos:Jupiter": {
+          "name": "Jupiter",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "SolNode229",
+          "SolNode708"
+        ],
+        [
+          "SolNode229",
+          "observed:Deimos:Necralisk"
+        ],
+        [
+          "SolNode706",
+          "SolNode708"
+        ],
+        [
+          "SolNode706",
+          "observed:Deimos:Mars"
+        ],
+        [
+          "SolNode707",
+          "SolNode710"
+        ],
+        [
+          "SolNode707",
+          "SolNode712"
+        ],
+        [
+          "SolNode708",
+          "SolNode710"
+        ],
+        [
+          "SolNode708",
+          "observed:Deimos:Jupiter"
+        ],
+        [
+          "SolNode709",
+          "SolNode710"
+        ],
+        [
+          "SolNode709",
+          "SolNode712"
+        ],
+        [
+          "SolNode711",
+          "SolNode712"
+        ],
+        [
+          "SolNode711",
+          "SolNode713"
+        ],
+        [
+          "SolNode715",
+          "observed:Deimos:Sanctum Anatomica"
+        ],
+        [
+          "SolNode716",
+          "observed:Deimos:Sanctum Anatomica"
+        ],
+        [
+          "SolNode717",
+          "observed:Deimos:Sanctum Anatomica"
+        ],
+        [
+          "SolNode718",
+          "observed:Deimos:Sanctum Anatomica"
+        ],
+        [
+          "SolNode719",
+          "observed:Deimos:Sanctum Anatomica"
+        ],
+        [
+          "SolNode721",
+          "observed:Deimos:Sanctum Anatomica"
+        ],
+        [
+          "observed:Deimos:Necralisk",
+          "observed:Deimos:Sanctum Anatomica"
+        ]
+      ]
+    },
+    "Eris Mortem": {
+      "nodes": {
+        "ClanNode18": "Akkad",
+        "SolNode166": "Nimus",
+        "SolNode173": "Solium",
+        "SolNode162": "Isos",
+        "SolNode175": "Naeglar",
+        "SolNode153": "Brugia",
+        "SolNode164": "Kala-Azar",
+        "SolNode171": "Saxis",
+        "SolNode172": "Xini",
+        "ClanNode19": "Zabala",
+        "SolNode167": "Oestrus"
+      },
+      "reference_nodes": {
+        "observed:Eris Mortem:Sedna": {
+          "name": "Sedna",
+          "kind": "region"
+        },
+        "observed:Eris Mortem:Pluto": {
+          "name": "Pluto",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "ClanNode18",
+          "SolNode166"
+        ],
+        [
+          "ClanNode19",
+          "SolNode172"
+        ],
+        [
+          "SolNode153",
+          "SolNode164"
+        ],
+        [
+          "SolNode153",
+          "SolNode171"
+        ],
+        [
+          "SolNode153",
+          "SolNode175"
+        ],
+        [
+          "SolNode162",
+          "SolNode167"
+        ],
+        [
+          "SolNode162",
+          "SolNode173"
+        ],
+        [
+          "SolNode162",
+          "SolNode175"
+        ],
+        [
+          "SolNode164",
+          "SolNode172"
+        ],
+        [
+          "SolNode166",
+          "SolNode173"
+        ],
+        [
+          "SolNode167",
+          "observed:Eris Mortem:Sedna"
+        ],
+        [
+          "SolNode175",
+          "observed:Eris Mortem:Pluto"
+        ]
+      ]
+    },
+    "Void": {
+      "nodes": {
+        "SolNode410": "Aten",
+        "SolNode411": "Marduk",
+        "SolNode412": "Mithra",
+        "SolNode409": "Mot",
+        "SolNode408": "Belenus",
+        "SolNode407": "Oxomoco",
+        "SolNode406": "Ukko",
+        "SolNode400": "Teshub",
+        "SolNode401": "Hepit",
+        "SolNode402": "Taranis",
+        "SolNode403": "Tiwaz",
+        "SolNode404": "Stribog",
+        "SolNode405": "Ani"
+      },
+      "reference_nodes": {
+        "observed:Void:Sedna": {
+          "name": "Sedna",
+          "kind": "region"
+        },
+        "observed:Void:Phobos": {
+          "name": "Phobos",
+          "kind": "region"
+        },
+        "observed:Void:Europa": {
+          "name": "Europa",
+          "kind": "region"
+        },
+        "observed:Void:Neptune": {
+          "name": "Neptune",
+          "kind": "region"
+        }
+      },
+      "edges": [
+        [
+          "SolNode400",
+          "SolNode401"
+        ],
+        [
+          "SolNode400",
+          "observed:Void:Phobos"
+        ],
+        [
+          "SolNode401",
+          "SolNode402"
+        ],
+        [
+          "SolNode403",
+          "SolNode404"
+        ],
+        [
+          "SolNode403",
+          "observed:Void:Europa"
+        ],
+        [
+          "SolNode404",
+          "SolNode405"
+        ],
+        [
+          "SolNode406",
+          "SolNode407"
+        ],
+        [
+          "SolNode406",
+          "observed:Void:Neptune"
+        ],
+        [
+          "SolNode407",
+          "SolNode408"
+        ],
+        [
+          "SolNode409",
+          "SolNode412"
+        ],
+        [
+          "SolNode410",
+          "SolNode411"
+        ],
+        [
+          "SolNode410",
+          "observed:Void:Sedna"
+        ],
+        [
+          "SolNode411",
+          "SolNode412"
+        ]
+      ]
+    },
+    "Kuva Fortress": {
+      "nodes": {
+        "SolNode745": "Tamu",
+        "SolNode748": "Garus",
+        "SolNode743": "Rotuma",
+        "SolNode746": "Dakata",
+        "SolNode741": "Koro",
+        "SolNode742": "Nabuk",
+        "SolNode747": "Pago",
+        "SolNode744": "Taveuni"
+      },
+      "reference_nodes": {},
+      "edges": [
+        [
+          "SolNode741",
+          "SolNode742"
+        ],
+        [
+          "SolNode741",
+          "SolNode743"
+        ],
+        [
+          "SolNode741",
+          "SolNode746"
+        ],
+        [
+          "SolNode742",
+          "SolNode747"
+        ],
+        [
+          "SolNode743",
+          "SolNode748"
+        ],
+        [
+          "SolNode744",
+          "SolNode747"
+        ],
+        [
+          "SolNode745",
+          "SolNode748"
+        ]
+      ]
+    },
+    "Zariman": {
+      "nodes": {
+        "SolNode230": "Everview Arc",
+        "SolNode232": "Tuvul Commons",
+        "SolNode231": "Halako Perimeter",
+        "SolNode235": "The Greenway",
+        "SolNode233": "Oro Works"
+      },
+      "reference_nodes": {
+        "observed:Zariman:Chrysalith": {
+          "name": "Chrysalith",
+          "kind": "hub"
+        }
+      },
+      "edges": [
+        [
+          "SolNode230",
+          "observed:Zariman:Chrysalith"
+        ],
+        [
+          "SolNode231",
+          "observed:Zariman:Chrysalith"
+        ],
+        [
+          "SolNode232",
+          "observed:Zariman:Chrysalith"
+        ],
+        [
+          "SolNode233",
+          "observed:Zariman:Chrysalith"
+        ],
+        [
+          "SolNode235",
+          "observed:Zariman:Chrysalith"
+        ]
+      ]
+    },
+    "Duviri": {
+      "nodes": {
+        "SolNode238": "The Circuit",
+        "SolNode236": "The Duviri Experience",
+        "SolNode237": "The Lone Story"
+      },
+      "reference_nodes": {},
+      "edges": []
+    },
+    "Perita": {
+      "nodes": {
+        "TauNode151": "Olivine",
+        "TauNode152": "Ooid",
+        "TauNode155": "Coral",
+        "TauNode154": "Silica",
+        "TauNode156": "Basalt",
+        "TauNode153": "Garnet"
+      },
+      "reference_nodes": {},
+      "edges": []
+    }
+  }
+}

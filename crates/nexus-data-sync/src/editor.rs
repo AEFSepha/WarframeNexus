@@ -84,12 +84,23 @@ pub async fn handle(db: &Database, command: EditorCommand, events: mpsc::Sender<
                 items: if query.trim().is_empty() && category.is_empty() {
                     Vec::new()
                 } else {
-                    db.search(&query, &category, 0)
-                        .await?
-                        .into_iter()
-                        .filter(|i| nexus_domain::editor::category(i) != "unsupported")
-                        .take(48)
-                        .collect()
+                    // Modular ingredients are interleaved with equipment in
+                    // the source's broad category. Fill the bounded list from
+                    // subsequent local pages rather than letting parts crowd it out.
+                    let mut items = Vec::new();
+                    for offset in (0..288).step_by(48) {
+                        let page = db.search(&query, &category, offset).await?;
+                        let finished = page.len() < 48;
+                        items.extend(
+                            page.into_iter()
+                                .filter(nexus_domain::catalog::supports_build_editor)
+                                .take(48 - items.len()),
+                        );
+                        if finished || items.len() == 48 {
+                            break;
+                        }
+                    }
+                    items
                 },
             },
             EditorCommand::Image { .. } => unreachable!(),

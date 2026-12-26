@@ -1,6 +1,6 @@
 use crate::Nexus;
-use crate::design_ui::{button, panel};
-use crate::i18n::child as tr;
+use crate::design_ui::{accessible_button, panel};
+use crate::i18n::{child as tr, choose};
 use gpui::{Context, Div, PathPromptOptions, div, prelude::*, rgb};
 use nexus_data_sync::profile::ProfileCommand;
 use nexus_glass::THEMES;
@@ -83,11 +83,12 @@ impl Nexus {
     pub(crate) fn import_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let p = self.profile.import_preview.as_ref().unwrap();
-        let mut root=crate::design_ui::page(t).w_full().h_full().min_h_0().gap_3()
+        let mut root=crate::design_ui::page(t).w_full().when(!self.compact, |el| el.h_full().min_h_0()).gap_2()
             .child(div().text_2xl().line_height(gpui::px(32.)).child(tr("Предпросмотр импорта")))
             .child(div().text_xs().text_color(rgb(t.muted)).child(tr(p.source.clone())))
             .child(tr(format!("Новых: {} · изменённых: {} · без изменений: {} · остаются вне файла: {}",p.added,p.changed,p.unchanged,p.untouched)))
             .child(tr(format!("Целей добавится: {} · совпадающих целей пропущено: {}",p.new_goals,p.skipped_goals)))
+            .child(div().text_xs().text_color(rgb(t.muted)).child(choose("Импорт объединяет данные. Он не затрагивает сохранённые билды, настройки приложения или маршруты и не удаляет отсутствующие в файле записи.", "Import merges data. It does not touch saved builds, app settings or routes, and does not remove records absent from the file.")))
             .child(div().text_xs().child(tr("Совпадающие предмет и ранг заменяются целиком: количество, отметки и заметка. Отсутствующие записи сохраняются. Перед записью создаётся JSON-копия.")));
         if let Some(m) = &p.profile.mastery {
             root=root.child(div().text_xs().child(tr(format!("Мастерство: {} изменений записей · {} записей в файле · пройденный {} · дополнительный XP {}{}",p.mastery_changes,m.records.len(),nexus_domain::mastery::rank_name(m.passed_rank),m.extra_xp,if p.mastery_settings_changed {" · настройки изменятся"} else {""}))));
@@ -109,19 +110,23 @@ impl Nexus {
             div()
                 .flex()
                 .gap_2()
+                .flex_wrap()
                 .child(
-                    button(t, true)
-                        .id("import-apply")
-                        .child(tr(if self.profile.busy {
-                            "Сохраняем…"
-                        } else {
-                            "Применить импорт"
-                        }))
-                        .on_click(cx.listener(|this, _, _, cx| this.apply_import(cx))),
+                    accessible_button(
+                        t,
+                        true,
+                        "import-apply",
+                        choose("Применить импорт", "Apply import"),
+                    )
+                    .child(tr(if self.profile.busy {
+                        "Сохраняем…"
+                    } else {
+                        "Применить импорт"
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| this.apply_import(cx))),
                 )
                 .child(
-                    button(t, false)
-                        .id("import-cancel")
+                    accessible_button(t, false, "import-cancel", choose("Отмена", "Cancel"))
                         .child(tr("← Отмена"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             if !this.profile.busy {
@@ -145,8 +150,12 @@ impl Nexus {
             p.foundry_changes
         ))));
         let total = p.rows.len() + p.profile.goals.len() + mastery_records.len() + jobs.len();
-        let mut list = div().flex().flex_col().gap_3();
-        for index in (self.profile.import_offset..total).take(50) {
+        let mut list = div().flex().flex_col().gap_2();
+        let offset = self
+            .profile
+            .import_offset
+            .min(total.saturating_sub(1) / 50 * 50);
+        for index in (offset..total).take(50) {
             let row = if let Some(row) = p.rows.get(index) {
                 let a = &row.after;
                 let label = match &row.before {
@@ -267,19 +276,19 @@ impl Nexus {
                     _ => "новая",
                 };
                 let date = |t: Option<i64>| {
-                    t.map(nexus_domain::foundry::utc)
+                    t.map(crate::i18n::local_datetime)
                         .unwrap_or_else(|| "—".into())
                 };
                 let mut card = panel(t)
                     .p_3()
                     .gap_1()
                     .child(tr(format!(
-                        "Кузница · {} × {} · {} → {} · {} с{}",
+                        "Кузница · {} × {} · {} → {} · {}{}",
                         j.name,
                         j.output,
                         old.map(|r| label(&r.state)).unwrap_or("новая"),
                         label(&j.state),
-                        j.seconds,
+                        crate::i18n::duration_seconds(j.seconds),
                         if j.manual_duration {
                             " · время вручную"
                         } else {
@@ -292,7 +301,7 @@ impl Nexus {
                             .child(tr(format!("ID: {} · предмет: {}", j.id, j.item_id))),
                     );
                 card = card.child(div().text_xs().child(tr(format!(
-                    "Начало: {} · окончание: {} · в истории: {} (UTC)",
+                    "Начало: {} · окончание: {} · в истории: {}",
                     date(j.started_at),
                     date(j.ends_at),
                     date(j.finished_at)
@@ -315,48 +324,63 @@ impl Nexus {
             list = list.child(row);
         }
         if total == 0 {
-            list = list.child(tr("В файле нет записей коллекции или целей."));
+            list = list.child(choose(
+                "В файле нет записей коллекции, целей, мастерства или кузницы.",
+                "No collection, goals, mastery or foundry records in this file.",
+            ));
         }
-        root.child(
-            div()
-                .id("import-rows")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(list),
-        )
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .items_center()
-                .child(
-                    button(t, false)
-                        .id("import-prev")
-                        .child(tr("←"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.profile.import_offset =
-                                this.profile.import_offset.saturating_sub(50);
-                            cx.notify();
-                        })),
+        let pagination = div()
+            .id("import-pagination")
+            .flex()
+            .gap_2()
+            .flex_wrap()
+            .items_center()
+            .when(offset > 0, |row| {
+                row.child(
+                    accessible_button(
+                        t,
+                        false,
+                        "import-prev",
+                        choose("Предыдущая страница", "Previous page"),
+                    )
+                    .child("←")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.profile.import_offset = offset.saturating_sub(50);
+                        cx.notify();
+                    })),
                 )
-                .child(tr(format!(
-                    "Страница {} / {} · {} записей",
-                    self.profile.import_offset / 50 + 1,
-                    total.div_ceil(50).max(1),
-                    total
-                )))
-                .child(
-                    button(t, false)
-                        .id("import-next")
-                        .child(tr("→"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.profile.import_offset + 50 < total {
-                                this.profile.import_offset += 50;
-                                cx.notify();
-                            }
-                        })),
-                ),
+            })
+            .child(format!(
+                "{} {} / {} · {} {}",
+                choose("Страница", "Page"),
+                offset / 50 + 1,
+                total.div_ceil(50).max(1),
+                total,
+                choose("записей", "records")
+            ))
+            .when(offset + 50 < total, |row| {
+                row.child(
+                    accessible_button(
+                        t,
+                        false,
+                        "import-next",
+                        choose("Следующая страница", "Next page"),
+                    )
+                    .child("→")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.profile.import_offset = offset + 50;
+                        cx.notify();
+                    })),
+                )
+            });
+        root.child(pagination).child(
+            div()
+                // A new page starts from its top rather than keeping the previous page's inner offset.
+                .id(("import-rows", offset))
+                .when(!self.compact, |el| {
+                    el.flex_1().min_h_0().overflow_y_scroll()
+                })
+                .child(list),
         )
     }
 }

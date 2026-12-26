@@ -2,6 +2,7 @@ use crate::{Database, decode};
 use anyhow::{Result, ensure};
 use nexus_domain::catalog::{CatalogItem, aliases, near, normalize};
 use sqlx::Row;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum LibraryShelf {
@@ -59,7 +60,9 @@ impl Database {
         offset: usize,
     ) -> Result<Vec<CatalogItem>> {
         if shelf == LibraryShelf::All {
-            return self.search(query, category, offset).await;
+            let mut items = self.search(query, category, offset).await?;
+            self.attach_display_parents(&mut items, false).await?;
+            return Ok(items);
         }
         let normalized = normalize(query);
         let alias = aliases(query);
@@ -105,7 +108,115 @@ impl Database {
                 }
             }
         }
+        self.attach_display_parents(&mut items, false).await?;
         Ok(items)
+    }
+
+    /// Enrich a single library detail with exact localized parent identities.
+    /// The annotation is a transient display field; no catalogue rows are modified.
+    pub async fn library_item(&self, id: &str) -> Result<CatalogItem> {
+        let mut item = self.item(id).await?;
+        self.attach_display_parents(std::slice::from_mut(&mut item), true)
+            .await?;
+        // Public Export explicitly lists an ability's dependent equipment under
+        // the Warframe/Necramech's exalted IDs. Resolve only exact active IDs,
+        // never infer from names. A related weapon need not be innate (Mausolon).
+        if nexus_domain::catalog::is_attached_equipment(&item)
+            || matches!(item.category.as_str(), "Arch-Gun" | "Arch-Melee")
+        {
+            let parents = sqlx::query("SELECT i.id,i.name,i.name_ru FROM items i WHERE i.active=1 AND i.category='Warframes' AND EXISTS (SELECT 1 FROM json_each(i.data,'$.exalted') e WHERE e.type='text' AND e.value=?) ORDER BY i.name,i.id")
+                .bind(&item.id).fetch_all(&self.pool).await?;
+            let parents: Vec<_> = parents
+                .into_iter()
+                .map(|row| {
+                    serde_json::json!({
+                        "id":row.get::<String,_>("id"),
+                        "name":row.get::<String,_>("name"),
+                        "name_ru":row.get::<String,_>("name_ru"),
+                    })
+                })
+                .collect();
+            if !parents.is_empty() {
+                item.data["_abilityEquipmentParents"] = serde_json::Value::Array(parents);
+            }
+        }
+        // Obtain the recipe's exact component source rows locally. Do not copy
+        // a resource's unrelated drops (e.g. Neurodes) into a Warframe's page:
+        // only rows for catalogue category Components describe its parts.
+        let component_ids: BTreeSet<_> = item.data["components"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["uniqueName"].as_str())
+            .collect();
+        if !component_ids.is_empty() {
+            let ids = serde_json::to_string(&component_ids)?;
+            let rows = sqlx::query("SELECT * FROM items WHERE active=1 AND category='Components' AND (id IN (SELECT value FROM json_each(?)) OR id IN (SELECT json_extract(child.data,'$._recipeBlueprintId') FROM items child WHERE child.active=1 AND child.id IN (SELECT value FROM json_each(?))))")
+                .bind(&ids).bind(ids).fetch_all(&self.pool).await?;
+            let mut sources = Vec::new();
+            for row in rows {
+                let part = decode(row)?;
+                sources.extend(nexus_domain::acquisition::sources(&part.data));
+            }
+            if !sources.is_empty() {
+                item.data["_catalogComponentSources"] = serde_json::to_value(sources)?;
+            }
+        }
+        Ok(item)
+    }
+
+    /// One batched local read per page. Never infer parent identity from the component name,
+    /// artwork, or a user's query: only the source's exact parentUniqueNames links count.
+    async fn attach_display_parents(
+        &self,
+        items: &mut [CatalogItem],
+        extended: bool,
+    ) -> Result<()> {
+        let parents: BTreeSet<_> = items
+            .iter()
+            .filter(|item| extended || item.category == "Components")
+            .flat_map(|item| {
+                item.data["parentUniqueNames"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+            })
+            .filter_map(|value| value.as_str())
+            .collect();
+        if parents.is_empty() {
+            return Ok(());
+        }
+        let parent_ids = serde_json::to_string(&parents)?;
+        let rows = sqlx::query("SELECT id,name,name_ru FROM items WHERE active=1 AND id IN (SELECT value FROM json_each(?))")
+            .bind(parent_ids)
+            .fetch_all(&self.pool)
+            .await?;
+        let labels: BTreeMap<String, (String, String)> = rows
+            .into_iter()
+            .map(|row| (row.get("id"), (row.get("name"), row.get("name_ru"))))
+            .collect();
+        for item in items
+            .iter_mut()
+            .filter(|item| extended || item.category == "Components")
+        {
+            let mut resolved = Vec::new();
+            let mut seen = BTreeSet::new();
+            if let Some(ids) = item.data["parentUniqueNames"].as_array() {
+                for id in ids.iter().filter_map(|value| value.as_str()) {
+                    if seen.insert(id)
+                        && let Some((en, ru)) = labels.get(id)
+                    {
+                        resolved.push(serde_json::json!({"id": id, "name": en, "name_ru": ru}));
+                    }
+                }
+            }
+            if !resolved.is_empty()
+                && let Some(data) = item.data.as_object_mut()
+            {
+                data.insert("_displayParents".into(), serde_json::Value::Array(resolved));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -163,6 +274,131 @@ mod tests {
         )
         .await
     }
+    #[tokio::test]
+    async fn library_parent_labels_use_exact_links_without_modifying_storage() -> Result<()> {
+        let db = database().await?;
+        let mut catalogue = items();
+        let wanted = catalogue[0].id.clone();
+        let other = catalogue[2].id.clone();
+        let wanted_en = catalogue[0].name.clone();
+        let wanted_ru = catalogue[0].name_ru.clone();
+        catalogue.push(CatalogItem {
+            id: "/Lotus/Recipe/Chassis".into(),
+            name: "Chassis".into(),
+            name_ru: "Каркас".into(),
+            category: "Components".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: serde_json::json!({"parentUniqueNames":[wanted.clone(), wanted.clone(), "/missing"]}),
+        });
+        catalogue.push(CatalogItem {
+            id: "/Lotus/Recipe/OtherChassis".into(),
+            name: "Chassis".into(),
+            name_ru: "Каркас".into(),
+            category: "Components".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: serde_json::json!({"parentUniqueNames":[other.clone()]}),
+        });
+        db.replace_catalog(&catalogue, 1).await?;
+        let result = db
+            .search_library(LibraryShelf::All, "Chassis", "Components", 0)
+            .await?;
+        assert_eq!(result.len(), 2);
+        let exact = result
+            .iter()
+            .find(|item| item.id == "/Lotus/Recipe/Chassis")
+            .unwrap();
+        let parents = exact.data["_displayParents"].as_array().unwrap();
+        assert_eq!(parents.len(), 1);
+        assert_eq!(parents[0]["id"], wanted);
+        assert_eq!(parents[0]["name"], wanted_en);
+        assert_eq!(parents[0]["name_ru"], wanted_ru);
+        let other_item = result
+            .iter()
+            .find(|item| item.id == "/Lotus/Recipe/OtherChassis")
+            .unwrap();
+        assert_eq!(other_item.data["_displayParents"][0]["id"], other);
+        assert_eq!(
+            db.library_item(&exact.id).await?.data["_displayParents"],
+            exact.data["_displayParents"]
+        );
+        assert!(
+            db.item(&exact.id)
+                .await?
+                .data
+                .get("_displayParents")
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn linked_ability_equipment_resolves_only_exact_active_parent_id() -> Result<()> {
+        let db = database().await?;
+        let mut catalogue = items();
+        let wanted = catalogue[0].id.clone();
+        let unrelated = catalogue[1].id.clone();
+        catalogue[0].category = "Warframes".into();
+        catalogue[0].data["exalted"] = serde_json::json!(["/Lotus/Exalted"]);
+        catalogue[1].category = "Warframes".into();
+        catalogue[1].data["exalted"] = serde_json::json!(["/Lotus/OtherExalted"]);
+        catalogue.push(CatalogItem {
+            id: "/Lotus/Exalted".into(),
+            name: "Exalted Test".into(),
+            name_ru: String::new(),
+            category: "Misc".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: serde_json::json!({"type":"Exalted Weapon"}),
+        });
+        db.replace_catalog(&catalogue, 1).await?;
+        let detail = db.library_item("/Lotus/Exalted").await?;
+        let parents = detail.data["_abilityEquipmentParents"].as_array().unwrap();
+        assert_eq!(parents.len(), 1);
+        assert_eq!(parents[0]["id"], wanted);
+        assert_ne!(parents[0]["id"], unrelated);
+        assert!(db.item("/Lotus/Exalted").await?.data["_abilityEquipmentParents"].is_null());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn item_detail_resolves_exact_local_component_sources_without_network() -> Result<()> {
+        let db = database().await?;
+        let mut catalogue = items();
+        let parent = catalogue[0].id.clone();
+        catalogue[0].data["components"] = serde_json::json!([
+            {"uniqueName":"/part/one"},{"uniqueName":"/resource/one"}
+        ]);
+        for (id, name, category, location) in [
+            ("/part/one", "Chassis", "Components", "Correct node"),
+            ("/part/other", "Chassis", "Components", "Wrong node"),
+            ("/resource/one", "Ferrite", "Resources", "Resource node"),
+        ] {
+            catalogue.push(CatalogItem {
+                id: id.into(), name: name.into(), name_ru: String::new(),
+                category: category.into(), description: String::new(),
+                description_ru: String::new(),
+                data: serde_json::json!({"name":name,"category":category,
+                    "parentUniqueNames":[parent.clone()],
+                    "drops":[{"location":location,"type":format!("{name} Blueprint"),"chance":10.}]}),
+            });
+        }
+        db.replace_catalog(&catalogue, 1).await?;
+        let detail = db.library_item(&parent).await?;
+        let rows = nexus_domain::acquisition::sources(&detail.data);
+        assert!(rows.iter().any(|r| r.location == "Correct node"));
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.location == "Wrong node" || r.location == "Resource node")
+        );
+        let resource = db.library_item("/resource/one").await?;
+        assert_eq!(resource.data["_displayParents"][0]["id"], parent);
+        assert!(db.item(&parent).await?.data["_catalogComponentSources"].is_null());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn favorites_and_recent_reopen_without_restoring_navigation() -> Result<()> {
         let path = std::env::temp_dir().join(format!(

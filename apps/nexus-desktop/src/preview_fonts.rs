@@ -1,5 +1,5 @@
 //! Bundled interface typography. Fonts are bundled, never installed into Windows.
-use crate::library_ui::library_control;
+use crate::design_ui::accessible_button;
 use gpui::{Context, Div, div, prelude::*, px};
 use nexus_glass::THEMES;
 use std::{
@@ -35,18 +35,22 @@ impl crate::Nexus {
                 .into_iter()
                 .enumerate()
                 .map(|(index, family)| {
-                    library_control(t, self.preview_font == index)
-                        .id(("preview-font", index))
-                        .h(px(36.))
-                        .px_2()
-                        .text_sm()
-                        .font_family(family)
-                        .child(family)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.preview_font = index;
-                            this.save_preferences();
-                            cx.notify();
-                        }))
+                    accessible_button(
+                        t,
+                        self.preview_font == index,
+                        ("preview-font", index),
+                        family,
+                    )
+                    .h(px(36.))
+                    .px_2()
+                    .text_sm()
+                    .font_family(family)
+                    .child(family)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.preview_font = index;
+                        this.save_preferences();
+                        cx.notify();
+                    }))
                 }),
         )
     }

@@ -1,4 +1,7 @@
 use crate::{Refinement, catalog::CatalogItem};
+
+/// Internal command query for an exact reward target, not user-facing text.
+pub const EXACT_REWARD_QUERY_PREFIX: &str = "relic-reward-id:";
 #[derive(Clone, Debug)]
 pub struct Reward {
     pub id: String,
@@ -181,6 +184,42 @@ pub fn best_reward_ev(players: &[Vec<(f64, Option<f64>)>]) -> Result<ExpectedVal
     })
 }
 
+/// A reward distribution for one opening of a selected relic.
+pub type RewardDistribution = Vec<(f64, Option<f64>)>;
+
+/// Expected sum when each chosen relic is opened independently, exactly once.
+/// Missing prices yield a lower bound and probability of at least one unpriced reward.
+pub fn independent_opening_ev(rows: &[RewardDistribution]) -> Result<ExpectedValue, &'static str> {
+    if rows.is_empty() {
+        return Err("Select at least one relic");
+    }
+    let mut lower_bound = 0.;
+    let mut complete = true;
+    let mut priced_probability = 1.;
+    for row in rows {
+        let single = best_reward_ev(std::slice::from_ref(row))?;
+        lower_bound += single.lower_bound;
+        complete &= single.complete;
+        priced_probability *= 1. - single.unknown_probability;
+    }
+    if !lower_bound.is_finite() {
+        return Err("Expected value is outside supported range");
+    }
+    Ok(ExpectedValue {
+        lower_bound,
+        complete,
+        unknown_probability: (1. - priced_probability).clamp(0., 1.),
+    })
+}
+
+/// Probability of at least one matching item across one opening of each relic.
+pub fn independent_target_chance(rows: &[f64]) -> Result<f64, &'static str> {
+    if rows.is_empty() {
+        return Err("Select at least one relic");
+    }
+    crate::at_least_one(rows).map_err(|_| "Invalid relic probability")
+}
+
 /// Exact catalog identities only. A blueprint never stands in for its crafted item.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CollectionUse {
@@ -267,6 +306,27 @@ mod tests {
 #[cfg(test)]
 mod ev_tests {
     use super::*;
+    #[test]
+    fn comparison_totals_each_selected_relic_once_not_a_squad_maximum() {
+        let a = vec![(0.5, Some(0.)), (0.5, Some(10.))];
+        let b = vec![(0.75, Some(2.)), (0.25, Some(20.))];
+        let result = independent_opening_ev(&[a, b]).unwrap();
+        assert_eq!(result.lower_bound, 11.5);
+        assert!(result.complete);
+        let incomplete = independent_opening_ev(&[
+            vec![(0.5, Some(10.)), (0.5, None)],
+            vec![(0.5, Some(2.)), (0.5, None)],
+        ])
+        .unwrap();
+        assert_eq!(incomplete.lower_bound, 6.);
+        assert_eq!(incomplete.unknown_probability, 0.75);
+        assert!(!incomplete.complete);
+        assert!((independent_target_chance(&[0.1, 0.2]).unwrap() - 0.28).abs() < 1e-12);
+        assert!((independent_target_chance(&[0.1]).unwrap() - 0.1).abs() < 1e-12);
+        assert!(independent_target_chance(&[]).is_err());
+        assert!(independent_target_chance(&[1.2]).is_err());
+        assert!(independent_opening_ev(&[]).is_err());
+    }
     #[test]
     fn mixed_squad_selects_maximum_and_handles_missing_prices() {
         let a = vec![(0.5, Some(0.)), (0.5, Some(10.))];

@@ -22,7 +22,147 @@ pub struct MarketItem {
     #[serde(flatten)]
     pub extra: serde_json::Map<String, Value>,
 }
+/// Rank limits come from the item manifest, not from whichever orders
+/// happen to be visible in the selected snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RankFilterError {
+    InvalidNumber,
+    NotRanked,
+    AboveMaximum(u64),
+}
+/// A listing is external evidence of a listing, not a game trade permission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListingScope {
+    Set,
+    Exact,
+    Linked,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OfficialTradeRule {
+    RefinedPlainsGem,
+    ArchwingWeaponPart,
+    LandingCraftBlueprint,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TradeEvidence {
+    Official(OfficialTradeRule),
+    SetListing,
+    CatalogAllows,
+    CatalogDisallows,
+    Conflict,
+    ListingOnly,
+    Unknown,
+}
+
+/// DE Trading FAQ: https://support.warframe.com/hc/en-us/articles/37999066923533
+/// Refined Plains gems: DE Hotfix 24.3.2 mentions their trading tax, and
+/// Update 30.9.0 explicitly identifies these six refined gems. Do not extend
+/// this to uncut gemstones or ores.
+fn official_trade_rule(item: &crate::catalog::CatalogItem) -> Option<OfficialTradeRule> {
+    let refined_plains_gem = item.category == "Resources"
+        && item.data["type"] == "Gem"
+        && item
+            .id
+            .strip_prefix("/Lotus/Types/Items/Gems/Eidolon/")
+            .is_some_and(|id| {
+                matches!(
+                    id,
+                    "CommonGemACutAItem"
+                        | "CommonGemBCutAItem"
+                        | "UncommonGemACutAItem"
+                        | "RareGemACutAItem"
+                        | "EidolonGemACutAItem"
+                        | "EidolonGemBCutAItem"
+                )
+            });
+    if refined_plains_gem {
+        return Some(OfficialTradeRule::RefinedPlainsGem);
+    }
+    // DE confirms Archwing weapon *parts*, not assembled weapons. Require
+    // both the part's own identity and a verified weapon parent from the catalogue.
+    if item.category == "Components"
+        && item
+            .id
+            .starts_with("/Lotus/Types/Recipes/Weapons/WeaponParts/")
+        && item.data["parentUniqueNames"]
+            .as_array()
+            .is_some_and(|parents| {
+                parents.iter().any(|parent| {
+                    parent.as_str().is_some_and(|id| {
+                        id.starts_with("/Lotus/Weapons/") && id.contains("/Archwing/")
+                    })
+                })
+            })
+    {
+        return Some(OfficialTradeRule::ArchwingWeaponPart);
+    }
+    if item.category == "Components"
+        && item
+            .id
+            .starts_with("/Lotus/Types/Recipes/LandingCraftRecipes/")
+        && item.id.ends_with("Blueprint")
+    {
+        return Some(OfficialTradeRule::LandingCraftBlueprint);
+    }
+    None
+}
+
+pub fn trade_evidence(
+    item: &crate::catalog::CatalogItem,
+    market: Option<&MarketItem>,
+) -> TradeEvidence {
+    if market.is_some_and(MarketItem::is_set_listing) {
+        return TradeEvidence::SetListing;
+    }
+    if let Some(rule) = official_trade_rule(item) {
+        return TradeEvidence::Official(rule);
+    }
+    match (item.data["tradable"].as_bool(), market.is_some()) {
+        (Some(true), _) => TradeEvidence::CatalogAllows,
+        (Some(false), true) => TradeEvidence::Conflict,
+        (Some(false), false) => TradeEvidence::CatalogDisallows,
+        (None, true) => TradeEvidence::ListingOnly,
+        (None, false) => TradeEvidence::Unknown,
+    }
+}
 impl MarketItem {
+    pub fn is_set_listing(&self) -> bool {
+        self.extra
+            .get("tags")
+            .and_then(Value::as_array)
+            .is_some_and(|tags| tags.iter().any(|tag| tag.as_str() == Some("set")))
+            || (self.slug.ends_with("_set") && self.english().ends_with(" Set"))
+    }
+
+    pub fn listing_scope(&self, item_id: &str) -> ListingScope {
+        if self.is_set_listing() {
+            ListingScope::Set
+        } else if !self.game_ref.is_empty() && self.game_ref == item_id {
+            ListingScope::Exact
+        } else {
+            ListingScope::Linked
+        }
+    }
+
+    pub fn max_rank(&self) -> Option<u64> {
+        self.extra
+            .get("maxRank")
+            .and_then(Value::as_u64)
+            .filter(|&rank| rank > 0)
+    }
+    pub fn rank_filter(&self, text: &str) -> Result<Option<u64>, RankFilterError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let max = self.max_rank().ok_or(RankFilterError::NotRanked)?;
+        let rank: u64 = text.parse().map_err(|_| RankFilterError::InvalidNumber)?;
+        if rank > max {
+            return Err(RankFilterError::AboveMaximum(max));
+        }
+        Ok(Some(rank))
+    }
+
     pub fn image_url(&self) -> Option<String> {
         let path = ["ru", "en"].iter().find_map(|lang| {
             self.i18n[*lang]["thumb"]
@@ -226,6 +366,12 @@ pub fn whisper(item: &MarketItem, order: &Order) -> String {
     )
 }
 
+pub fn iso_timestamp(seconds: i64) -> Option<String> {
+    time::OffsetDateTime::from_unix_timestamp(seconds)
+        .ok()?
+        .format(&time::format_description::well_known::Rfc3339)
+        .ok()
+}
 pub fn timestamp(s: &str) -> Option<i64> {
     time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339)
         .ok()
@@ -245,6 +391,99 @@ pub fn is_active(entry: &Value, now: i64) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn market_listings_never_override_tradeability_without_independent_rule() {
+        use super::{ListingScope, MarketItem, OfficialTradeRule, TradeEvidence, trade_evidence};
+        use crate::catalog::CatalogItem;
+        use serde_json::json;
+        let item = |id: &str, category: &str, data: serde_json::Value| CatalogItem {
+            id: id.into(),
+            name: id.into(),
+            name_ru: String::new(),
+            category: category.into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data,
+        };
+        let listing = |id: &str, slug: &str, tags: &[&str]| {
+            serde_json::from_value::<MarketItem>(
+            json!({"id":"market","slug":slug,"gameRef":id,"i18n":{"en":{"name":slug}},"tags":tags})).unwrap()
+        };
+        let gem = item(
+            "/Lotus/Types/Items/Gems/Eidolon/RareGemACutAItem",
+            "Resources",
+            json!({"type":"Gem","tradable":false}),
+        );
+        assert_eq!(
+            trade_evidence(&gem, None),
+            TradeEvidence::Official(OfficialTradeRule::RefinedPlainsGem)
+        );
+        let raw = item(
+            "/Lotus/Types/Items/Gems/Eidolon/RareGemAItem",
+            "Resources",
+            json!({"type":"Gem","tradable":false}),
+        );
+        assert_eq!(trade_evidence(&raw, None), TradeEvidence::CatalogDisallows);
+        let head = item(
+            "/Lotus/Types/Recipes/Weapons/WeaponParts/ThrowingHammerHead",
+            "Components",
+            json!({"tradable":false}),
+        );
+        let head_listing = listing(&head.id, "wolf_sledge_head", &["component", "weapon"]);
+        assert_eq!(head_listing.listing_scope(&head.id), ListingScope::Exact);
+        assert_eq!(
+            trade_evidence(&head, Some(&head_listing)),
+            TradeEvidence::Conflict
+        );
+        let kaszas = item(
+            "/Lotus/Weapons/Tenno/Archwing/Melee/ArchScythe/ArchScythe",
+            "Arch-Melee",
+            json!({"tradable":false}),
+        );
+        let set = listing(&kaszas.id, "kaszas_set", &["set", "weapon"]);
+        assert_eq!(set.listing_scope(&kaszas.id), ListingScope::Set);
+        assert_eq!(
+            trade_evidence(&kaszas, Some(&set)),
+            TradeEvidence::SetListing
+        );
+        let blade = item(
+            "/Lotus/Types/Recipes/Weapons/WeaponParts/ArchScytheBlade",
+            "Components",
+            json!({"tradable":false,"parentUniqueNames":[kaszas.id]}),
+        );
+        assert_eq!(
+            trade_evidence(&blade, None),
+            TradeEvidence::Official(OfficialTradeRule::ArchwingWeaponPart)
+        );
+        let nightwave = item(
+            "/Lotus/Types/Recipes/LandingCraftRecipes/NightwaveShip/NoraShipEnginesBlueprint",
+            "Components",
+            json!({}),
+        );
+        assert_eq!(
+            trade_evidence(&nightwave, None),
+            TradeEvidence::Official(OfficialTradeRule::LandingCraftBlueprint)
+        );
+        let ship = item(
+            "/Lotus/Types/Items/Ships/NoraShip",
+            "Misc",
+            json!({"tradable":false}),
+        );
+        assert_eq!(
+            trade_evidence(&ship, Some(&listing(&ship.id, "nightwave_set", &["set"]))),
+            TradeEvidence::SetListing
+        );
+        let unknown = item("/Unknown", "Components", json!({}));
+        assert_eq!(
+            trade_evidence(&unknown, Some(&head_listing)),
+            TradeEvidence::ListingOnly
+        );
+        assert_eq!(
+            head_listing.listing_scope(&unknown.id),
+            ListingScope::Linked
+        );
+    }
+
     use super::*;
     #[test]
     fn market_filters_and_summary_are_variant_aware() {
@@ -262,6 +501,54 @@ mod tests {
         assert_eq!(summarize(&[&order, &other]).median_sell, Some(15.));
         assert_eq!(summarize(&[]).min_sell, None);
     }
+    #[test]
+    fn market_rank_filter_uses_manifest_limit_not_observed_maximum() {
+        let item: MarketItem = serde_json::from_value(serde_json::json!({
+            "id": "test", "slug": "test_mod", "maxRank": 10
+        }))
+        .unwrap();
+        assert_eq!(item.max_rank(), Some(10));
+        assert_eq!(item.rank_filter(" "), Ok(None));
+        assert_eq!(item.rank_filter("0"), Ok(Some(0)));
+        assert_eq!(item.rank_filter("10"), Ok(Some(10)));
+        assert_eq!(item.rank_filter("-1"), Err(RankFilterError::InvalidNumber));
+        assert_eq!(
+            item.rank_filter("11"),
+            Err(RankFilterError::AboveMaximum(10))
+        );
+        let mut order: Order = serde_json::from_value(serde_json::json!({
+            "id": "a", "type": "sell", "platinum": 10, "quantity": 3,
+            "rank": 5, "visible": true,
+            "user": {"ingameName": "Trader", "status": "online", "platform": "pc"}
+        }))
+        .unwrap();
+        let maximum = OrderFilter {
+            rank: item.max_rank(),
+            ..Default::default()
+        };
+        // Rank 5 is not "max rank", even when it is the highest rank in the order list.
+        assert!(!maximum.matches(&order));
+        order.rank = Some(10);
+        assert!(maximum.matches(&order));
+        // A non-ranked order must not silently match rank zero.
+        order.rank = None;
+        assert!(
+            !OrderFilter {
+                rank: item.rank_filter("0").unwrap(),
+                ..Default::default()
+            }
+            .matches(&order)
+        );
+
+        for value in [serde_json::Value::Null, 0.into(), (-1).into(), "10".into()] {
+            let mut item = item.clone();
+            item.extra.insert("maxRank".into(), value);
+            assert_eq!(item.max_rank(), None);
+            assert_eq!(item.rank_filter(""), Ok(None));
+            assert_eq!(item.rank_filter("0"), Err(RankFilterError::NotRanked));
+        }
+    }
+
     #[test]
     fn market_distribution_accounts_and_ranges_are_exact() {
         let base: Order = serde_json::from_value(serde_json::json!({"id":"a","type":"sell","platinum":10,"quantity":3,"rank":0,"visible":true,"user":{"ingameName":"Trader","status":"ingame","platform":"pc"}})).unwrap();

@@ -1,5 +1,5 @@
 use crate::Nexus;
-use crate::design_ui::{button, panel};
+use crate::design_ui::{accessible_button, button, panel};
 use crate::i18n::child as tr;
 use gpui::{Context, Div, ScrollHandle, div, prelude::*, px, rgb, rgba};
 use nexus_domain::{
@@ -168,11 +168,16 @@ impl Nexus {
                         .flex_col()
                         .gap_2()
                         .child(div().text_color(rgb(t.accent)).child(tr(name(item))))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(rgb(t.muted))
-                                .child(tr(item.name.clone())),
+                        .when(
+                            !crate::i18n::is_english() && name(item) != item.name,
+                            |el| {
+                                el.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(t.muted))
+                                        .child(item.name.clone()),
+                                )
+                            },
                         )
                         .child(
                             button(t, index == 0)
@@ -225,13 +230,41 @@ impl Nexus {
                     .flex()
                     .border_b_1()
                     .border_color(rgba(t.border))
-                    .child(tr(cell().text_color(rgb(t.muted)).child(tr(row.label))))
+                    .child(tr(cell().text_color(rgb(t.muted)).child(tr(
+                        match row.label {
+                            "Обмен" => crate::i18n::choose("Обмен", "Trade"),
+                            "Шум" => crate::i18n::choose("Шум", "Noise"),
+                            _ => row.label,
+                        },
+                    ))))
                     .children(row.cells.iter().enumerate().map(|(index, value)| {
                         cell()
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(tr(value.display()))
+                            .child(tr(match (row.label, value) {
+                                ("Шум", comparison::Cell::Text(raw)) => {
+                                    crate::item_page_ui::item_stat_value(
+                                        "noise",
+                                        &serde_json::Value::String(raw.clone()),
+                                    )
+                                }
+                                ("Обмен", comparison::Cell::Text(raw)) => match raw.as_str() {
+                                    "Официально разрешён" => crate::i18n::choose(
+                                        "Официально разрешён",
+                                        "Official rule permits trade",
+                                    )
+                                    .into(),
+                                    "Каталог: да" => {
+                                        crate::i18n::choose("Каталог: да", "Catalogue: yes").into()
+                                    }
+                                    "Каталог: нет" => {
+                                        crate::i18n::choose("Каталог: нет", "Catalogue: no").into()
+                                    }
+                                    _ => raw.clone(),
+                                },
+                                _ => value.display(),
+                            }))
                             .when(index > 0, |el| {
                                 el.when_some(value.delta(&row.cells[0]), |el, delta| {
                                     el.child(
@@ -252,17 +285,17 @@ impl Nexus {
         }
         let mut body=panel(t).w_full().h_full().min_h(px(540.)).gap_3()
             .child(div().flex().flex_wrap().gap_2().items_center()
-                .child(button(t,false).id("comparison-back").child(tr("← Назад"))
+                .child(accessible_button(t,false,"comparison-back",crate::i18n::choose("Назад","Back")).child(tr("← Назад"))
                     .on_click(cx.listener(|this,_,_,cx|this.close_comparison(cx))))
                 .child(div().text_2xl().line_height(gpui::px(32.)).child(tr("Сравнение предметов")))
-                .child(button(t,self.comparison.differences_only).id("comparison-differences")
+                .child(accessible_button(t,self.comparison.differences_only,"comparison-differences",crate::i18n::choose("Только различия","Differences only"))
                     .child(tr(if self.comparison.differences_only {"Только различия · вкл."}else{"Только различия"}))
                     .on_click(cx.listener(|this,_,_,cx| {
                         this.comparison.differences_only= !this.comparison.differences_only;cx.notify();
                     })))
-                .child(button(t,false).id("comparison-left").px_3().py_1().child(tr("←"))
+                .child(accessible_button(t,false,"comparison-left",crate::i18n::choose("Прокрутить влево","Scroll left")).px_3().py_1().child(tr("←"))
                     .on_click(cx.listener(|this,_,_,cx|this.scroll_comparison(200.,cx))))
-                .child(button(t,false).id("comparison-right").px_3().py_1().child(tr("→"))
+                .child(accessible_button(t,false,"comparison-right",crate::i18n::choose("Прокрутить вправо","Scroll right")).px_3().py_1().child(tr("→"))
                     .on_click(cx.listener(|this,_,_,cx|this.scroll_comparison(-200.,cx)))))
             .child(div().text_sm().text_color(rgb(t.muted)).child(crate::i18n::choose(
                 "Базовые поля каталога без модов. Разница относительно первой колонки; «—» — нет данных. Цвет обозначает обычное направление улучшения, а неоднозначные параметры нейтральны.",

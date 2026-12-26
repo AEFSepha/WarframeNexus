@@ -31,7 +31,9 @@ mod overlay_ui;
 mod planner_ui;
 mod polarity_ui;
 mod preview_fonts;
+mod prime_vault_ui;
 mod profile_ui;
+mod quick_search;
 mod relic_economy_ui;
 mod relic_ui;
 mod search_input;
@@ -47,8 +49,8 @@ mod updates_ui;
 use core_ui::CoreState;
 use gpui::{
     App, Bounds, Context, Entity, Focusable, IntoElement, KeyBinding, QuitMode, Render,
-    Subscription, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
-    WindowOptions, actions, prelude::*, px, size,
+    Subscription, TitlebarOptions, Window, WindowBounds, WindowKind, WindowOptions, actions,
+    prelude::*, px, size,
 };
 use nexus_glass::THEMES;
 actions!(
@@ -79,17 +81,6 @@ const SECTIONS: [&str; 13] = [
     "Виртуальная кузница",
     "Звёздная карта",
 ];
-const ICONS: [&str; 13] = [
-    "\u{e80f}", "\u{e8f1}", "\u{e734}", "\u{e774}", "\u{e719}", "\u{e8b7}", "\u{e787}", "\u{e70f}",
-    "\u{e90f}", "\u{e8f2}", "\u{e713}", "\u{e823}", "\u{e826}",
-];
-
-struct QuickSearchState {
-    query: String,
-    category: String,
-    shelf: nexus_database::library::LibraryShelf,
-    offset: usize,
-}
 
 struct Nexus {
     preview_font: usize,
@@ -110,11 +101,18 @@ struct Nexus {
     players: usize,
     performance: bool,
     sidebar_collapsed: bool,
+    sidebar_compact_expanded: bool,
     sidebar_width: f32,
     sidebar_motion: Option<(std::time::Instant, f32, f32)>,
     root_focus: gpui::FocusHandle,
-    quick_search: Option<QuickSearchState>,
+    quick_search: Option<quick_search::QuickSearchState>,
     quick_search_focus_pending: bool,
+    quick_search_restore_focus: Option<gpui::FocusHandle>,
+    quick_search_generation: u64,
+    quick_search_input: Entity<search_input::TextInput>,
+    reduced_motion: bool,
+    settings_tab: usize,
+    relic_workspace_ui: relic_ui::RelicWorkspaceState,
     compact: bool,
     core: CoreState,
     art_cache: Entity<media_ui::ArtworkCache>,
@@ -163,6 +161,11 @@ impl Nexus {
     fn new(cx: &mut Context<Self>) -> Self {
         let preferences = settings_ui::Preferences::load();
         i18n::select(preferences.language);
+        cx.set_reduce_motion(
+            preferences.reduced_motion
+                || preferences.performance
+                || settings_ui::system_reduced_motion(),
+        );
         let search = cx.new(|cx| {
             let mut input = search_input::TextInput::new(cx);
             input.clearable = true;
@@ -176,7 +179,7 @@ impl Nexus {
         });
         let relic_input = cx.new(|cx| {
             let mut input = search_input::TextInput::new(cx);
-            input.placeholder = "Найти реликвию · например Lith A1".into();
+            input.placeholder = "Реликвия или награда · RU / EN".into();
             input.clearable = true;
             input
         });
@@ -209,8 +212,7 @@ impl Nexus {
         ));
         let companion_query = cx.new(|cx| {
             let mut input = search_input::TextInput::new(cx);
-            input.placeholder =
-                crate::i18n::choose("Как получить Нова Прайм?", "How to get Nova Prime?").into();
+            input.placeholder = "Как получить Нова Прайм?".into();
             input.clearable = true;
             input.prominent = true;
             input
@@ -262,6 +264,7 @@ impl Nexus {
             &editor_mod_query,
             |this, _, event: &search_input::Changed, cx| {
                 this.editor.query = event.0.clone();
+                this.editor.reset_mod_page();
                 cx.notify();
             },
         ));
@@ -418,6 +421,22 @@ impl Nexus {
                 input
             })
             .collect();
+        let quick_search_input = cx.new(|cx| {
+            let mut field = search_input::TextInput::new(cx);
+            field.clearable = true;
+            field.prominent = true;
+            field
+        });
+        live_subscriptions.push(cx.subscribe(
+            &quick_search_input,
+            |this, _, event: &search_input::Changed, cx| {
+                this.quick_query_changed(event.0.clone(), cx)
+            },
+        ));
+        live_subscriptions.push(cx.subscribe(
+            &quick_search_input,
+            |this, _, _: &search_input::Submitted, cx| this.quick_search_submit(cx),
+        ));
         let subscription = cx.subscribe(&search, |this, _, event: &search_input::Changed, cx| {
             this.query_changed(event.0.clone(), cx)
         });
@@ -447,9 +466,10 @@ impl Nexus {
             world_tier: 0,
             world_mode: 0,
             theme: preferences.theme,
-            players: 4,
+            players: 2,
             performance: preferences.performance,
             sidebar_collapsed: preferences.sidebar_collapsed,
+            sidebar_compact_expanded: false,
             sidebar_width: if preferences.sidebar_collapsed {
                 64.
             } else {
@@ -459,6 +479,12 @@ impl Nexus {
             root_focus: cx.focus_handle(),
             quick_search: None,
             quick_search_focus_pending: false,
+            quick_search_restore_focus: None,
+            quick_search_generation: quick_search::QUICK_SEARCH_GENERATION,
+            quick_search_input,
+            reduced_motion: preferences.reduced_motion,
+            settings_tab: 0,
+            relic_workspace_ui: relic_ui::RelicWorkspaceState::default(),
             compact: false,
             core: CoreState::new(),
             art_cache: media_ui::ArtworkCache::new(cx),
@@ -510,63 +536,25 @@ impl Nexus {
         this
     }
 
-    fn open_quick_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.section == 1
-            && !self.core.full_page
-            && !self.comparison.open
-            && self.quick_search.is_none()
-        {
-            window.focus(&self.search.focus_handle(cx), cx);
-            self.navigation.focus_pending = false;
-            return;
-        }
-        if self.quick_search.is_none() {
-            self.quick_search = Some(QuickSearchState {
-                query: self.core.query.clone(),
-                category: self.core.category.clone(),
-                shelf: self.core.shelf,
-                offset: self.core.offset,
-            });
-            self.core.pending = None;
-            self.core.query.clear();
-            self.core.category.clear();
-            self.core.shelf = nexus_database::library::LibraryShelf::All;
-            self.core.offset = 0;
-            self.search
-                .update(cx, |field, cx| field.set_text(String::new(), cx));
-            self.search_now(cx);
-        }
-        self.navigation.focus_pending = false;
-        self.quick_search_focus_pending = true;
-        cx.notify();
-    }
-
-    fn close_quick_search(&mut self, cx: &mut Context<Self>) {
-        if let Some(saved) = self.quick_search.take() {
-            self.core.pending = None;
-            self.core.query = saved.query;
-            self.core.category = saved.category;
-            self.core.shelf = saved.shelf;
-            self.core.offset = saved.offset;
-            self.search
-                .update(cx, |field, cx| field.set_text(self.core.query.clone(), cx));
-            self.search_now(cx);
-            self.navigation.focus_pending = true;
-            self.quick_search_focus_pending = false;
-            cx.notify();
-        }
-    }
-
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_collapsed = !self.sidebar_collapsed;
-        let target = if self.sidebar_collapsed { 64. } else { 212. };
-        if self.performance {
+        let target = if self.compact {
+            self.sidebar_compact_expanded = !self.sidebar_compact_expanded;
+            if self.sidebar_compact_expanded {
+                212.
+            } else {
+                64.
+            }
+        } else {
+            self.sidebar_collapsed = !self.sidebar_collapsed;
+            self.save_preferences();
+            if self.sidebar_collapsed { 64. } else { 212. }
+        };
+        if self.performance || cx.reduce_motion() {
             self.sidebar_width = target;
             self.sidebar_motion = None;
         } else {
             self.sidebar_motion = Some((std::time::Instant::now(), self.sidebar_width, target));
         }
-        self.save_preferences();
         cx.notify();
     }
 }
@@ -574,14 +562,23 @@ impl Nexus {
 impl Render for Nexus {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = window.viewport_size().width < px(1100.);
-        if compact && !self.compact && !self.sidebar_collapsed {
-            self.sidebar_collapsed = true;
-            self.sidebar_width = 64.;
+        if compact != self.compact {
+            self.sidebar_compact_expanded = false;
+            self.sidebar_width = if compact || self.sidebar_collapsed {
+                64.
+            } else {
+                212.
+            };
             self.sidebar_motion = None;
         }
         self.compact = compact;
+        if cx.reduce_motion()
+            && let Some((_, _, target)) = self.sidebar_motion.take()
+        {
+            self.sidebar_width = target;
+        }
         if let Some((started, from, to)) = self.sidebar_motion {
-            let progress = (started.elapsed().as_secs_f32() / 0.22).clamp(0., 1.);
+            let progress = (started.elapsed().as_secs_f32() / 0.18).clamp(0., 1.);
             let eased = 1. - (1. - progress).powi(3);
             self.sidebar_width = from + (to - from) * eased;
             if progress < 1. {
@@ -591,17 +588,22 @@ impl Render for Nexus {
                 self.sidebar_width = to;
             }
         }
-        let sidebar_width = self.sidebar_width;
+        let sidebar_width = self
+            .sidebar_motion
+            .map_or(self.sidebar_width, |(_, from, to)| from.max(to));
         let library_width = f32::from(window.viewport_size().width) - sidebar_width - 88.;
         self.library_columns = ((library_width + 12.) / 212.).floor().clamp(1., 6.) as usize;
         if self.navigation.focus_pending {
             self.navigation.focus_pending = false;
+            self.quick_search_restore_focus = None;
             // A route may hide the focused picker. Keep shortcuts on a live focus path.
             window.focus(&self.root_focus, cx);
         }
         if self.quick_search_focus_pending {
             self.quick_search_focus_pending = false;
-            window.focus(&self.search.focus_handle(cx), cx);
+            window.focus(&self.quick_search_input.focus_handle(cx), cx);
+        } else if let Some(focus) = self.quick_search_restore_focus.take() {
+            window.focus(&focus, cx);
         }
         self.sync_economy_field(cx);
         self.begin_image_frame();
@@ -618,7 +620,8 @@ impl Render for Nexus {
                 input.theme = theme;
                 cx.notify();
             });
-            for input in std::iter::once(&self.market_input)
+            for input in std::iter::once(&self.quick_search_input)
+                .chain(std::iter::once(&self.market_input))
                 .chain(std::iter::once(&self.relic_input))
                 .chain(self.relic_economy_fields.iter())
                 .chain(self.market_filters.iter())
@@ -712,7 +715,7 @@ fn open_window(cx: &mut App, secondary: bool) {
                 appears_transparent: true,
                 ..Default::default()
             }),
-            window_background: WindowBackgroundAppearance::Blurred,
+            window_background: settings_ui::window_background(false),
             kind: if secondary {
                 WindowKind::PopUp
             } else {
@@ -723,9 +726,9 @@ fn open_window(cx: &mut App, secondary: bool) {
         |window, cx| {
             let view = cx.new(Nexus::new);
             view.update(cx, |nexus, _| nexus.overlay_attach_main_window(window));
-            if view.read(cx).performance {
-                window.set_background_appearance(WindowBackgroundAppearance::Opaque);
-            }
+            window.set_background_appearance(settings_ui::window_background(
+                view.read(cx).performance,
+            ));
             window.focus(&view.read(cx).root_focus.clone(), cx);
             view
         },

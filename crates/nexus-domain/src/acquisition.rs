@@ -35,7 +35,7 @@ pub const LEGACY_CACHE_KEY: &str = "acquisition-index-v2";
 pub struct ResourceGuidance {
     pub english: String,
     pub russian: Option<String>,
-    /// Vendor information concerns the blueprint, not a finished resource.
+    /// Acquisition information concerns the blueprint, not a finished item.
     pub blueprint_vendor: bool,
     pub official_reference: Option<&'static str>,
 }
@@ -61,10 +61,26 @@ pub fn resource_lookup_key(item: &crate::catalog::CatalogItem) -> Option<String>
 }
 
 fn guidance_line(description: &str, russian: bool) -> Option<(bool, String)> {
-    description.lines().find_map(|line| {
+    let lines: Vec<_> = description.lines().collect();
+    // Prefer a labelled source or location over narrative acquisition phrases.
+    // Keep the remaining lines of that paragraph, e.g. the exact fish list
+    // under "Source: Cut from the following ...:".
+    let collect_paragraph = |index: usize, first: &str| {
+        let mut text = first.trim().to_owned();
+        for line in lines.iter().skip(index + 1).take(32) {
+            let line = line.trim();
+            if line.is_empty() || text.len().saturating_add(line.len() + 1) > 4096 {
+                break;
+            }
+            text.push('\n');
+            text.push_str(line);
+        }
+        text
+    };
+    for (index, line) in lines.iter().enumerate() {
         let line = line.trim();
-        if line.is_empty() || line.len() > 4096 {
-            return None;
+        if line.len() > 4096 {
+            continue;
         }
         let explicit = if russian {
             [
@@ -81,9 +97,15 @@ fn guidance_line(description: &str, russian: bool) -> Option<(bool, String)> {
                 .find_map(|prefix| line.strip_prefix(*prefix))
         };
         if let Some(text) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
-            return Some((false, text.to_owned()));
+            return Some((false, collect_paragraph(index, text)));
         }
-        let vendor = if russian {
+    }
+    for (index, line) in lines.iter().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.len() > 4096 {
+            continue;
+        }
+        let blueprint = if russian {
             [
                 "Чертёж можно купить ",
                 "Чертеж можно купить ",
@@ -92,6 +114,9 @@ fn guidance_line(description: &str, russian: bool) -> Option<(bool, String)> {
                 "Чертёж продаётся ",
                 "Чертеж продается ",
                 "Чертёж приобретается ",
+                "Чертеж приобретается ",
+                "Чертёж можно получить ",
+                "Чертеж можно получить ",
             ]
             .iter()
             .any(|prefix| line.starts_with(*prefix))
@@ -100,19 +125,26 @@ fn guidance_line(description: &str, russian: bool) -> Option<(bool, String)> {
                 "Blueprint sold by ",
                 "Blueprint can be purchased ",
                 "Blueprint available from ",
+                "Blueprint can be obtained via ",
+                "Blueprint can be obtained from ",
             ]
             .iter()
             .any(|prefix| line.starts_with(*prefix))
         };
-        if vendor {
-            return Some((true, line.to_owned()));
+        if blueprint {
+            return Some((true, collect_paragraph(index, line)));
         }
-        // Some resource descriptions use an explicit acquisition sentence rather
-        // than a Location: line. Only these factual prefixes are accepted.
+    }
+    for (index, line) in lines.iter().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.len() > 4096 {
+            continue;
+        }
         let explicit_method = if russian {
             [
                 "Добывается ",
                 "Получается ",
+                "Получают ",
                 "Можно получить ",
                 "Можно добыть ",
                 "Выпадает ",
@@ -124,16 +156,44 @@ fn guidance_line(description: &str, russian: bool) -> Option<(bool, String)> {
             [
                 "Acquired from ",
                 "Obtained from ",
+                "Obtained by ",
+                "Obtained via ",
                 "Found from ",
                 "Found in ",
                 "Drops from ",
             ]
             .iter()
             .any(|prefix| line.starts_with(*prefix))
-                || (line.starts_with("Earn ") && line.contains(" by "))
+                || (line.starts_with("Earn ") && (line.contains(" by ") || line.contains(" from ")))
         };
-        explicit_method.then(|| (false, line.to_owned()))
+        if explicit_method {
+            return Some((false, collect_paragraph(index, line)));
+        }
+    }
+    None
+}
+
+fn described_guidance(item: &crate::catalog::CatalogItem) -> Option<ResourceGuidance> {
+    let (blueprint_vendor, english) = guidance_line(&item.description, false)?;
+    let russian = guidance_line(&item.description_ru, true)
+        .filter(|(vendor, _)| *vendor == blueprint_vendor)
+        .map(|(_, text)| text);
+    Some(ResourceGuidance {
+        english,
+        russian,
+        blueprint_vendor,
+        official_reference: None,
     })
+}
+
+/// All catalogue items can have an explicit acquisition description. This is
+/// source wording, not a random-roll chance or current vendor/event availability.
+pub fn item_guidance(item: &crate::catalog::CatalogItem) -> Option<ResourceGuidance> {
+    if is_resource(item) {
+        resource_guidance(item)
+    } else {
+        described_guidance(item)
+    }
 }
 
 /// Use the in-game acquisition language via the existing WFCD localized
@@ -185,16 +245,7 @@ pub fn resource_guidance(item: &crate::catalog::CatalogItem) -> Option<ResourceG
             },
         });
     }
-    let (blueprint_vendor, english) = guidance_line(&item.description, false)?;
-    let russian = guidance_line(&item.description_ru, true)
-        .filter(|(vendor, _)| *vendor == blueprint_vendor)
-        .map(|(_, text)| text);
-    Some(ResourceGuidance {
-        english,
-        russian,
-        blueprint_vendor,
-        official_reference: None,
-    })
+    described_guidance(item)
 }
 
 /// Current DE tables explicitly give these sources multiple resource rolls.
@@ -649,7 +700,22 @@ fn relic_catalog_sources(data: &Value) -> Vec<Source> {
 /// Embedded catalog fallback. Components have generic names (e.g. Neuroptics),
 /// so retain their upstream parent-qualified rewards instead of name matching.
 pub fn sources(data: &Value) -> Vec<Source> {
-    if let Ok(rows) = serde_json::from_value::<Vec<Source>>(data["_acquisition"].clone()) {
+    let component_rows =
+        serde_json::from_value::<Vec<Source>>(data["_catalogComponentSources"].clone())
+            .unwrap_or_default();
+    if let Ok(mut rows) = serde_json::from_value::<Vec<Source>>(data["_acquisition"].clone()) {
+        // Authoritative current table rows take precedence for the same reward;
+        // keep a cached catalogue part only when the index has no matching reward.
+        if !component_rows.is_empty() {
+            let known: std::collections::BTreeSet<_> =
+                rows.iter().map(|r| key(&r.reward)).collect();
+            rows.extend(
+                component_rows
+                    .into_iter()
+                    .filter(|r| !known.contains(&key(&r.reward))),
+            );
+            sort(&mut rows);
+        }
         return rows;
     }
     if data["uniqueName"]
@@ -676,10 +742,11 @@ pub fn sources(data: &Value) -> Vec<Source> {
         .flatten()
         .filter_map(|r| {
             let reward = r["type"].as_str().unwrap_or(name);
-            if !component
-                && key(reward) != key(name)
-                && key(reward.split(" (").next().unwrap_or(reward)) != key(name)
-            {
+            let reward_key = key(reward.split(" (").next().unwrap_or(reward));
+            let exact = key(name);
+            let blueprint_for_recipe = data["components"].as_array().is_some_and(|v| !v.is_empty())
+                && reward_key == key(&format!("{name} Blueprint"));
+            if !component && key(reward) != exact && reward_key != exact && !blueprint_for_recipe {
                 return None;
             }
             let location = r["location"].as_str()?;
@@ -703,13 +770,49 @@ pub fn sources(data: &Value) -> Vec<Source> {
             })
         })
         .collect();
+    rows.extend(component_rows);
     sort(&mut rows);
+    rows.dedup_by(|a, b| {
+        a.location == b.location
+            && a.reward == b.reward
+            && a.chance == b.chance
+            && a.detail == b.detail
+            && a.scope == b.scope
+    });
     rows
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn exact_recipe_blueprint_and_local_part_fallback_have_distinct_rewards() {
+        let local = Source {
+            location: "Cached node".into(),
+            reward: "Test Chassis Blueprint".into(),
+            chance: Some(12.),
+            detail: "WFCD".into(),
+            scope: SourceScope::Catalogue,
+        };
+        let mut data = json!({"name":"Test","category":"Warframes","components":[{"uniqueName":"/Part"}],
+            "drops":[{"location":"Shop","type":"Test Blueprint","chance":100.},
+                     {"location":"Other","type":"Different Blueprint","chance":100.}],
+            "_catalogComponentSources":[local]});
+        let rows = sources(&data);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|r| r.reward == "Test Blueprint"));
+        data["_acquisition"] = json!([Source {
+            location: "Official node".into(),
+            reward: "Test Chassis Blueprint".into(),
+            chance: Some(20.),
+            detail: "Current".into(),
+            scope: SourceScope::RewardRoll
+        }]);
+        let rows = sources(&data);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].location, "Official node");
+    }
+
     #[test]
     fn relic_sources_distinguish_direct_refinement_and_base_locations() {
         let data = json!({"category":"Relics","name":"Meso Y2 Radiant","locations":[
@@ -784,6 +887,43 @@ mod tests {
         assert_eq!(index["orokin cell"][0].chance, Some(0.38));
         assert_eq!(index["neurodes"][0].chance, Some(50.0));
         assert_eq!(index["pyrol"][0].chance, None);
+    }
+
+    #[test]
+    fn explicit_item_guidance_preserves_non_resource_blueprints_and_full_source_paragraph() {
+        let mut item = crate::catalog::CatalogItem {
+            id: "/Lotus/Types/Test".into(),
+            name: "Test".into(),
+            name_ru: String::new(),
+            category: "Gear".into(),
+            description: "Flavor.\n\nBlueprint can be obtained via the Orokin Lab in a Clan Dojo."
+                .into(),
+            description_ru: "Чертёж можно получить в лаборатории.".into(),
+            data: json!({"type":"Gear"}),
+        };
+        assert!(resource_guidance(&item).is_none());
+        let guide = item_guidance(&item).unwrap();
+        assert!(guide.blueprint_vendor);
+        assert!(guide.english.contains("Orokin Lab"));
+        assert!(guide.russian.is_some());
+        item.category = "Components".into();
+        item.description = "Flavor.\n\nSource: Cut from fish via Daughter:\nOstimyr\nAquapulmo\n\nDifferent paragraph".into();
+        assert_eq!(
+            item_guidance(&item).unwrap().english,
+            "Cut from fish via Daughter:\nOstimyr\nAquapulmo"
+        );
+        item.description =
+            "Narrative.\n\nObtained by completing Isleweaver missions during Operation: Eight Claw"
+                .into();
+        item.description_ru = String::new();
+        assert!(
+            item_guidance(&item)
+                .unwrap()
+                .english
+                .contains("Operation: Eight Claw")
+        );
+        item.description = "Obtain enlightenment with this massive hammer.".into();
+        assert!(item_guidance(&item).is_none());
     }
 
     #[test]

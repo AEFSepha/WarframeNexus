@@ -140,10 +140,20 @@ pub struct Summary {
     pub created_ms: i64,
     pub updated_ms: i64,
     pub likes: u64,
-    pub views: u64,
+    #[serde(default)]
+    views: Option<u64>,
+    // v1 cached rows converted missing viewCount to zero. A legacy zero cannot
+    // be trusted; new rows retain whether the upstream field was present.
+    #[serde(default)]
+    views_reported: bool,
     pub forma: u64,
     pub guide: bool,
     pub shards: bool,
+}
+impl Summary {
+    pub fn view_count(&self) -> Option<u64> {
+        self.views.filter(|&n| n > 0 || self.views_reported)
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Page {
@@ -315,7 +325,8 @@ pub fn summary(v: &Value) -> Result<Summary, &'static str> {
         created,
         updated,
         likes: v["likeCount"].as_u64().ok_or("Нет числа голосов")?,
-        views: v["viewCount"].as_u64().unwrap_or(0),
+        views: v["viewCount"].as_u64(),
+        views_reported: v["viewCount"].as_u64().is_some(),
         forma: v["formaCount"].as_u64().ok_or("Нет числа Форм")?,
         guide: v["hasGuide"].as_bool().unwrap_or(false),
         shards: v["hasShards"].as_bool().unwrap_or(false),
@@ -329,7 +340,7 @@ pub fn order(items: &mut [Summary], sort: Sort) {
             Sort::Popular => b.likes.cmp(&a.likes),
             Sort::FormaLow => a.forma.cmp(&b.forma),
             Sort::FormaHigh => b.forma.cmp(&a.forma),
-            Sort::Viewed => b.views.cmp(&a.views),
+            Sort::Viewed => b.view_count().cmp(&a.view_count()),
             Sort::Name => a.title.cmp(&b.title),
         };
         main.then(b.created_ms.cmp(&a.created_ms))
@@ -416,6 +427,8 @@ pub fn parse_detail(bytes: &[u8], slug: &str) -> Result<Detail, String> {
             "focusSchool",
             "formIndex",
             "hasReactor",
+            "attack",
+            "equipmentRank",
             "zawComponents",
             "kitgunComponents",
             "lichBonusElement",
@@ -497,6 +510,32 @@ mod tests {
     }
     fn row(id: &str, c: &str, u: &str) -> Value {
         serde_json::json!({"id":id,"slug":id,"name":id,"visibility":"PUBLIC","item":{"uniqueName":"/Lotus/Test","name":"Frame","category":"warframes"},"createdAt":c,"updatedAt":u,"likeCount":1,"formaCount":2,"user":{"name":"Author"}})
+    }
+    #[test]
+    fn views_distinguish_missing_known_zero_and_legacy_cache() {
+        let stamp = "2026-01-01T10:00:00Z";
+        let mut source = row("one", stamp, stamp);
+        assert_eq!(summary(&source).unwrap().view_count(), None);
+        source["viewCount"] = 0.into();
+        let explicit = summary(&source).unwrap();
+        assert_eq!(explicit.view_count(), Some(0));
+        let data = serde_json::to_value(&explicit).unwrap();
+        let decoded: Summary = serde_json::from_value(data.clone()).unwrap();
+        assert_eq!(decoded.view_count(), Some(0));
+        // Pre-0.7.0 omitted viewCount was indistinguishable from zero in caches.
+        let mut legacy = data;
+        legacy.as_object_mut().unwrap().remove("views_reported");
+        let unknown: Summary = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(unknown.view_count(), None);
+        legacy["views"] = 23.into();
+        let known: Summary = serde_json::from_value(legacy).unwrap();
+        assert_eq!(known.view_count(), Some(23));
+        let mut ordered = vec![unknown, explicit, known];
+        order(&mut ordered, Sort::Viewed);
+        assert_eq!(
+            ordered.iter().map(Summary::view_count).collect::<Vec<_>>(),
+            [Some(23), Some(0), None]
+        );
     }
     #[test]
     fn publication_is_not_modification_and_offsets_sort_correctly() {

@@ -62,7 +62,7 @@ pub const EFFECTS: &[(&str, &str, &str)] = &[
     (
         "topaz",
         "blast_shield",
-        "Восстановление щитов за статус Взрыв +5",
+        "Восстановление щитов за убийство Взрывом +5",
     ),
     (
         "topaz",
@@ -192,6 +192,201 @@ fn valid_shard(v: &Value) -> bool {
             .as_f64()
             .is_some_and(|n| (0. ..=100.).contains(&n))
 }
+/// Read an explicitly identified community shard without changing the saved payload.
+/// No fuzzy matching: colour, quality and the effect must all be known.
+pub fn normalized_shard(v: &Value) -> Option<Value> {
+    if canonical(v) {
+        return valid_shard(v).then(|| v.clone());
+    }
+    let color = match v["color"].as_str()?.to_ascii_lowercase().as_str() {
+        "crimson" | "red" => "crimson",
+        "azure" | "blue" => "azure",
+        "amber" | "yellow" => "amber",
+        "violet" | "purple" => "violet",
+        "topaz" | "orange" => "topaz",
+        "emerald" | "green" => "emerald",
+        _ => return None,
+    };
+    let tau = v["tauforged"].as_bool()?;
+    let raw = v["effect"].as_str().or_else(|| v["stat"].as_str())?;
+    let effect = match (color, raw) {
+        ("crimson", "Ability Strength") => "strength",
+        ("crimson", "Ability Duration") => "duration",
+        ("crimson", "Melee Critical Damage") => "melee_crit",
+        ("crimson", "Primary Status Chance") => "primary_status",
+        ("crimson", "Secondary Critical Chance") => "secondary_crit",
+        ("azure", "Health") => "health",
+        ("azure", "Shield Capacity" | "Shields") => "shield",
+        ("azure", "Armor") => "armor",
+        ("azure", "Energy Max" | "Energy") => "energy",
+        ("azure", "Health Regeneration") => "regen",
+        ("amber", "Casting Speed") => "casting",
+        ("amber", "Parkour Velocity") => "parkour",
+        ("amber", "Energy on Spawn") => "spawn",
+        ("amber", "Health Orb Effectiveness") => "health_orb",
+        ("amber", "Energy Orb Effectiveness") => "energy_orb",
+        // Exact labels observed in community detail snapshots.
+        ("violet", "Orb Conversion") => "equilibrium",
+        ("violet", "Melee Critical Damage (Energy)") => "energy_crit",
+        _ => {
+            EFFECTS
+                .iter()
+                .find(|(c, id, _)| *c == color && *id == raw)?
+                .1
+        }
+    };
+    let mut result = shard(color, effect);
+    result["tauforged"] = tau.into();
+    result["progress"] = v["progress"]
+        .as_f64()
+        .filter(|n| (0. ..=100.).contains(n))
+        .unwrap_or(0.)
+        .into();
+    Some(result)
+}
+
+/// The official violet critical bonus is 37% (74% above 500 energy), not 37.5%.
+/// See https://www.warframe.com/en/patch-notes/pc/35-0-9.
+fn violet_crit(tau: bool) -> f64 {
+    if tau { 37. } else { 25. }
+}
+
+/// Actual per-shard magnitude, with the conditions/caps intact instead of a
+/// base magnitude followed by a misleading generic Tau multiplier.
+pub fn shard_bonus_label(v: &Value, english: bool) -> Option<String> {
+    let v = normalized_shard(v)?;
+    let tau = v["tauforged"] == true;
+    let t = if tau { 1.5 } else { 1. };
+    let n = |base: f64| (base * t).to_string();
+    let lang = |ru: &str, en: &str| {
+        if english {
+            en.to_string()
+        } else {
+            ru.to_string()
+        }
+    };
+    let (ru, en, magnitude, unit) = match v["effect"].as_str()? {
+        "strength" => ("Сила", "Ability strength", n(10.), "%"),
+        "duration" => ("Длительность", "Ability duration", n(10.), "%"),
+        "melee_crit" => (
+            "Крит. урон ближнего боя",
+            "Melee critical damage",
+            n(25.),
+            "%",
+        ),
+        "primary_status" => (
+            "Статус основного оружия",
+            "Primary status chance",
+            n(25.),
+            "%",
+        ),
+        "secondary_crit" => (
+            "Крит. шанс вторичного оружия",
+            "Secondary critical chance",
+            n(25.),
+            "%",
+        ),
+        "health" => ("Здоровье", "Health", n(150.), ""),
+        "shield" => ("Щиты", "Shields", n(150.), ""),
+        "armor" => ("Броня", "Armor", n(150.), ""),
+        "energy" => ("Энергия", "Energy", n(50.), ""),
+        "regen" => (
+            "Регенерация здоровья",
+            "Health regeneration",
+            n(5.),
+            if english { "/s" } else { "/с" },
+        ),
+        "casting" => ("Скорость каста", "Casting speed", n(25.), "%"),
+        "parkour" => ("Паркур", "Parkour velocity", n(15.), "%"),
+        "spawn" => ("Энергия при появлении", "Energy on spawn", n(30.), "%"),
+        "health_orb" => (
+            "Эффективность сфер здоровья",
+            "Health orb effectiveness",
+            n(100.),
+            "%",
+        ),
+        "energy_orb" => (
+            "Эффективность сфер энергии",
+            "Energy orb effectiveness",
+            n(50.),
+            "%",
+        ),
+        "electric_ability" => (
+            "Урон способностей по цели с Электричеством",
+            "Ability damage vs Electricity status",
+            n(10.),
+            "%",
+        ),
+        "electric_weapon" => {
+            return Some(format!(
+                "{} +{}%, +{}% {}",
+                lang("Электричество основного оружия", "Primary Electricity"),
+                n(30.),
+                n(10.),
+                lang(
+                    "за багровый, лазурный или фиолетовый осколок",
+                    "per Crimson, Azure or Violet shard"
+                )
+            ));
+        }
+        "energy_crit" => {
+            return Some(format!(
+                "{} +{}% / +{}% {}",
+                lang("Крит. урон ближнего боя", "Melee critical damage"),
+                violet_crit(tau),
+                violet_crit(tau) * 2.,
+                lang("при энергии >500", "if max energy >500")
+            ));
+        }
+        "equilibrium" => ("Преобразование сфер", "Orb conversion", n(20.), "%"),
+        "blast_health" => (
+            "Здоровье за убийства Взрывом, предел",
+            "Health from Blast kills, cap",
+            n(300.),
+            "",
+        ),
+        "blast_shield" => (
+            "Щиты за убийство Взрывом",
+            "Shields per Blast kill",
+            n(5.),
+            "",
+        ),
+        "heat_crit" => (
+            "Крит. шанс вторичного оружия за убийства с Жаром, предел",
+            "Secondary critical chance from Heat kills, cap",
+            n(50.),
+            "%",
+        ),
+        "radiation_ability" => (
+            "Урон способностей по цели с Радиацией",
+            "Ability damage vs Radiation status",
+            n(10.),
+            "%",
+        ),
+        "toxin_damage" => ("Урон тиков Токсина", "Toxin status damage", n(30.), "%"),
+        "toxin_heal" => (
+            "Лечение за тик Токсина",
+            "Healing per Toxin tick",
+            n(2.),
+            "",
+        ),
+        "corrosive_ability" => (
+            "Урон способностей по цели с Коррозией",
+            "Ability damage vs Corrosive status",
+            n(10.),
+            "%",
+        ),
+        "corrosive_cap" => (
+            "Максимум стаков Коррозии",
+            "Max Corrosive stacks",
+            n(2.),
+            "",
+        ),
+        _ => return None,
+    };
+    Some(format!("{} +{magnitude}{unit}", lang(ru, en)))
+}
+
 fn valid_helminth(item: &CatalogItem, v: &Value) -> bool {
     let ability = v["ability"].as_str().unwrap_or("");
     let name = item.name.trim_end_matches(" Prime");
@@ -305,16 +500,28 @@ pub fn shards(item: &CatalogItem, c: &Value, energy: f64, late: bool) -> Upgrade
         return r;
     }
     let rows = c["shards"].as_array().cloned().unwrap_or_default();
-    let eligible = rows
+    let normal: Vec<_> = rows.iter().take(5).map(normalized_shard).collect();
+    if !late && rows.len() > 5 {
+        r.effects
+            .warnings
+            .push("Сверх пяти слотов осколки не учитываются".into());
+    }
+    let eligible = normal
         .iter()
+        .flatten()
         .filter(|v| {
             canonical(v) && matches!(v["color"].as_str(), Some("crimson" | "azure" | "violet"))
         })
         .count() as f64;
     let mut ability = 0.;
     let mut cap = 0.;
-    for (i, v) in rows.iter().enumerate().filter(|(_, v)| !v.is_null()) {
-        if !canonical(v) {
+    for (i, _raw) in rows
+        .iter()
+        .take(5)
+        .enumerate()
+        .filter(|(_, v)| !v.is_null())
+    {
+        let Some(v) = normal[i].as_ref() else {
             if !late {
                 r.effects.warnings.push(format!(
                     "Осколок {}: импортированный эффект не распознан; выбери его вручную",
@@ -322,7 +529,7 @@ pub fn shards(item: &CatalogItem, c: &Value, energy: f64, late: bool) -> Upgrade
                 ));
             }
             continue;
-        }
+        };
         let id = v["effect"].as_str().unwrap_or("");
         if (id == "energy_crit") != late {
             continue;
@@ -352,12 +559,15 @@ pub fn shards(item: &CatalogItem, c: &Value, energy: f64, late: bool) -> Upgrade
                 "Осколки · Электричество основного оружия",
             ),
             "energy_crit" => weapon(
-                0.25 * t * if energy > 500. { 2. } else { 1. },
+                violet_crit(v["tauforged"] == true) / 100. * if energy > 500. { 2. } else { 1. },
                 "Осколки · крит. урон ближнего боя",
             ),
             "heat_crit" => weapon(0.5 * t * progress, "Осколки · крит. шанс вторичного оружия"),
             "blast_health" => r.add("Health", 300. * t * progress, true),
-            "casting" => r.value("Осколки · скорость каста", 25. * t, "%"),
+            "casting" => {
+                r.add("Casting Speed", 0.25 * t, false);
+                r.value("Осколки · скорость каста", 25. * t, "%");
+            }
             "parkour" => r.add("Parkour Velocity", 0.15 * t, false),
             "spawn" => r.value("Осколки · энергия при появлении", 30. * t, "% макс."),
             "health_orb" => r.value("Осколки · эффективность сфер здоровья", 100. * t, "%"),
@@ -366,7 +576,11 @@ pub fn shards(item: &CatalogItem, c: &Value, energy: f64, late: bool) -> Upgrade
                 r.value("Сфера здоровья → энергия", 20. * t, "%");
                 r.value("Сфера энергии → здоровье", 20. * t, "%");
             }
-            "blast_shield" => r.value("Восстановление щитов за статус Взрыв", 5. * t, "/событие"),
+            "blast_shield" => r.value(
+                "Восстановление щитов за убийство Взрывом",
+                5. * t,
+                "/событие",
+            ),
             "toxin_heal" => r.value("Лечение за тик Токсина", 2. * t, "/тик"),
             "toxin_damage" => r.value("Осколки · урон тиков Токсина", 30. * t, "%"),
             "corrosive_cap" => cap += 2. * t,
@@ -375,15 +589,35 @@ pub fn shards(item: &CatalogItem, c: &Value, energy: f64, late: bool) -> Upgrade
             "corrosive_ability" if target("targetCorrosive") => ability += 0.1 * t,
             _ => {}
         }
+        let condition = match id {
+            "electric_ability" | "radiation_ability" | "corrosive_ability" => {
+                let active = match id {
+                    "electric_ability" => target("targetElectricity"),
+                    "radiation_ability" => target("targetRadiation"),
+                    _ => target("targetCorrosive"),
+                };
+                if active {
+                    " · условие включено".into()
+                } else {
+                    " · условие не включено".into()
+                }
+            }
+            "blast_health" | "heat_crit" => format!(" · накоплено {}% предела", progress * 100.),
+            "energy_crit" => format!(
+                " · сейчас +{}%",
+                violet_crit(v["tauforged"] == true) * if energy > 500. { 2. } else { 1. }
+            ),
+            _ => String::new(),
+        };
         r.effects.applied.push(format!(
-            "Осколок {} · {}{}",
+            "Осколок {} · {}{}{condition}",
             i + 1,
-            EFFECTS
-                .iter()
-                .find(|(_, key, _)| *key == id)
-                .map(|(_, _, label)| *label)
-                .unwrap_or(id),
-            if t > 1. { " · Тау ×1,5" } else { "" }
+            shard_bonus_label(v, false).unwrap_or_else(|| id.into()),
+            if t > 1. {
+                " · Тау-кованый"
+            } else {
+                ""
+            }
         ));
     }
     if ability != 0. {
@@ -393,7 +627,7 @@ pub fn shards(item: &CatalogItem, c: &Value, energy: f64, late: bool) -> Upgrade
         r.value("Предел стаков Коррозии", 10. + cap, "");
     }
     if !late
-        && rows.iter().any(|v| {
+        && normal.iter().flatten().any(|v| {
             canonical(v)
                 && matches!(
                     v["effect"].as_str(),
@@ -617,8 +851,8 @@ mod tests {
         crate::editor_effects::equip_arcane(&i, &mut c, 0, item("Arcane Battery").data, false)
             .unwrap();
         close(stat(&i, &c, "Броня"), 705.);
-        close(stat(&i, &c, "Здоровье"), 690.);
-        close(stat(&i, &c, "Энергия"), 386.5);
+        close(stat(&i, &c, "Здоровье"), 890.);
+        close(stat(&i, &c, "Энергия"), 436.5);
     }
     #[test]
     fn five_tau_crimson_strength_stack_and_drive_helminth() {
@@ -668,7 +902,7 @@ mod tests {
             &mut c,
             vec![tau(shard("violet", "energy_crit")), shard("azure", "armor")],
         );
-        close(stat(&i, &c, "Осколки · крит. урон ближнего боя"), 37.5);
+        close(stat(&i, &c, "Осколки · крит. урон ближнего боя"), 37.);
         crate::editor_effects::equip_arcane(&i, &mut c, 0, item("Arcane Battery").data, false)
             .unwrap();
         crate::editor_effects::equip_arcane(&i, &mut c, 1, item("Arcane Tanker").data, false)
@@ -679,8 +913,8 @@ mod tests {
         {
             c["conditions"][f.key]["stacks"] = 1.into();
         }
-        close(stat(&i, &c, "Энергия"), 577.);
-        close(stat(&i, &c, "Осколки · крит. урон ближнего боя"), 75.);
+        close(stat(&i, &c, "Энергия"), 627.);
+        close(stat(&i, &c, "Осколки · крит. урон ближнего боя"), 74.);
     }
     #[test]
     fn topaz_progress_is_explicit_and_never_uses_event_healing_as_max_stats() {
@@ -698,9 +932,9 @@ mod tests {
                 shard("violet", "equilibrium"),
             ],
         );
-        close(stat(&i, &c, "Здоровье"), 495.);
-        close(stat(&i, &c, "Щиты"), 270.);
-        close(stat(&i, &c, "Энергия"), 100.);
+        close(stat(&i, &c, "Здоровье"), 595.);
+        close(stat(&i, &c, "Щиты"), 370.);
+        close(stat(&i, &c, "Энергия"), 150.);
         close(stat(&i, &c, "Лечение за тик Токсина"), 3.);
         let mut c = editor::new_config(&i);
         let mut crit = tau(shard("topaz", "heat_crit"));
@@ -790,14 +1024,49 @@ mod tests {
         let mut c = editor::new_config(&i);
         active(&i, &mut c, "nourish");
         c["externalHelminth"]["strength"] = 200.into();
-        c["slots"]["normal-0"] =
-            json!({"rank":0,"mod":{"name":"Heat fixture","levelStats":[{"stats":["+90% Heat"]}]}});
+        c["slots"]["normal-0"] = json!({"rank":0,"mod":{"name":"Heat fixture","compatName":"Rifle","fusionLimit":0,"levelStats":[{"stats":["+90% Heat"]}]}});
         let s = editor::stats(&i, &c);
         close(s.damage["viral"], 21.6);
         close(s.damage["heat"], 21.6);
         close(stat(&i, &c, "Nourish · множитель получения энергии"), 2.2);
         close(stat(&i, &c, "Урон / снаряд"), 67.2);
     }
+    #[test]
+    fn source_shards_are_resolved_without_changing_original_and_only_for_frames() {
+        let mut i = item("Excalibur");
+        let mut c = editor::new_config(&i);
+        c["shards"] = json!([
+            {"stat":"Orb Conversion","color":"violet","tauforged":true},
+            {"stat":"Melee Critical Damage (Energy)","color":"violet","tauforged":true},
+            {"stat":"Armor","color":"azure","tauforged":true},
+            {"stat":"Ability Strength","color":"crimson","tauforged":false},
+            {"stat":"Ability Strength","color":"azure","tauforged":true}
+        ]);
+        let raw = c.clone();
+        close(stat(&i, &c, "Броня"), 465.);
+        close(stat(&i, &c, "Сила"), 110.);
+        close(stat(&i, &c, "Сфера здоровья → энергия"), 30.);
+        close(stat(&i, &c, "Осколки · крит. урон ближнего боя"), 37.);
+        assert_eq!(c, raw);
+        assert!(normalized_shard(&c["shards"][4]).is_none());
+        assert!(normalized_shard(&json!({"stat":"Armor","color":"blue"})).is_none());
+        assert_eq!(
+            shard_bonus_label(&c["shards"][2], false).as_deref(),
+            Some("Броня +225")
+        );
+        assert!(
+            shard_bonus_label(&c["shards"][1], true)
+                .unwrap()
+                .contains("+74%")
+        );
+        for name in ["Nova", "Rhino Prime"] {
+            i.name = name.into();
+            close(stat(&i, &c, "Сила"), 110.);
+        }
+        let gun = item("Braton");
+        assert!(shards(&gun, &c, 1000., true).values.is_empty());
+    }
+
     #[test]
     fn unknown_imports_survive_and_warn_without_silent_bonuses() {
         let i = item("Excalibur");
@@ -878,7 +1147,7 @@ mod tests {
         crate::editor_effects::equip_arcane(&i, &mut c, 0, item("Arcane Battery").data, false)
             .unwrap();
         close(stat(&i, &c, "Броня"), 240. * 2.575 + 225.);
-        close(stat(&i, &c, "Энергия"), 100. + (240. * 2.575 + 225.) * 0.3);
+        close(stat(&i, &c, "Энергия"), 150. + (240. * 2.575 + 225.) * 0.3);
         close(stat(&i, &c, "Гельминт · длительность усиления"), 20.);
         let gun = item("Braton");
         let mut c = editor::new_config(&gun);
@@ -903,12 +1172,12 @@ mod tests {
             vec![shard("azure", "health"), tau(shard("azure", "armor"))],
         );
         active(&i, &mut c, "elemental_ward");
-        close(stat(&i, &c, "Здоровье"), 270. * 2.55 + 150.);
+        close(stat(&i, &c, "Здоровье"), 370. * 2.55 + 150.);
         c["helminth"]["mode"] = "cold".into();
-        close(stat(&i, &c, "Здоровье"), 690.);
+        close(stat(&i, &c, "Здоровье"), 890.);
         close(stat(&i, &c, "Броня"), 240. * 2.45 + 225.);
         c["helminth"]["mode"] = "electricity".into();
-        close(stat(&i, &c, "Щиты"), 351.);
+        close(stat(&i, &c, "Щиты"), 481.);
         c["helminth"]["mode"] = "toxin".into();
         assert!(validate(&i, &c).is_err());
     }
@@ -922,7 +1191,7 @@ mod tests {
         crate::editor_effects::equip_arcane(&i, &mut c, 0, item("Arcane Battery").data, false)
             .unwrap();
         close(stat(&i, &c, "Броня"), 990.);
-        close(stat(&i, &c, "Энергия"), 397.);
+        close(stat(&i, &c, "Энергия"), 447.);
         c["helminth"]["armor"] = 751.into();
         assert!(validate(&i, &c).is_err());
     }

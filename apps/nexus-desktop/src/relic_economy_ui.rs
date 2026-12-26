@@ -3,7 +3,7 @@ use crate::design_ui::{button, panel};
 use crate::i18n::child as tr;
 use gpui::{Context, Div, div, prelude::*, px, rgb, rgba};
 use nexus_domain::{
-    relic::ExpectedValue,
+    relic::{best_reward_ev, rewards},
     relic_economy::{parse_amount, project},
 };
 use nexus_glass::THEMES;
@@ -32,13 +32,13 @@ impl Nexus {
             self.relic_economy_fields[0].update(cx, |field, cx| field.set_text(value, cx));
         }
     }
-    pub(crate) fn relic_economy_panel(&self, ev: &ExpectedValue, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn relic_economy_panel(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let own = self.economy.own_player;
         let slot = &self.live.relic_slots[own];
         let mut root=panel(t).w_full().gap_3()
             .child(div().text_lg().line_height(gpui::px(24.)).text_color(rgb(t.accent)).child(tr("Экономика · мои расходы")))
-            .child(div().flex().flex_wrap().gap_2().items_center().child(tr("Мой игрок:"))
+            .child(div().flex().flex_wrap().gap_2().items_center().child(tr("Реликвия:"))
                 .children((0..self.players).map(|index|button(t,own==index)
                     .id(("economy-player",index)).text_xs().child(tr((index+1).to_string()))
                     .on_click(cx.listener(move |this,_,_,cx| {this.economy.own_player=index;cx.notify();})))))
@@ -49,12 +49,37 @@ impl Nexus {
                     .child(div().text_xs().text_color(rgb(t.muted)).child(tr([
                         "Одна реликвия · пл.","Прочие расходы / заход · пл.","Время / заход · минуты"][index])))
                     .child(div().rounded_md().border_1().border_color(rgba(t.border)).child(tr(field.clone()))))))
-            .child(div().flex().flex_wrap().gap_2().items_center().child(tr("Заходов:"))
+            .child(div().flex().flex_wrap().gap_2().items_center().child(tr("Прогноз открытий:"))
                 .children([1usize,5,10,20,50].into_iter().map(|n|button(t,self.live.runs==n)
                     .id(("economy-runs",n)).text_xs().child(tr(n.to_string()))
                     .on_click(cx.listener(move |this,_,_,cx| {this.live.runs=n;cx.notify();})))))
             .child(div().text_xs().text_color(rgb(t.muted)).child(tr(
                 "Стоимость вводится вручную для этой реликвии и улучшения. Пустое поле — неизвестная стоимость, 0 — явно без затрат. Время включает миссию, загрузки и выбор награды.")));
+        let Some(ev) = slot
+            .item()
+            .and_then(|item| rewards(item).ok())
+            .and_then(|rows| {
+                let distribution = rows
+                    .iter()
+                    .map(|reward| {
+                        (
+                            reward.chance,
+                            if reward.id == "/Lotus/Types/Recipes/Components/FormaBlueprint" {
+                                Some(0.)
+                            } else {
+                                self.live
+                                    .reward_quotes
+                                    .get(&reward.id)
+                                    .and_then(|q| q.platinum)
+                            },
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                best_reward_ev(&[distribution]).ok()
+            })
+        else {
+            return root.child(tr("Выбери реликвию с полной таблицей наград."));
+        };
         let mut values = [None; 3];
         for (index, field) in self.relic_economy_fields.iter().enumerate() {
             match parse_amount(field.read(cx).text(), index == 2) {
@@ -70,7 +95,7 @@ impl Nexus {
             }
         }
         match project(
-            ev,
+            &ev,
             values[0],
             values[1],
             values[2],
@@ -133,6 +158,6 @@ impl Nexus {
             }
         }
         root.child(div().text_xs().text_color(rgb(t.muted)).child(tr(
-            "Каждый игрок получает одну выбранную награду: доход не умножается на размер отряда. Учтены только твои расходы. Следы указаны для улучшения из Intact перед каждым заходом; уже улучшенная реликвия повторно их не расходует. Следы и кредиты не переводятся в платину. Серия предполагает одинаковый состав, цены и длительность; время торговли не включено.")))
+            "Отдельный прогноз одинаковых открытий выбранной реликвии. Он не меняет сравнение выбранных реликвий. Следы нужны для улучшения из Intact; уже улучшенная реликвия их повторно не расходует. Время торговли не включено.")))
     }
 }

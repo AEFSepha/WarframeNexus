@@ -105,6 +105,31 @@ impl Projection {
     pub(crate) fn marker_count(&self) -> usize {
         self.nodes.values().map(Vec::len).sum()
     }
+    /// Exact projected nodes in this region, earliest known expiry first.
+    /// This does not resolve or infer any additional locations.
+    pub(crate) fn region_nodes(&self, region: u32) -> Vec<(&str, &[Marker])> {
+        let mut nodes: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|(_, markers)| markers.first().is_some_and(|m| m.region == region))
+            .map(|(id, markers)| (id.as_str(), markers.as_slice()))
+            .collect();
+        nodes.sort_by_key(|(id, markers)| {
+            (
+                markers
+                    .iter()
+                    .filter_map(|m| m.expiry)
+                    .min()
+                    .unwrap_or(i64::MAX),
+                *id,
+            )
+        });
+        nodes
+    }
+
+    pub(crate) fn current(&self) -> bool {
+        self.freshness.current()
+    }
     fn push(&mut self, marker: Marker) {
         let list = self.nodes.entry(marker.node_id.clone()).or_default();
         if list.contains(&marker) {
@@ -332,7 +357,11 @@ pub(crate) fn project(
     let server = world["timestamp"].as_str().and_then(timestamp);
     let stale = snapshot.stale(now, WORLD_TTL)
         || server.is_none_or(|s| {
-            snapshot.fetched_at.saturating_sub(s) > 180 || s > now.saturating_add(60)
+            snapshot.fetched_at.saturating_sub(s) > 180
+                || s > now.saturating_add(60)
+                || s > snapshot.fetched_at.saturating_add(60)
+                || snapshot.fetched_at > now.saturating_add(60)
+                || now.saturating_sub(s) > WORLD_TTL
         });
     let mut c = Collector {
         data,
@@ -531,22 +560,6 @@ pub(crate) fn status(t: Theme, p: &Projection) -> Div {
         .child(line)
 }
 
-pub(crate) fn region_badge(t: Theme, p: &Projection, region: u32) -> Div {
-    let count = p.region_count(region);
-    if count == 0 {
-        return div();
-    }
-    let color = if p.freshness.current() {
-        t.accent
-    } else {
-        t.muted
-    };
-    div()
-        .text_xs()
-        .text_color(rgb(color))
-        .child(format!("{count}"))
-}
-
 pub(crate) fn node_badges(t: Theme, p: &Projection, id: &str) -> Div {
     let markers = p.node(id);
     let mut row = div().flex().flex_wrap().gap_1().items_center();
@@ -581,6 +594,31 @@ pub(crate) fn node_badges(t: Theme, p: &Projection, id: &str) -> Div {
         );
     }
     row
+}
+
+pub(crate) fn legend(t: Theme) -> Div {
+    let mut row = div().flex().flex_wrap().gap_2();
+    for (kind, label) in [
+        (
+            Kind::Fissure,
+            choose("Разломы / штормы", "Fissures / storms"),
+        ),
+        (Kind::Invasion, choose("Вторжения", "Invasions")),
+        (Kind::Alert, choose("Другие события", "Other activities")),
+    ] {
+        row = row.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(div().size(px(8.)).rounded_full().bg(rgb(kind.color(t))))
+                .child(div().text_xs().text_color(rgb(t.foreground)).child(label)),
+        );
+    }
+    row.child(div().text_xs().text_color(rgb(t.muted)).child(choose(
+        "Серые метки — старый снимок; доступность не подтверждена.",
+        "Grey markers: old snapshot; availability unconfirmed.",
+    )))
 }
 
 pub(crate) fn node_details(t: Theme, p: &Projection, id: &str) -> Div {
@@ -775,9 +813,28 @@ mod tests {
         assert_eq!(normal.node("SolNode2")[0].progress, Some(18.3));
         assert_eq!(normal.node("SolNode2")[0].expiry, None);
         assert_eq!(normal.region_count(2), 1);
+        assert_eq!(
+            normal
+                .region_nodes(1)
+                .iter()
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>(),
+            vec!["SolNode1"]
+        );
+        assert_eq!(
+            normal
+                .region_nodes(2)
+                .iter()
+                .map(|(id, _)| *id)
+                .collect::<Vec<_>>(),
+            vec!["SolNode2"]
+        );
+        assert!(normal.region_nodes(3).is_empty());
         let steel = project(&chart(), Some(&s), false, false, NOW, true);
         assert_eq!(steel.marker_count(), 1);
         assert_eq!(steel.node("TauNode124")[0].tier.as_deref(), Some("Omnia"));
+        assert!(steel.region_nodes(1).is_empty());
+        assert_eq!(steel.region_nodes(3)[0].0, "TauNode124");
     }
     #[test]
     fn multi_mission_events_inherit_expiry_and_stale_remains_qualified() {
@@ -798,6 +855,13 @@ mod tests {
         assert_eq!(
             project(&chart(), None, false, false, NOW, false).freshness,
             Freshness::Unavailable
+        );
+        // The transfer is under TTL, but the upstream event clock is already expired.
+        s.fetched_at = NOW - 550;
+        s.data["timestamp"] = stamp(NOW - 661).into();
+        assert_eq!(
+            project(&chart(), Some(&s), false, false, NOW, false).freshness,
+            Freshness::Stale
         );
         s.fetched_at = NOW - 661;
         s.data["timestamp"] = stamp(NOW - 700).into();

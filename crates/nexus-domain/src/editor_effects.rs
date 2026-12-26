@@ -24,6 +24,20 @@ pub const RIVEN_STATS: &[&str] = &[
     "Weapon Recoil",
     "Status Duration",
     "Projectile Speed",
+    "Ammo Maximum",
+    "Blast",
+    "Radiation",
+    "Gas",
+    "Viral",
+    "Corrosive",
+    "Magnetic",
+    "Status Damage",
+    "Weak Point Damage",
+    "Weak Point Critical Chance",
+    "Ammo Efficiency",
+    "Heavy Attack Damage",
+    "Slam Damage",
+    "Heavy Attack Wind Up Speed",
 ];
 pub fn is_riven(m: &Value) -> bool {
     m["isRiven"].as_bool() == Some(true)
@@ -45,6 +59,56 @@ pub fn riven(
     let p = json!({"rank":8,"mod":{"uniqueName":format!("nexus:riven:{}",item.id),"name":format!("{} · Riven",item.name),"type":"Unveiled Riven Mod","compatName":item.name,"rarity":"Rare","polarity":polarity,"baseDrain":10,"fusionLimit":8,"isRiven":true,"levelStats":levels,"nexusRiven":{"weaponId":item.id,"stats":stats.into_iter().map(|(stat,value)|json!({"stat":stat,"value":value})).collect::<Vec<_>>()}}});
     validate_riven(item, &p)?;
     Ok(p)
+}
+/// Normalize only an authored, max-ranked community roll explicitly checked by its
+/// source; generic catalogue templates and unknown lower-rank conventions stay inert.
+/// U44.1 allows combined elemental traits. Authored current values are never rescaled.
+pub fn imported_riven(item: &CatalogItem, placed: &Value) -> Option<Value> {
+    let m = &placed["mod"];
+    if m["uniqueName"] != "/riven"
+        || !is_riven(m)
+        || m["nexusRiven"].is_object()
+        || m["fusionLimit"] != 8
+        || placed["rank"] != 8
+        || m["rivenStats"]["checkedAgainstRanges"] != true
+        || !matches!(m["baseDrain"].as_i64(), Some(10 | 18))
+    {
+        return None;
+    }
+    let mut traits = Vec::new();
+    for (group, positive) in [("positives", true), ("negatives", false)] {
+        for row in m["rivenStats"][group].as_array()? {
+            let raw = row["stat"].as_str()?;
+            let key = match raw {
+                "Impact Damage" => "Impact",
+                "Puncture Damage" => "Puncture",
+                "Slash Damage" => "Slash",
+                "Heat Damage" => "Heat",
+                "Cold Damage" => "Cold",
+                "Electric Damage" | "Electricity Damage" => "Electricity",
+                "Toxin Damage" => "Toxin",
+                "Blast Damage" => "Blast",
+                "Radiation Damage" => "Radiation",
+                "Gas Damage" => "Gas",
+                "Viral Damage" => "Viral",
+                "Corrosive Damage" => "Corrosive",
+                "Magnetic Damage" => "Magnetic",
+                "Weakpoint Damage" => "Weak Point Damage",
+                "Weakpoint Critical Chance" => "Weak Point Critical Chance",
+                "Heavy Attack Windup Speed" => "Heavy Attack Wind Up Speed",
+                raw => raw,
+            };
+            let value = row["value"].as_f64()?;
+            if !RIVEN_STATS.contains(&key) || (value > 0.) != positive || value == 0. {
+                return None;
+            }
+            traits.push((key.to_owned(), value));
+        }
+    }
+    let mut exact = riven(item, traits, m["polarity"].as_str()?).ok()?;
+    // Preserve the author payload including original reported drain as provenance.
+    exact["mod"]["nexusRivenSource"] = m.clone();
+    Some(exact)
 }
 pub fn validate_riven(item: &CatalogItem, p: &Value) -> Result<(), String> {
     let m = &p["mod"];
@@ -593,14 +657,19 @@ pub fn resolve(item: &CatalogItem, c: &Value) -> Resolution {
             Mode::GunCo if c["scenario"]["gunCoMode"] == "additive" => Mode::Percent,
             m => m,
         };
-        out.effects.push((fx.stat.clone(), fx.value * factor, mode));
+        let n = if fx.stat == "Adaptation Resistance" {
+            (fx.value * factor).min(0.9)
+        } else {
+            fx.value * factor
+        };
+        out.effects.push((fx.stat.clone(), n, mode));
         out.applied.push(format!(
             "{} · {} · {} × {} = {:+.2}{}",
             fx.source,
             fx.trigger,
             stacks,
             fx.stat,
-            fx.value * factor * if mode == Mode::Flat { 1. } else { 100. },
+            n * if mode == Mode::Flat { 1. } else { 100. },
             if mode == Mode::Flat { "" } else { "%" }
         ));
     }
@@ -861,6 +930,7 @@ mod tests {
     fn guardian_and_blessing_flat_bonuses_follow_percent_mods() {
         let i = item("Excalibur");
         let mut c = editor::new_config(&i);
+        c["equipmentRank"] = 0.into();
         equip(&mut c, "normal-0", "Steel Fiber");
         equip(&mut c, "normal-1", "Vitality");
         arc(&i, &mut c, 0, "Arcane Guardian", false);
@@ -875,6 +945,7 @@ mod tests {
     fn molt_effects_use_selected_stacks_and_require_shields() {
         let i = item("Excalibur");
         let mut c = editor::new_config(&i);
+        c["equipmentRank"] = 0.into();
         arc(&i, &mut c, 0, "Molt Augmented", false);
         arc(&i, &mut c, 1, "Molt Efficiency", false);
         activate(&mut c, "Molt Augmented", 250);
@@ -956,6 +1027,7 @@ mod tests {
     fn unsupported_arcanes_stay_visible_and_do_not_create_fake_stats() {
         let i = item("Excalibur");
         let mut c = editor::new_config(&i);
+        c["equipmentRank"] = 0.into();
         arc(&i, &mut c, 0, "Arcane Energize", false);
         assert!(
             editor::stats(&i, &c)
@@ -1081,6 +1153,7 @@ mod tests {
     fn ice_storm_uses_rank_specific_stack_cap_and_power_ramp_is_separate() {
         let i = item("Excalibur");
         let mut c = editor::new_config(&i);
+        c["equipmentRank"] = 0.into();
         arc(&i, &mut c, 0, "Arcane Ice Storm", false);
         arc(&i, &mut c, 1, "Arcane Power Ramp", false);
         activate(&mut c, "Arcane Ice Storm", 999);
@@ -1097,6 +1170,7 @@ mod tests {
     fn battery_reads_modified_armor_including_flat_stacks_and_honors_cap_and_rank() {
         let i = item("Excalibur");
         let mut c = editor::new_config(&i);
+        c["equipmentRank"] = 0.into();
         equip(&mut c, "normal-0", "Steel Fiber");
         equip(&mut c, "normal-1", "Health Conversion");
         arc(&i, &mut c, 0, "Arcane Battery", false);
@@ -1142,6 +1216,7 @@ mod tests {
         );
         let i = item("Excalibur");
         let mut c = editor::new_config(&i);
+        c["equipmentRank"] = 0.into();
         arc(&i, &mut c, 0, "Arcane Crepuscular", false);
         activate(&mut c, "Arcane Crepuscular", 1);
         c["scenario"]["invisible"] = true.into();
@@ -1181,9 +1256,9 @@ mod tests {
         close(stat(&i, &c, "Бонус урона статусов"), 80.);
         assert!(
             editor::stats(&i, &c)
-                .warnings
+                .mechanics
                 .iter()
-                .any(|w| w.contains("тяжёлой атаки"))
+                .any(|w| w.contains("тяжёлом ударе"))
         );
         c["conditions"] = json!({});
         close(stat(&i, &c, "Крит. множитель"), 1.5);
@@ -1192,6 +1267,7 @@ mod tests {
     fn conversion_mods_and_growing_power_only_buff_the_selected_cast() {
         let i = item("Excalibur");
         let mut c = editor::new_config(&i);
+        c["equipmentRank"] = 0.into();
         equip(&mut c, "aura-0", "Growing Power");
         equip(&mut c, "normal-0", "Energy Conversion");
         close(stat(&i, &c, "Сила"), 100.);
@@ -1205,6 +1281,7 @@ mod tests {
     fn reaper_and_grace_regeneration_use_flat_and_modified_max_health_units() {
         let i = item("Excalibur");
         let mut c = editor::new_config(&i);
+        c["equipmentRank"] = 0.into();
         equip(&mut c, "normal-0", "Vitality");
         arc(&i, &mut c, 0, "Arcane Reaper", false);
         arc(&i, &mut c, 1, "Arcane Grace", false);

@@ -30,6 +30,10 @@ pub enum ProfileChange {
         identity: Identity,
     },
     UpdateGoal(Goal),
+    RemoveGoal {
+        id: i64,
+        item_id: String,
+    },
     ExpandResources(bool),
     Import(Profile),
     MasterySettings {
@@ -366,6 +370,18 @@ impl Database {
                 );
                 ensure!(sqlx::query("UPDATE goals SET quantity=?,priority=?,active=?,completed=? WHERE id=? AND item_id=?").bind(g.quantity as i64).bind(g.priority).bind(g.active).bind(g.completed).bind(g.id).bind(&g.item_id).execute(&mut *tx).await?.rows_affected()==1,"Цель не найдена");
             }
+            ProfileChange::RemoveGoal { id, item_id } => {
+                // Remove only this goal. Inventory, independent Foundry jobs,
+                // saved farm routes and user_items remain intact.
+                ensure!(id > 0 && !item_id.is_empty(), "Неверная цель");
+                let affected = sqlx::query("DELETE FROM goals WHERE id=? AND item_id=?")
+                    .bind(id)
+                    .bind(&item_id)
+                    .execute(&mut *tx)
+                    .await?
+                    .rows_affected();
+                ensure!(affected == 1, "Цель не найдена или уже удалена");
+            }
             ProfileChange::ExpandResources(value) => {
                 sqlx::query("UPDATE profile_state SET expand_resources=? WHERE id=1")
                     .bind(value)
@@ -471,15 +487,16 @@ impl Database {
     }
 
     /// A read-only hypothetical target, allocated after the existing goals.
-    pub async fn target_view(&self, item_id: &str) -> Result<(ProfileView, i64)> {
+    pub async fn target_view(&self, item_id: &str) -> Result<(ProfileView, i64, bool)> {
         let mut profile = self.profile().await?;
         if let Some(goal) = profile
             .goals
             .iter()
-            .find(|g| g.item_id == item_id && g.active && !g.completed)
+            .filter(|g| g.item_id == item_id && g.active && !g.completed)
+            .min_by_key(|g| (g.priority, g.id))
         {
             let id = goal.id;
-            return Ok((self.profile_view_from(profile).await?, id));
+            return Ok((self.profile_view_from(profile).await?, id, false));
         }
         let id = profile
             .goals
@@ -502,7 +519,33 @@ impl Database {
             active: true,
             completed: false,
         });
-        Ok((self.profile_view_from(profile).await?, id))
+        Ok((self.profile_view_from(profile).await?, id, true))
+    }
+
+    /// Recalculate a specific existing active goal, never a title/name match.
+    pub async fn companion_goal_view(&self, goal_id: i64) -> Result<(CatalogItem, ProfileView)> {
+        let profile = self.profile().await?;
+        let goal = profile
+            .goals
+            .iter()
+            .find(|g| g.id == goal_id && g.active && !g.completed)
+            .context("Goal is no longer active")?;
+        let item = self.item(&goal.item_id).await?;
+        Ok((item, self.profile_view_from(profile).await?))
+    }
+
+    /// Batch read exact IDs only. Archived catalogue records remain available for
+    /// already-owned relics; this is not evidence that they currently drop.
+    pub async fn companion_items(&self, ids: &[String]) -> Result<Vec<CatalogItem>> {
+        ensure!(ids.len() <= 5000, "Too many companion item identities");
+        let json = serde_json::to_string(ids)?;
+        sqlx::query("SELECT * FROM items WHERE id IN (SELECT value FROM json_each(?))")
+            .bind(json)
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(decode)
+            .collect()
     }
 
     async fn profile_view_from(&self, mut profile: Profile) -> Result<ProfileView> {
@@ -539,7 +582,13 @@ impl Database {
                 ..Default::default()
             };
             if let Ok(item) = self.item(&id).await {
-                r.known = true;
+                // An official set of alternative recipes without a selected exact
+                // blueprint is not a verified terminal farming requirement.
+                r.known = !item.data["_officialRecipeIds"]
+                    .as_array()
+                    .is_some_and(|ids| {
+                        ids.len() > 1 && item.data["_recipeBlueprintId"].as_str().is_none()
+                    });
                 if let Some(guidance) = nexus_domain::acquisition::resource_guidance(&item) {
                     planner_resource_guidance.insert(id.clone(), guidance);
                 }
@@ -567,7 +616,7 @@ impl Database {
                         "Неверное количество ингредиента"
                     );
                     let reusable = item.data["consumeOnBuild"].as_bool() == Some(false)
-                        && child.ends_with("Blueprint");
+                        && (child.ends_with("Blueprint") || c["_recipeBlueprint"] == true);
                     r.ingredients.push(Ingredient {
                         id: child.into(),
                         quantity: count,
@@ -1006,6 +1055,99 @@ mod tests {
         db.change_profile(1, ProfileChange::ExpandResources(true))
             .await?;
         assert_eq!(db.profile_view().await?.plan.missing["ore"], 6);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn deleting_one_goal_is_identity_and_revision_checked() -> Result<()> {
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let identity = Identity {
+            id: "resource".into(),
+            name: "Resource".into(),
+            category: "Resources".into(),
+        };
+        db.change_profile(
+            0,
+            ProfileChange::Save {
+                owned: Owned {
+                    item_id: identity.id.clone(),
+                    quantity: 42,
+                    build_status: "none".into(),
+                    ..Default::default()
+                },
+                identity: identity.clone(),
+            },
+        )
+        .await?;
+        db.change_profile(
+            1,
+            ProfileChange::AddGoal {
+                identity: identity.clone(),
+            },
+        )
+        .await?;
+        db.change_profile(
+            2,
+            ProfileChange::AddGoal {
+                identity: identity.clone(),
+            },
+        )
+        .await?;
+        let before = db.profile().await?;
+        let id = before.goals[0].id;
+        assert!(
+            db.change_profile(
+                2,
+                ProfileChange::RemoveGoal {
+                    id,
+                    item_id: identity.id.clone()
+                }
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            db.change_profile(
+                3,
+                ProfileChange::RemoveGoal {
+                    id,
+                    item_id: "different".into()
+                }
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(db.profile().await?.revision, 3);
+        db.change_profile(
+            3,
+            ProfileChange::RemoveGoal {
+                id,
+                item_id: identity.id.clone(),
+            },
+        )
+        .await?;
+        let after = db.profile().await?;
+        assert_eq!(after.revision, 4);
+        assert_eq!(after.goals.len(), 1);
+        assert_eq!(after.goals[0].id, before.goals[1].id);
+        assert_eq!(after.inventory[0].quantity, 42);
+        assert_eq!(after.identities.len(), before.identities.len());
+        assert!(
+            db.change_profile(
+                4,
+                ProfileChange::RemoveGoal {
+                    id,
+                    item_id: identity.id
+                }
+            )
+            .await
+            .is_err()
+        );
         Ok(())
     }
     #[tokio::test]

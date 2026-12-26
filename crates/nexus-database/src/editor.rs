@@ -1,5 +1,20 @@
 use super::*;
 use nexus_domain::editor::{self, Draft};
+// Preserve exact localized rank effects for the editor and saved-draft hydration.
+// Only drop bulky source rows and unrelated localized metadata.
+fn compact_editor_metadata(data: &mut serde_json::Value) {
+    if let Some(fields) = data.as_object_mut() {
+        for key in ["drops", "introduced", "wikiaThumbnail", "description"] {
+            fields.remove(key);
+        }
+        if let Some(localized) = fields
+            .get_mut("_ru")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            localized.retain(|key, _| matches!(key.as_str(), "name" | "levelStats"));
+        }
+    }
+}
 impl Database {
     pub async fn editor_mods(&self) -> Result<Vec<CatalogItem>> {
         let rows =
@@ -16,16 +31,7 @@ impl Database {
                 continue;
             }
             if let Ok(mut item) = self.item(&id).await {
-                // Mod selection needs mechanics, not hundreds of drop rows.
-                for key in [
-                    "drops",
-                    "_ru",
-                    "introduced",
-                    "wikiaThumbnail",
-                    "description",
-                ] {
-                    item.data.as_object_mut().map(|o| o.remove(key));
-                }
+                compact_editor_metadata(&mut item.data);
                 mods.push(item);
             }
         }
@@ -79,6 +85,17 @@ impl Database {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn compact_editor_preserves_exact_localized_rank_rows() {
+        let mut data = json!({"uniqueName":"/Lotus/Upgrades/Mods/Warframe/AvatarHealthMaxMod","levelStats":[{"stats":["+45% Health"]}],"drops":[1],"_ru":{"name":"Живучесть","levelStats":[{"stats":["+45% к здоровью"]}],"description":"unneeded"}});
+        compact_editor_metadata(&mut data);
+        assert_eq!(data["levelStats"][0]["stats"][0], "+45% Health");
+        assert_eq!(data["_ru"]["levelStats"][0]["stats"][0], "+45% к здоровью");
+        assert_eq!(data["_ru"]["name"], "Живучесть");
+        assert!(data.get("drops").is_none());
+        assert!(data["_ru"].get("description").is_none());
+    }
+
     #[tokio::test]
     async fn save_conflicts_and_invalid_edits_preserve_latest_snapshot() {
         let db = Database::init(

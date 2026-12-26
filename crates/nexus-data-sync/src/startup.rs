@@ -16,10 +16,51 @@ use std::{
 #[derive(Debug)]
 pub enum StartupEvent {
     Network(bool),
-    PreparingViews { offline: bool },
-    CatalogProgress { completed: usize, total: usize },
-    Step { label: &'static str, success: bool },
-    Finished { offline: bool, failures: usize },
+    PreparingViews {
+        offline: bool,
+    },
+    CatalogProgress {
+        completed: usize,
+        total: usize,
+    },
+    Step {
+        label: &'static str,
+        success: bool,
+    },
+    CachedStep {
+        label: &'static str,
+        fetched_at: i64,
+    },
+    Finished {
+        offline: bool,
+        failures: usize,
+    },
+}
+// Only reuse complete static source snapshots on quick relaunch. Active World
+// events and community build listing are still requested on every online start.
+const QUICK_RELAUNCH_TTL: i64 = 15 * 60;
+fn recent_time(fetched_at: i64, current: i64) -> bool {
+    fetched_at > 0
+        && current.saturating_sub(fetched_at) >= 0
+        && current.saturating_sub(fetched_at) < QUICK_RELAUNCH_TTL
+}
+fn recent_catalog(stats: &nexus_domain::catalog::CatalogStats, current: i64) -> bool {
+    stats.last_sync.is_some_and(|at| recent_time(at, current))
+        && stats.count > 0
+        && stats.categories.iter().map(|(_, n)| *n).sum::<i64>() == stats.count
+        && crate::CATEGORIES.iter().all(|category| {
+            stats
+                .categories
+                .iter()
+                .any(|(name, n)| name == category && *n > 0)
+        })
+}
+fn cached_step(events: &mpsc::Sender<Event>, label: &'static str, fetched_at: i64) -> bool {
+    let _ = events.send(Event::Startup(StartupEvent::CachedStep {
+        label,
+        fetched_at,
+    }));
+    true
 }
 const SOURCES: &[&str] = &[
     "https://raw.githubusercontent.com/WFCD/warframe-items/master/data/json/Warframes.json",
@@ -121,7 +162,7 @@ async fn prepare_views(
         let (items, shortcuts, names) = tokio::join!(
             db.search_library(nexus_database::library::LibraryShelf::All, "", "", 0),
             db.library_shortcuts(),
-            db.display_names(),
+            db.display_labels(),
         );
         let _ = events.send(Event::Results {
             generation: 0,
@@ -277,8 +318,22 @@ pub(crate) async fn run(
         }));
         return;
     }
+    let cached_catalog = db
+        .stats()
+        .await
+        .ok()
+        .filter(|s| recent_catalog(s, live::now()))
+        .and_then(|s| s.last_sync);
+    let cached_manifest = match db.cached::<Value>("market-manifest").await {
+        Ok(Some(s)) if recent_time(s.fetched_at, live::now()) => db
+            .market_search("", 0)
+            .await
+            .ok()
+            .filter(|items| !items.is_empty())
+            .map(|_| s.fetched_at),
+        _ => None,
+    };
     let catalog = async {
-        let _catalog_guard = _guard;
         let stats = synchronize_progress(
             &db,
             &http,
@@ -297,18 +352,34 @@ pub(crate) async fn run(
         Ok(())
     };
     let results = tokio::join!(
-        bounded(
-            "Каталог и переводы",
-            Duration::from_secs(if online_hint { 75 } else { 35 }),
-            catalog,
-            &events
-        ),
-        bounded(
-            "Каталог Market",
-            Duration::from_secs(25),
-            refresh_live(&live, live::LiveCommand::Manifest { force: true }, &events),
-            &events
-        ),
+        async {
+            match cached_catalog {
+                Some(at) => cached_step(&events, "Каталог и переводы", at),
+                None => {
+                    bounded(
+                        "Каталог и переводы",
+                        Duration::from_secs(if online_hint { 75 } else { 35 }),
+                        catalog,
+                        &events,
+                    )
+                    .await
+                }
+            }
+        },
+        async {
+            match cached_manifest {
+                Some(at) => cached_step(&events, "Каталог Market", at),
+                None => {
+                    bounded(
+                        "Каталог Market",
+                        Duration::from_secs(25),
+                        refresh_live(&live, live::LiveCommand::Manifest { force: true }, &events),
+                        &events,
+                    )
+                    .await
+                }
+            }
+        },
         bounded(
             "Состояние мира",
             Duration::from_secs(45),
@@ -322,12 +393,22 @@ pub(crate) async fn run(
             ),
             &events
         ),
-        bounded(
-            "Таблицы добычи",
-            Duration::from_secs(45),
-            acquisition.refresh(),
-            &events
-        ),
+        async {
+            if let Some(at) = acquisition.reuse_recent(QUICK_RELAUNCH_TTL).await {
+                (cached_step(&events, "Таблицы добычи", at), true)
+            } else {
+                (
+                    bounded(
+                        "Таблицы добычи",
+                        Duration::from_secs(45),
+                        acquisition.refresh(),
+                        &events,
+                    )
+                    .await,
+                    false,
+                )
+            }
+        },
         bounded(
             "Билды сообщества",
             Duration::from_secs(20),
@@ -335,7 +416,7 @@ pub(crate) async fn run(
             &events
         )
     );
-    let source_failures = [results.0, results.1, results.2, results.3, results.4]
+    let source_failures = [results.0, results.1, results.2, results.3.0, results.4]
         .into_iter()
         .filter(|ok| !*ok)
         .count();
@@ -343,10 +424,16 @@ pub(crate) async fn run(
         let _ = events.send(Event::Error {
             operation: "sync",
             generation: None,
-            message: "Каталог не обновился. Доступны данные прошлого обновления.".into(),
+            message: "Каталог не обновился при запуске.".into(),
         });
     }
-    let offline = !online_hint && source_failures == 5;
+    // A cached result does not prove the network was reachable.
+    let network_success = (cached_catalog.is_none() && results.0)
+        || (cached_manifest.is_none() && results.1)
+        || results.2
+        || (!results.3.1 && results.3.0)
+        || results.4;
+    let offline = !online_hint && !network_success;
     let _ = events.send(Event::Startup(StartupEvent::PreparingViews { offline }));
     let views = bounded(
         "Разделы приложения",
@@ -364,6 +451,25 @@ pub(crate) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn warm_catalog_requires_complete_recent_category_coverage() {
+        let mut stats = nexus_domain::catalog::CatalogStats {
+            count: crate::CATEGORIES.len() as i64,
+            last_sync: Some(1000),
+            categories: crate::CATEGORIES
+                .iter()
+                .map(|name| (name.to_string(), 1))
+                .collect(),
+        };
+        assert!(recent_catalog(&stats, 1000 + QUICK_RELAUNCH_TTL - 1));
+        assert!(!recent_catalog(&stats, 1000 + QUICK_RELAUNCH_TTL));
+        assert!(!recent_catalog(&stats, 999));
+        stats.categories.pop();
+        stats.count -= 1;
+        assert!(!recent_catalog(&stats, 1001));
+        stats.last_sync = None;
+        assert!(!recent_catalog(&stats, 1001));
+    }
     #[tokio::test]
     async fn live_snapshot_forwarded_before_slow_optional_work_finishes() {
         let (sender, receiver) = mpsc::channel();

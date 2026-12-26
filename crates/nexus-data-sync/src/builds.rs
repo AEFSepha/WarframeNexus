@@ -29,6 +29,11 @@ pub enum BuildCommand {
     },
 }
 pub enum BuildEvent {
+    CatalogComplete {
+        generation: u64,
+        slug: String,
+        item: Option<Box<CatalogItem>>,
+    },
     Asset {
         generation: u64,
         slug: String,
@@ -308,8 +313,12 @@ impl Service {
             if let (Some((generation, slug, ids)), Some(_directory)) =
                 (artwork, &self.image_directory)
             {
-                for id in ids {
+                let mut equipment = None;
+                for (index, id) in ids.into_iter().enumerate() {
                     if let Ok(item) = self.db.item(&id).await {
+                        if index == 0 {
+                            equipment = Some(Box::new(item.clone()));
+                        }
                         // Publish mod identity and localized metadata immediately.
                         // Actual artwork follows the visible-item queue, not a blocking
                         // per-build network loop.
@@ -334,6 +343,11 @@ impl Service {
                         }
                     }
                 }
+                let _ = events.send(Event::Builds(BuildEvent::CatalogComplete {
+                    generation,
+                    slug,
+                    item: equipment,
+                }));
             }
             Ok::<_, anyhow::Error>(())
         }

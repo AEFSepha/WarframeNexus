@@ -298,6 +298,12 @@ impl Nexus {
                 ("overshields", "Сверхщиты"),
                 ("invisible", "Невидимость"),
                 ("wallLatch", "Зацеп за стену"),
+                ("airborne", "В воздухе"),
+                ("crouching", "Приседание"),
+                ("sliding", "Скольжение"),
+                ("aimGliding", "Планирование"),
+                ("bleedout", "Кровотечение"),
+                ("targetLifted", "Цель поднята"),
             ] {
                 toggles = toggles.child(
                     button(t, c["scenario"][key] == true)

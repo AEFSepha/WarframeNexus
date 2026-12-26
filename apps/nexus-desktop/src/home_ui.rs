@@ -4,7 +4,7 @@ use crate::Nexus;
 use crate::design_ui::{button, panel, primary};
 use crate::i18n::{child as tr, choose};
 use crate::live_ui::{
-    age, countdown, world_game_node, world_nightwave_text, world_node, world_word,
+    age, countdown, world_game_node, world_nightwave_text, world_node, world_source, world_word,
 };
 use gpui::{Context, Div, div, img, prelude::*, px, rgb, rgba};
 use nexus_data_sync::live::{now, world_cycles};
@@ -31,13 +31,16 @@ struct WorldEvent {
 
 /// The World source timestamp is separate from the local fetch time. A recently fetched
 /// but stale upstream response is still a saved snapshot, not verified live information.
-fn stale_world(snapshot: &Snapshot<Value>, current: i64) -> bool {
+pub(crate) fn stale_world(snapshot: &Snapshot<Value>, current: i64) -> bool {
     snapshot.stale(current, 660)
         || snapshot.data["timestamp"]
             .as_str()
             .and_then(timestamp)
             .is_none_or(|server| {
                 server > snapshot.fetched_at.saturating_add(60)
+                    || server > current.saturating_add(60)
+                    || snapshot.fetched_at > current.saturating_add(60)
+                    || current.saturating_sub(server) > 660
                     || snapshot.fetched_at.saturating_sub(server) > 180
             })
 }
@@ -85,7 +88,7 @@ fn world_events(data: &Value, current: i64) -> Vec<WorldEvent> {
                 at,
                 timer_label: end,
                 tab: 0,
-                source: "WarframeStat.us",
+                source: world_source(data),
             });
         }
     }
@@ -111,7 +114,7 @@ fn world_events(data: &Value, current: i64) -> Vec<WorldEvent> {
             at,
             timer_label: end,
             tab: 1,
-            source: "WarframeStat.us",
+            source: world_source(data),
         });
     }
     if let Some((alert, at)) = soonest_active(&data["alerts"], current) {
@@ -127,7 +130,7 @@ fn world_events(data: &Value, current: i64) -> Vec<WorldEvent> {
             at,
             timer_label: end,
             tab: 0,
-            source: "WarframeStat.us",
+            source: world_source(data),
         });
     }
     if let Some((task, at)) = soonest_active(&data["nightwave"]["activeChallenges"], current) {
@@ -137,7 +140,7 @@ fn world_events(data: &Value, current: i64) -> Vec<WorldEvent> {
             at,
             timer_label: end,
             tab: 3,
-            source: "WarframeStat.us",
+            source: world_source(data),
         });
     }
     let trader = &data["voidTrader"];
@@ -148,7 +151,7 @@ fn world_events(data: &Value, current: i64) -> Vec<WorldEvent> {
             at,
             timer_label: choose("До отлёта", "Departs in"),
             tab: 0,
-            source: "WarframeStat.us",
+            source: world_source(data),
         });
     } else if let Some(at) = trader["activation"]
         .as_str()
@@ -166,7 +169,7 @@ fn world_events(data: &Value, current: i64) -> Vec<WorldEvent> {
             at,
             timer_label: choose("До прибытия", "Arrives in"),
             tab: 0,
-            source: "WarframeStat.us",
+            source: world_source(data),
         });
     }
     events
@@ -264,6 +267,10 @@ fn ready_first(jobs: &[Job], current: i64) -> Vec<&Job> {
     active
 }
 
+fn preview_limit(compact: bool, maximum: usize) -> usize {
+    if compact { 1 } else { maximum }
+}
+
 fn preview_columns(compact: bool, active: usize) -> u16 {
     if compact {
         1
@@ -324,7 +331,7 @@ impl Nexus {
     pub(crate) fn home_view(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
         let current = now();
-        let root = div().w_full().flex().flex_col().gap_3();
+        let root = div().w_full().flex().flex_col().gap_2();
         let header = div()
             .flex()
             .flex_wrap()
@@ -338,7 +345,11 @@ impl Nexus {
                     .gap_3()
                     .items_center()
                     .min_w_0()
-                    .child(img(self.icon.clone()).size(px(44.)).flex_shrink_0())
+                    .child(
+                        img(self.icon.clone())
+                            .size(px(if self.compact { 32. } else { 44. }))
+                            .flex_shrink_0(),
+                    )
                     .child(
                         div()
                             .flex()
@@ -346,14 +357,16 @@ impl Nexus {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(24.))
-                                    .line_height(px(32.))
+                                    .text_size(px(if self.compact { 20. } else { 24. }))
+                                    .line_height(px(if self.compact { 24. } else { 32. }))
                                     .child(choose("Мой Nexus", "My Nexus")),
                             )
-                            .child(muted(
-                                t,
-                                choose("Арсенал, планы и события", "Arsenal, plans and events"),
-                            )),
+                            .when(!self.compact, |el| {
+                                el.child(muted(
+                                    t,
+                                    choose("Арсенал, планы и события", "Arsenal, plans and events"),
+                                ))
+                            }),
                     ),
             )
             .child(
@@ -371,7 +384,11 @@ impl Nexus {
                     .child(
                         button(t, false)
                             .id("home-sync")
-                            .child(choose("Обновить каталог", "Refresh catalogue"))
+                            .child(if self.compact {
+                                choose("Обновить", "Refresh")
+                            } else {
+                                choose("Обновить каталог", "Refresh catalogue")
+                            })
                             .when(self.core.syncing, |el| el.opacity(0.55))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if !this.core.syncing {
@@ -413,7 +430,7 @@ impl Nexus {
                     .items_center()
                     .gap_2()
                     .min_w_0()
-                    .child(crate::library_ui::library_icon(crate::ICONS[index]))
+                    .child(crate::shell_ui::nav_icon(index, t.foreground, 18.))
                     .child(div().min_w_0().child(label))
                     .on_click(cx.listener(move |this, _, _, cx| this.navigate(index, cx))),
             );
@@ -430,33 +447,71 @@ impl Nexus {
                     crate::i18n::text(&self.core.status)
                 ),
             ))
-            .when_some(self.core.error.as_ref(), |el, error| {
-                el.child(
+            .when_some(
+                self.core
+                    .error
+                    .as_ref()
+                    .filter(|_| self.core.stats.count == 0),
+                |el, error| {
+                    el.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(t.accent))
+                            .child(tr(error.clone())),
+                    )
+                },
+            );
+        let source_issues: Vec<_> = self
+            .startup
+            .source_issues()
+            .filter(|(label, _)| *label != "Разделы приложения")
+            .collect();
+        root.child(header)
+            .when(self.startup.finished && !source_issues.is_empty(), |el| {
+                use crate::startup_ui::{
+                    BUILDS_SOURCE, CATALOG_SOURCE, DROPS_SOURCE, MARKET_SOURCE, SourceHealth,
+                    WORLD_SOURCE,
+                };
+                let mut status = panel(t).p_3().gap_1().child(
                     div()
                         .text_sm()
                         .text_color(rgb(t.accent))
-                        .child(tr(error.clone())),
-                )
-            });
-        root.child(header)
-            .when(self.startup.finished && (self.startup.failures > 0 || self.startup.online == Some(false)), |el| {
-                let failed = self.startup.sources.iter().filter(|(_, ok)| !ok)
-                    .map(|(label, _)| match *label {
-                        "Каталог и переводы" => choose("Каталог", "Catalogue"),
-                        "Каталог Market" => choose("Market", "Market"),
-                        "Состояние мира" => choose("Мир", "World"),
-                        "Таблицы добычи" => choose("Добыча", "Drops"),
-                        "Билды сообщества" => choose("Билды", "Builds"),
-                        _ => choose("Разделы", "Sections"),
-                    }).collect::<Vec<_>>().join(" · ");
-                el.child(panel(t).p_3().gap_1()
-                    .child(div().text_sm().text_color(rgb(t.accent)).child(if self.startup.online == Some(false) {
-                        choose("Источники недоступны · сохранённые данные", "Sources unreachable · saved data")
-                    } else {
-                        choose("Часть источников не обновилась", "Some sources could not refresh")
-                    }))
-                    .when(!failed.is_empty(), |row| row.child(muted(t, failed)))
-                    .child(muted(t, choose("Показаны только полученные либо ранее сохранённые данные. Мир обновляется автоматически.", "Showing received or previously saved data only. World refreshes automatically."))))
+                        .child(choose("Состояние данных", "Data status")),
+                );
+                for (source, health) in source_issues {
+                    let (label, cache) = match source {
+                        CATALOG_SOURCE => (
+                            choose("Каталог", "Catalogue"),
+                            Some(self.core.stats.count > 0),
+                        ),
+                        MARKET_SOURCE => ("Market", Some(self.live.manifest_time.is_some())),
+                        WORLD_SOURCE => (
+                            choose("Мир", "World"),
+                            Some(self.live.world.is_some() || self.live.world_cycles.is_some()),
+                        ),
+                        DROPS_SOURCE => (choose("Добыча", "Drops"), None),
+                        BUILDS_SOURCE => (
+                            choose("Билды", "Builds"),
+                            Some(self.builds.snapshot.is_some()),
+                        ),
+                        _ => (choose("Разделы", "Sections"), None),
+                    };
+                    let issue = match health {
+                        SourceHealth::Failed => choose("не обновилось", "refresh failed"),
+                        SourceHealth::Unchecked => choose("не проверено", "not checked"),
+                        SourceHealth::Available => continue,
+                    };
+                    let saved = match cache {
+                        Some(true) => choose("сохранённые данные доступны", "saved data available"),
+                        Some(false) => choose("снимка пока нет", "no snapshot yet"),
+                        None => choose(
+                            "проверить данные можно в карточке предмета",
+                            "check item details for available data",
+                        ),
+                    };
+                    status = status.child(muted(t, format!("{label}: {issue} · {saved}")));
+                }
+                el.child(status)
             })
             .child(foundry)
             .child(middle)
@@ -473,8 +528,8 @@ impl Nexus {
             .and_then(|v| v.profile.foundry.as_ref())
             .map_or(0, |jobs| jobs.iter().filter(|j| j.ready(current)).count());
         let mut result = panel(t)
-            .p_4()
-            .gap_2()
+            .p(if self.compact { px(8.) } else { px(16.) })
+            .gap_1()
             .when(ready > 0, |el| {
                 el.border_color(rgba((t.accent << 8) | 0x70))
             })
@@ -487,15 +542,22 @@ impl Nexus {
                     .gap_2()
                     .child(title(t, choose("Кузница", "Foundry")))
                     .child(
-                        link(t, choose("Открыть", "Open"))
-                            .id("home-foundry")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if ready > 0 {
-                                    this.open_ready_foundry(cx);
-                                } else {
-                                    this.open_foundry(cx);
-                                }
-                            })),
+                        link(
+                            t,
+                            if self.compact && ready > 0 {
+                                choose("Готовые", "Ready")
+                            } else {
+                                choose("Открыть", "Open")
+                            },
+                        )
+                        .id("home-foundry")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if ready > 0 {
+                                this.open_ready_foundry(cx);
+                            } else {
+                                this.open_foundry(cx);
+                            }
+                        })),
                     ),
             );
         let Some(view) = &self.profile.view else {
@@ -527,30 +589,36 @@ impl Nexus {
                 },
             ));
         }
-        result = result.child(muted(
-            t,
-            format!(
-                "{}: {ready} · {}: {} · {}: {planned}",
-                choose("Готово по таймеру", "Timers elapsed"),
-                choose("В работе", "In progress"),
-                active.len().saturating_sub(ready),
-                choose("В плане", "Planned")
-            ),
-        ));
+        result = result.when(!self.compact, |el| {
+            el.child(muted(
+                t,
+                format!(
+                    "{}: {ready} · {}: {} · {}: {planned}",
+                    choose("Готово по таймеру", "Timers elapsed"),
+                    choose("В работе", "In progress"),
+                    active.len().saturating_sub(ready),
+                    choose("В плане", "Planned")
+                ),
+            ))
+        });
         let mut list = div()
             .grid()
             .grid_cols(preview_columns(self.compact, active.len()))
             .gap_3();
-        for job in active.iter().take(MAX_PREVIEW_ROWS) {
+        let limit = preview_limit(self.compact, MAX_PREVIEW_ROWS);
+        for job in active.iter().take(limit) {
             let job_ready = job.ready(current);
             list = list.child(
                 row(t)
-                    .items_start()
+                    .when(self.compact, |el| el.py_1())
+                    .items_center()
+                    .child(self.item_image(&job.item_id, if self.compact { 32. } else { 40. }))
                     .child(summary(
                         t,
                         format!(
                             "{} ×{}",
-                            crate::i18n::text(
+                            crate::i18n::item_label(
+                                &job.item_id,
                                 view.profile
                                     .identities
                                     .iter()
@@ -579,23 +647,25 @@ impl Nexus {
             );
         }
         result = result.child(list);
-        if active.len() > MAX_PREVIEW_ROWS {
+        if active.len() > limit {
             result = result.child(muted(
                 t,
                 format!(
                     "{}: {}",
                     choose("Ещё в очереди", "More in queue"),
-                    active.len() - MAX_PREVIEW_ROWS
+                    active.len() - limit
                 ),
             ));
         }
-        result.child(muted(
-            t,
-            choose(
-                "Локальные таймеры, без автоматического получения предметов из игры.",
-                "Local timers; items are not claimed from the game.",
-            ),
-        ))
+        result.when(!self.compact, |el| {
+            el.child(muted(
+                t,
+                choose(
+                    "Локальные таймеры, без автоматического получения предметов из игры.",
+                    "Local timers; items are not claimed from the game.",
+                ),
+            ))
+        })
     }
 
     pub(crate) fn overlay_world_lines(&self, current: i64) -> (String, Vec<(String, String)>) {
@@ -617,7 +687,8 @@ impl Nexus {
         let summary = primary
             .map(|s| {
                 format!(
-                    "WarframeStat.us · {} · {}",
+                    "{} · {} · {}",
+                    world_source(&s.data),
                     crate::i18n::text(&age(s.fetched_at)),
                     if stale {
                         choose("Сохранённые данные", "Saved data")
@@ -641,23 +712,26 @@ impl Nexus {
     }
     fn home_world(&self, current: i64, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let mut result = panel(t).p_4().gap_2().min_w_0().child(
-            div()
-                .flex()
-                .flex_wrap()
-                .justify_between()
-                .items_center()
-                .gap_2()
-                .child(title(t, choose("Ближайшие события", "Upcoming events")))
+        let mut result =
+            panel(t)
+                .p(if self.compact { px(8.) } else { px(16.) })
+                .gap_1()
+                .min_w_0()
                 .child(
-                    link(t, choose("Мир", "World"))
-                        .id("home-world")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.world_tab = 0;
-                            this.navigate(3, cx);
-                        })),
-                ),
-        );
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .justify_between()
+                        .items_center()
+                        .gap_2()
+                        .child(title(t, choose("Ближайшие события", "Upcoming events")))
+                        .child(link(t, choose("Мир", "World")).id("home-world").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.navigate(3, cx);
+                                this.world_tab = 0;
+                            }),
+                        )),
+                );
         let primary = self.live.world.as_ref();
         let stale = primary.is_some_and(|s| stale_world(s, current))
             || self.live.world_error.is_some()
@@ -680,7 +754,8 @@ impl Nexus {
                     .line_height(px(18.))
                     .text_color(rgb(if stale { t.accent } else { t.muted }))
                     .child(format!(
-                        "WarframeStat.us · {} · {}",
+                        "{} · {} · {}",
+                        world_source(&s.data),
                         crate::i18n::text(&age(s.fetched_at)),
                         if stale {
                             choose(
@@ -729,10 +804,15 @@ impl Nexus {
                 ),
             ));
         }
-        for (index, event) in events.into_iter().take(MAX_EVENTS).enumerate() {
+        for (index, event) in events
+            .into_iter()
+            .take(preview_limit(self.compact, MAX_EVENTS))
+            .enumerate()
+        {
             let tab = event.tab;
             result = result.child(
                 row(t)
+                    .when(self.compact, |el| el.py_1())
                     .id(("home-event", index))
                     .rounded(px(6.))
                     .cursor_pointer()
@@ -755,12 +835,12 @@ impl Nexus {
                             .child(muted(t, event.source)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        this.navigate(3, cx);
                         this.world_tab = tab;
                         if tab == 1 {
                             this.world_tier = 0;
                             this.world_mode = 0;
                         }
-                        this.navigate(3, cx);
                         this.section_scroll[3].set_offset(gpui::point(px(0.), px(0.)));
                     })),
             );
@@ -770,20 +850,24 @@ impl Nexus {
 
     fn home_goals(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let mut result = panel(t).p_4().gap_2().min_w_0().child(
-            div()
-                .flex()
-                .flex_wrap()
-                .justify_between()
-                .items_center()
-                .gap_2()
-                .child(title(t, choose("Активные цели", "Active goals")))
-                .child(
-                    link(t, choose("Планировщик", "Planner"))
-                        .id("home-planner")
-                        .on_click(cx.listener(|this, _, _, cx| this.navigate(6, cx))),
-                ),
-        );
+        let mut result = panel(t)
+            .p(if self.compact { px(8.) } else { px(16.) })
+            .gap_1()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(title(t, choose("Активные цели", "Active goals")))
+                    .child(
+                        link(t, choose("Планировщик", "Planner"))
+                            .id("home-planner")
+                            .on_click(cx.listener(|this, _, _, cx| this.navigate(6, cx))),
+                    ),
+            );
         let Some(view) = &self.profile.view else {
             return result.child(muted(
                 t,
@@ -803,7 +887,8 @@ impl Nexus {
                 ),
             ));
         }
-        for (index, goal) in goals.iter().take(MAX_PREVIEW_ROWS).enumerate() {
+        let limit = preview_limit(self.compact, MAX_PREVIEW_ROWS);
+        for goal in goals.iter().take(limit) {
             let name = view
                 .profile
                 .identities
@@ -834,30 +919,34 @@ impl Nexus {
             let id = goal.id;
             result = result.child(
                 row(t)
-                    .id(("home-goal", index))
+                    .when(self.compact, |el| el.py_1())
+                    .id(gpui::SharedString::from(format!("home-goal-{id}")))
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(move |el| el.bg(rgba((t.foreground << 8) | 0x08)))
+                    .child(self.item_image(&goal.item_id, if self.compact { 32. } else { 40. }))
                     .child(summary(
                         t,
-                        format!("{} ×{}", crate::i18n::text(name), goal.quantity),
+                        format!(
+                            "{} ×{}",
+                            crate::i18n::item_label(&goal.item_id, name),
+                            goal.quantity
+                        ),
                         description,
                     ))
                     .child(div().text_color(rgb(t.muted)).child("→"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.profile.planner_goal = Some(id);
-                        this.navigate(6, cx);
-                        this.section_scroll[6].set_offset(gpui::point(px(0.), px(0.)));
+                        this.open_planner_goal(id, cx);
                     })),
             );
         }
-        if goals.len() > MAX_PREVIEW_ROWS {
+        if goals.len() > limit {
             result = result.child(muted(
                 t,
                 format!(
                     "{}: {}",
                     choose("Ещё целей", "More goals"),
-                    goals.len() - MAX_PREVIEW_ROWS
+                    goals.len() - limit
                 ),
             ));
         }
@@ -866,20 +955,24 @@ impl Nexus {
 
     fn home_saved_builds(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let mut result = panel(t).p_4().gap_2().min_w_0().child(
-            div()
-                .flex()
-                .flex_wrap()
-                .justify_between()
-                .items_center()
-                .gap_2()
-                .child(title(t, choose("Последние билды", "Recent builds")))
-                .child(
-                    link(t, choose("Конструктор", "Builder"))
-                        .id("home-editor")
-                        .on_click(cx.listener(|this, _, _, cx| this.navigate(8, cx))),
-                ),
-        );
+        let mut result = panel(t)
+            .p(if self.compact { px(8.) } else { px(16.) })
+            .gap_1()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap_2()
+                    .child(title(t, choose("Последние билды", "Recent builds")))
+                    .child(
+                        link(t, choose("Конструктор", "Builder"))
+                            .id("home-editor")
+                            .on_click(cx.listener(|this, _, _, cx| this.navigate(8, cx))),
+                    ),
+            );
         if !self.editor.saved_loaded && self.editor.saved.is_empty() {
             return result.child(muted(
                 t,
@@ -899,10 +992,17 @@ impl Nexus {
             ));
         }
         // Storage orders by updated_at DESC; EditorEvent::Saved also moves the saved draft to the front.
-        for (index, draft) in self.editor.saved.iter().take(MAX_PREVIEW_ROWS).enumerate() {
+        for (index, draft) in self
+            .editor
+            .saved
+            .iter()
+            .take(preview_limit(self.compact, MAX_PREVIEW_ROWS))
+            .enumerate()
+        {
             let draft = draft.clone();
             result = result.child(
                 row(t)
+                    .when(self.compact, |el| el.py_1())
                     .id(("home-build", index))
                     .rounded(px(6.))
                     .cursor_pointer()
@@ -964,6 +1064,9 @@ mod tests {
             data: json!({"timestamp":"2026-01-01T10:09:00Z"}),
         };
         assert!(!stale_world(&source, now));
+        assert!(!stale_world(&source, now + 600));
+        assert!(stale_world(&source, now + 601));
+        assert!(stale_world(&source, now - 121));
         assert!(stale_world(&source, now + 660));
     }
     #[test]
@@ -972,6 +1075,8 @@ mod tests {
         let fallback = Snapshot {
             fetched_at: current,
             data: world_cycles::CycleSnapshot {
+                prime_rotation: None,
+                world_events: None,
                 source_at: current,
                 cycles: std::collections::BTreeMap::from([
                     (
@@ -1020,6 +1125,12 @@ mod tests {
             vec![1, 2]
         );
     }
+    #[test]
+    fn compact_preview_keeps_one_row_per_workflow() {
+        assert_eq!(preview_limit(true, MAX_EVENTS), 1);
+        assert_eq!(preview_limit(false, MAX_EVENTS), MAX_EVENTS);
+    }
+
     #[test]
     fn foundry_preview_uses_only_as_many_columns_as_jobs() {
         assert_eq!(preview_columns(false, 0), 1);

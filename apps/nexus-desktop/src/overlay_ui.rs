@@ -2,7 +2,7 @@
 //! foreground Warframe window; settings preview is explicit and independent.
 use crate::{
     Nexus,
-    design_ui::{button, panel, tab},
+    design_ui::{accessible_button, accessible_tab, button, panel},
     i18n::{child as tr, choose},
     search_input::{Changed, TextInput},
 };
@@ -515,7 +515,7 @@ impl Nexus {
         let owner = cx.weak_entity();
         let window_owner = owner.clone();
         let theme = THEMES[self.theme];
-        let perf = self.performance;
+        let perf = crate::settings_ui::opaque_window(self.performance);
         let initial = Module::ALL
             .into_iter()
             .find(|module| self.overlay.prefs.modules[module.index()])
@@ -645,8 +645,8 @@ impl Nexus {
         let t = THEMES[self.theme];
         let mut root=panel(t).gap_2().child(div().text_lg().child(choose("Игровой оверлей","Game overlay")))
             .child(div().text_sm().text_color(rgb(t.muted)).child(choose("По умолчанию выключен. Окно Nexus поверх игры, без внедрения, постоянного захвата экрана или управления игрой. Для оконного и безрамочного режима.","Off by default. Nexus window over the game; no injection, continuous capture or game input. For windowed and borderless modes.")))
-            .child(div().flex().flex_wrap().gap_2().child(button(t,self.overlay.prefs.enabled).id("overlay-toggle").child(if self.overlay.prefs.enabled{choose("Оверлей включён","Overlay enabled")}else{choose("Включить оверлей","Enable overlay")}).on_click(cx.listener(|this,_,_,cx|{this.overlay.prefs.enabled = !this.overlay.prefs.enabled;this.save_preferences();this.overlay_apply(cx);})))
-                .child(button(t,false).id("overlay-preview").child(choose("Предпросмотр","Preview")).on_click(cx.listener(|this,_,_,cx|this.overlay_open(None,cx)))));
+            .child(div().flex().flex_wrap().gap_2().child(accessible_button(t,self.overlay.prefs.enabled,"overlay-toggle",choose("Игровой оверлей","Game overlay")).child(if self.overlay.prefs.enabled{choose("Оверлей включён","Overlay enabled")}else{choose("Включить оверлей","Enable overlay")}).on_click(cx.listener(|this,_,_,cx|{this.overlay.prefs.enabled = !this.overlay.prefs.enabled;this.save_preferences();this.overlay_apply(cx);})))
+                .child(accessible_button(t,false,"overlay-preview",choose("Предпросмотр","Preview")).child(choose("Предпросмотр","Preview")).on_click(cx.listener(|this,_,_,cx|this.overlay_open(None,cx)))));
         if let Some(e) = &self.overlay.error {
             root = root.child(div().text_xs().text_color(rgb(t.accent)).child(e.clone()));
         }
@@ -664,21 +664,26 @@ impl Nexus {
         }
         let mut keys = div()
             .flex()
+            .flex_wrap()
             .gap_2()
             .items_center()
             .child(div().text_sm().child(choose("Горячая клавиша", "Hotkey")));
         for (i, key) in [OverlayKey::F7, OverlayKey::F8].into_iter().enumerate() {
             keys = keys.child(
-                button(t, self.overlay.prefs.hotkey == key)
-                    .id(("overlay-key", i))
-                    .child(key.label())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.overlay.prefs.hotkey != key {
-                            this.overlay.prefs.hotkey = key;
-                            this.save_preferences();
-                            this.overlay_apply(cx);
-                        }
-                    })),
+                accessible_button(
+                    t,
+                    self.overlay.prefs.hotkey == key,
+                    ("overlay-key", i),
+                    key.label(),
+                )
+                .child(key.label())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.overlay.prefs.hotkey != key {
+                        this.overlay.prefs.hotkey = key;
+                        this.save_preferences();
+                        this.overlay_apply(cx);
+                    }
+                })),
             );
         }
         root = root.child(keys).child(
@@ -691,8 +696,7 @@ impl Nexus {
             let i = module.index();
             let enabled = self.overlay.prefs.modules[i];
             modules = modules.child(
-                button(t, enabled)
-                    .id(("overlay-module", i))
+                accessible_button(t, enabled, ("overlay-module", i), module.label())
                     .child(format!(
                         "{} {}",
                         if enabled { "✓" } else { "○" },
@@ -705,7 +709,7 @@ impl Nexus {
                     })),
             );
         }
-        root.child(modules).child(div().flex().gap_2().items_center().child(div().text_sm().child(choose("Положение при открытии","Startup position"))).child(button(t,self.overlay.prefs.left).id("overlay-left").child(choose("Слева","Left")).on_click(cx.listener(|this,_,_,cx|{this.overlay.prefs.left=true;this.save_preferences();cx.notify();}))).child(button(t,!self.overlay.prefs.left).id("overlay-right").child(choose("Справа","Right")).on_click(cx.listener(|this,_,_,cx|{this.overlay.prefs.left=false;this.save_preferences();cx.notify();})))).child(div().text_xs().text_color(rgb(t.muted)).child(choose("Размер окна можно изменить. Горячая клавиша открывает оверлей только в Warframe. Поиск использует общие данные Nexus. При переключении в другое приложение игровое окно закрывается.","Resize the window as needed. Hotkey opens only in Warframe. Search uses shared Nexus data. Leaving the game closes the in-game overlay.")))
+        root.child(modules).child(div().flex().flex_wrap().gap_2().items_center().child(div().text_sm().child(choose("Положение при открытии","Startup position"))).child(accessible_button(t,self.overlay.prefs.left,"overlay-left",choose("Слева","Left")).child(choose("Слева","Left")).on_click(cx.listener(|this,_,_,cx|{this.overlay.prefs.left=true;this.save_preferences();cx.notify();}))).child(accessible_button(t,!self.overlay.prefs.left,"overlay-right",choose("Справа","Right")).child(choose("Справа","Right")).on_click(cx.listener(|this,_,_,cx|{this.overlay.prefs.left=false;this.save_preferences();cx.notify();})))).child(div().text_xs().text_color(rgb(t.muted)).child(choose("Размер окна можно изменить. Горячая клавиша открывает оверлей только в Warframe. Поиск использует общие данные Nexus. При переключении в другое приложение игровое окно закрывается.","Resize the window as needed. Hotkey opens only in Warframe. Search uses shared Nexus data. Leaving the game closes the in-game overlay.")))
     }
 }
 impl OverlayPopup {
@@ -729,7 +733,7 @@ impl gpui::Render for OverlayPopup {
         let prefs = owner.read(cx).overlay.prefs.clone();
         let theme = THEMES[owner.read(cx).theme];
         let font = owner.read(cx).preview_font_family();
-        let performance = owner.read(cx).performance;
+        let performance = crate::settings_ui::opaque_window(owner.read(cx).performance);
         if self.relic_input.read(cx).theme.name != theme.name {
             self.relic_input.update(cx, |i, cx| {
                 i.theme = theme;
@@ -747,11 +751,15 @@ impl gpui::Render for OverlayPopup {
         }
         let model = owner.read(cx).overlay_model(self.module);
         let t = theme;
-        let mut tabs = div().flex().flex_wrap().gap_1();
+        let mut tabs = div()
+            .id("overlay-tablist")
+            .role(gpui::Role::TabList)
+            .flex()
+            .flex_wrap()
+            .gap_1();
         for m in Module::ALL.into_iter().filter(|m| prefs.modules[m.index()]) {
             tabs = tabs.child(
-                tab(t, self.module == m)
-                    .id(("overlay-tab", m.index()))
+                accessible_tab(t, self.module == m, ("overlay-tab", m.index()), m.label())
                     .text_xs()
                     .child(m.label())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -839,9 +847,7 @@ impl gpui::Render for OverlayPopup {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.show_market_results = false;
                                 let _ = owner.update(cx, |n, cx| {
-                                    n.live.market_item = Some(item.clone());
-                                    n.live.orders = None;
-                                    n.refresh_orders(false, cx);
+                                    n.market_select(item.clone(), cx);
                                 });
                                 cx.notify();
                             })),

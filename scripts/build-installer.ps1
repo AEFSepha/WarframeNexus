@@ -27,7 +27,7 @@ if (Test-Path -LiteralPath "$projectRoot\.tools\cargo\bin\cargo.exe") {
 Push-Location -LiteralPath $projectRoot
 try {
     if (-not $SkipBuild) {
-        cargo build -p nexus-desktop --release --locked
+        cargo build -p nexus-desktop --release --locked --no-default-features
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-pc-windows-msvc > .local/package-metadata.json

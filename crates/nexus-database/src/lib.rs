@@ -13,6 +13,16 @@ use sqlx::{
 };
 use std::{path::Path, time::Duration};
 
+// Store product aliases are useful for reward IDs and saved references, but a
+// second public catalogue card is misleading when the exact underlying item
+// exists. Keep both database records; only exclude aliases from discovery.
+// A StoreItems-only product and an alias whose canonical row is inactive stay visible.
+macro_rules! public_catalog_item {
+    () => {
+        "(items.id NOT GLOB '/Lotus/StoreItems/*' OR NOT EXISTS (SELECT 1 FROM items canonical WHERE canonical.id='/Lotus/' || substr(items.id,19) AND canonical.active=1)) AND (items.id <> '/Lotus/Types/Recipes/Weapons/WeaponParts/SagekPrimeStockBlueprint' OR COALESCE(json_extract(items.data,'$._catalogAliasOf'),'') <> '/Lotus/Types/Recipes/Weapons/WeaponParts/SagekPrimeBarrelBlueprint' OR NOT EXISTS (SELECT 1 FROM items canonical WHERE canonical.id='/Lotus/Types/Recipes/Weapons/WeaponParts/SagekPrimeBarrelBlueprint' AND canonical.active=1))"
+    };
+}
+
 // Only these byte-for-byte known historical SQL encodings differed (CRLF/mixed
 // line endings). Their LF-normalized SQL is identical to the tracked migrations.
 // Do not accept arbitrary checksum mismatches or change the actual schema.
@@ -103,6 +113,18 @@ impl Database {
             .fetch_all(&self.pool).await?.into_iter()
             .map(|r| (r.get("name_ru"), r.get("name"))).collect())
     }
+    /// Exact active catalogue labels; unlike name matching, duplicate display names are
+    /// safe because callers retain the catalogue ID. No player/profile text is included.
+    pub async fn display_labels(&self) -> Result<Vec<(String, String, String)>> {
+        Ok(
+            sqlx::query("SELECT id, name_ru, name FROM items WHERE active=1")
+                .fetch_all(&self.pool)
+                .await?
+                .into_iter()
+                .map(|r| (r.get("id"), r.get("name_ru"), r.get("name")))
+                .collect(),
+        )
+    }
     pub async fn backup_for_update(&self, destination: &Path) -> Result<()> {
         ensure!(!destination.exists(), "Update backup already exists");
         std::fs::create_dir_all(destination.parent().context("Backup directory missing")?)?;
@@ -136,19 +158,62 @@ impl Database {
     }
 
     pub async fn stats(&self) -> Result<CatalogStats> {
-        let count = sqlx::query_scalar("SELECT count(*) FROM items WHERE active=1")
-            .fetch_one(&self.pool)
-            .await?;
+        let count = sqlx::query_scalar(concat!(
+            "SELECT count(*) FROM items WHERE active=1 AND ",
+            public_catalog_item!()
+        ))
+        .fetch_one(&self.pool)
+        .await?;
         let last_sync = sqlx::query_scalar("SELECT max(fetched_at) FROM sync_history")
             .fetch_one(&self.pool)
             .await?;
-        let categories = sqlx::query("SELECT category,count(*) AS n FROM items WHERE active=1 GROUP BY category ORDER BY category")
-            .fetch_all(&self.pool).await?.into_iter().map(|r| (r.get("category"),r.get("n"))).collect();
+        let categories = sqlx::query(concat!(
+            "SELECT category,count(*) AS n FROM items WHERE active=1 AND ",
+            public_catalog_item!(),
+            " GROUP BY category ORDER BY category"
+        ))
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .map(|r| (r.get("category"), r.get("n")))
+        .collect();
         Ok(CatalogStats {
             count,
             last_sync,
             categories,
         })
+    }
+
+    /// Read only active public catalogue records for bundled data enrichment.
+    pub async fn active_catalog_for_enrichment(&self) -> Result<Vec<CatalogItem>> {
+        sqlx::query("SELECT * FROM items WHERE active=1")
+            .fetch_all(&self.pool)
+            .await?
+            .into_iter()
+            .map(decode)
+            .collect()
+    }
+
+    /// Supplement existing catalogues without changing their source freshness or
+    /// deleting historical identities/profile references. Only exact IDs upsert.
+    pub async fn enrich_catalog_items(&self, items: &[CatalogItem]) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.pool.begin().await?;
+        for item in items {
+            ensure!(
+                !item.id.is_empty() && !item.name.is_empty(),
+                "Invalid supplement identity"
+            );
+            let search = catalogue_search_text(item);
+            sqlx::query("INSERT INTO items(id,name,name_ru,category,description,description_ru,data,search_text,active) VALUES(?,?,?,?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET name=excluded.name,name_ru=excluded.name_ru,category=excluded.category,description=excluded.description,description_ru=excluded.description_ru,data=excluded.data,search_text=excluded.search_text,active=1")
+                .bind(&item.id).bind(&item.name).bind(&item.name_ru).bind(&item.category)
+                .bind(&item.description).bind(&item.description_ru).bind(serde_json::to_string(&item.data)?).bind(search).execute(&mut *tx).await?;
+        }
+        live::rebuild_links(&mut tx).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     pub async fn replace_catalog(&self, items: &[CatalogItem], fetched_at: i64) -> Result<()> {
@@ -165,14 +230,7 @@ impl Database {
                 !item.id.is_empty() && !item.name.is_empty(),
                 "Invalid item identity"
             );
-            let search = normalize(&format!(
-                "{} {} {} {} {}",
-                item.name,
-                item.name_ru,
-                item.description,
-                item.description_ru,
-                aliases(&item.name_ru)
-            ));
+            let search = catalogue_search_text(item);
             sqlx::query("INSERT INTO items(id,name,name_ru,category,description,description_ru,data,search_text,active) VALUES(?,?,?,?,?,?,?,?,1) ON CONFLICT(id) DO UPDATE SET name=excluded.name,name_ru=excluded.name_ru,category=excluded.category,description=excluded.description,description_ru=excluded.description_ru,data=excluded.data,search_text=excluded.search_text,active=1")
                 .bind(&item.id).bind(&item.name).bind(&item.name_ru).bind(&item.category)
                 .bind(&item.description).bind(&item.description_ru).bind(serde_json::to_string(&item.data)?).bind(search)
@@ -201,6 +259,8 @@ impl Database {
     ) -> Result<Vec<CatalogItem>> {
         let normalized = normalize(query);
         let alias = aliases(query);
+        let exact_reward = category == "Relics"
+            && query.starts_with(nexus_domain::relic::EXACT_REWARD_QUERY_PREFIX);
         let make_fts = |s: &str| {
             s.split_whitespace()
                 .take(12)
@@ -233,8 +293,13 @@ impl Database {
                 " LIMIT 49 OFFSET ?"
             )
         } else {
-            "SELECT * FROM items WHERE active=1 AND (?='' OR category=?) ORDER BY name,id LIMIT 49 OFFSET ?"
+            concat!(
+                "SELECT * FROM items WHERE active=1 AND ",
+                public_catalog_item!(),
+                " AND (?='' OR category=?) ORDER BY name,id LIMIT 49 OFFSET ?"
+            )
         };
+        let mut reward_matches = std::collections::BTreeMap::new();
         let rows = if normalized.is_empty() {
             sqlx::query(empty_sql)
                 .bind(category)
@@ -250,29 +315,108 @@ impl Database {
             };
             if category == "Relics" {
                 const SEARCH_SQL: &str = concat!(
-                    "SELECT items.* FROM item_search JOIN items ON items.id=item_search.id WHERE item_search MATCH ? AND active=1 AND category='Relics' ORDER BY ",
+                    "SELECT items.* FROM items WHERE active=1 AND category='Relics' AND ((?=0 AND id IN (SELECT id FROM item_search WHERE item_search MATCH ?)) OR id IN (SELECT value FROM json_each(?))) ORDER BY ",
                     relic_order_sql!(),
                     " LIMIT 49 OFFSET ?"
                 );
+                reward_matches = self.relic_reward_matches(query).await?;
+                let ids = serde_json::to_string(&reward_matches.keys().collect::<Vec<_>>())?;
                 sqlx::query(SEARCH_SQL)
+                    .bind(i64::from(exact_reward))
                     .bind(fts)
+                    .bind(ids)
                     .bind(offset as i64)
                     .fetch_all(&self.pool)
                     .await?
             } else {
-                sqlx::query("SELECT items.* FROM item_search JOIN items ON items.id=item_search.id WHERE item_search MATCH ? AND active=1 AND (?='' OR category=?) ORDER BY CASE WHEN lower(name)=? OR lower(name_ru)=? THEN 0 ELSE 1 END,bm25(item_search),name,id LIMIT 49 OFFSET ?")
-                    .bind(fts).bind(category).bind(category).bind(&alias).bind(&normalized).bind(offset as i64).fetch_all(&self.pool).await?
+                // SQLite lower() is ASCII-only; FTS5's Unicode tokenizer is not.
+                // Gather only lightweight phrase candidates from the existing index,
+                // compare their complete labels using the same Rust Unicode normalizer
+                // as the index, and rank exact names before partial hits globally.
+                // Both queries share a read snapshot so concurrent catalogue refresh
+                // cannot invalidate the exact-ID priority set mid-search.
+                let mut tx = self.pool.begin().await?;
+                let phrase = |s: &str| {
+                    format!(
+                        "\"{}\"",
+                        s.split_whitespace().take(12).collect::<Vec<_>>().join(" ")
+                    )
+                };
+                let exact_phrase = if alias == normalized {
+                    phrase(&normalized)
+                } else {
+                    format!("{} OR {}", phrase(&normalized), phrase(&alias))
+                };
+                let candidates = sqlx::query(concat!(
+                    "SELECT items.id,items.name,items.name_ru,",
+                    "json_extract(items.data,'$._officialRecipeLabelEn') AS recipe_en,",
+                    "json_extract(items.data,'$._officialRecipeLabelRu') AS recipe_ru ",
+                    "FROM item_search JOIN items ON items.id=item_search.id WHERE item_search MATCH ? AND active=1 AND ",
+                    public_catalog_item!(), " AND (?='' OR category=?)"
+                ))
+                    .bind(exact_phrase)
+                    .bind(category)
+                    .bind(category)
+                    .fetch_all(&mut *tx)
+                    .await?;
+                let mut exact_ids = Vec::new();
+                let mut alias_ids = Vec::new();
+                for row in candidates {
+                    let labels = [
+                        Some(row.get::<String, _>("name")),
+                        Some(row.get::<String, _>("name_ru")),
+                        row.try_get::<Option<String>, _>("recipe_en")
+                            .unwrap_or_default(),
+                        row.try_get::<Option<String>, _>("recipe_ru")
+                            .unwrap_or_default(),
+                    ];
+                    if labels
+                        .iter()
+                        .flatten()
+                        .any(|label| normalize(label) == normalized)
+                    {
+                        exact_ids.push(row.get::<String, _>("id"));
+                    } else if labels.iter().flatten().any(|label| aliases(label) == alias) {
+                        alias_ids.push(row.get::<String, _>("id"));
+                    }
+                }
+                let rows = sqlx::query(concat!(
+                    "SELECT items.* FROM item_search JOIN items ON items.id=item_search.id WHERE item_search MATCH ? AND active=1 AND ",
+                    public_catalog_item!(), " AND (?='' OR category=?) ORDER BY ",
+                    "CASE WHEN items.id IN (SELECT value FROM json_each(?)) THEN 0 ",
+                    "WHEN items.id IN (SELECT value FROM json_each(?)) THEN 1 ELSE 2 END,",
+                    "bm25(item_search),name,id LIMIT 49 OFFSET ?"
+                ))
+                    .bind(fts)
+                    .bind(category)
+                    .bind(category)
+                    .bind(serde_json::to_string(&exact_ids)?)
+                    .bind(serde_json::to_string(&alias_ids)?)
+                    .bind(offset as i64)
+                    .fetch_all(&mut *tx)
+                    .await?;
+                tx.commit().await?;
+                rows
             }
         };
         let mut items: Vec<_> = rows.into_iter().map(decode).collect::<Result<_>>()?;
-        if items.is_empty() && !normalized.is_empty() && offset == 0 {
+        for item in &mut items {
+            if let Some(matches) = reward_matches.remove(&item.id) {
+                item.data["_relicSearchMatches"] = matches.into();
+            }
+        }
+        if items.is_empty() && !normalized.is_empty() && offset == 0 && !exact_reward {
             let candidates_sql = if category == "Relics" {
                 concat!(
                     "SELECT * FROM items WHERE active=1 AND (?='' OR category=?) ORDER BY ",
                     relic_order_sql!()
                 )
             } else {
-                "SELECT * FROM items WHERE active=1 AND (?='' OR category=?) ORDER BY name,id"
+                concat!(
+                    "SELECT * FROM items WHERE active=1 AND ",
+                    public_catalog_item!(),
+                    " AND (?='' OR category=?) ORDER BY name,id"
+                )
             };
             let candidates = sqlx::query(candidates_sql)
                 .bind(category)
@@ -302,6 +446,22 @@ impl Database {
     }
 }
 
+fn catalogue_search_text(item: &CatalogItem) -> String {
+    let recipe_en = nexus_domain::catalog::official_recipe_label(item, true).unwrap_or_default();
+    let recipe_ru = nexus_domain::catalog::official_recipe_label(item, false).unwrap_or_default();
+    normalize(&format!(
+        "{} {} {} {} {} {} {} {}",
+        item.name,
+        item.name_ru,
+        item.description,
+        item.description_ru,
+        aliases(&item.name_ru),
+        recipe_en,
+        recipe_ru,
+        aliases(recipe_ru)
+    ))
+}
+
 fn decode(row: sqlx::sqlite::SqliteRow) -> Result<CatalogItem> {
     Ok(CatalogItem {
         id: row.try_get("id")?,
@@ -317,6 +477,132 @@ fn decode(row: sqlx::sqlite::SqliteRow) -> Result<CatalogItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn exact_store_aliases_are_hidden_in_discovery_but_saved_ids_survive() -> Result<()> {
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let ids = [
+            "/Lotus/Types/Foo",
+            "/Lotus/StoreItems/Types/Foo",
+            "/Lotus/StoreItems/Types/Unique",
+        ];
+        let entries: Vec<_> = ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| CatalogItem {
+                id: (*id).into(),
+                name: if index == 2 { "Unique" } else { "Forma" }.into(),
+                name_ru: String::new(),
+                category: "Misc".into(),
+                description: String::new(),
+                description_ru: String::new(),
+                data: serde_json::json!({}),
+            })
+            .collect();
+        db.replace_catalog(&entries, 1).await?;
+        assert_eq!(db.stats().await?.count, 2);
+        assert_eq!(db.search("", "Misc", 0).await?.len(), 2);
+        for query in ["Forma", "Formx"] {
+            let found = db.search(query, "Misc", 0).await?;
+            assert_eq!(found.len(), 1, "{query}");
+            assert_eq!(found[0].id, ids[0]);
+        }
+        assert_eq!(db.search("Unique", "", 0).await?[0].id, ids[2]);
+        assert_eq!(db.item(ids[1]).await?.id, ids[1]);
+        db.set_library_favorite(ids[1], true).await?;
+        assert_eq!(
+            db.search_library(crate::library::LibraryShelf::Favorites, "", "", 0)
+                .await?[0]
+                .id,
+            ids[1]
+        );
+        db.replace_catalog(&entries[1..], 2).await?;
+        assert_eq!(db.search("Forma", "Misc", 0).await?[0].id, ids[1]);
+        let blueprint = CatalogItem {
+            id: "/Lotus/Recipe".into(),
+            name: "Blueprint".into(),
+            name_ru: "Чертёж".into(),
+            category: "Components".into(),
+            description: String::new(),
+            description_ru: String::new(),
+            data: serde_json::json!({"_recipeResultId":"/Lotus/Result","_officialRecipeLabelEn":"Nova Prime Blueprint","_officialRecipeLabelRu":"Нова Прайм (чертёж)"}),
+        };
+        db.enrich_catalog_items(std::slice::from_ref(&blueprint))
+            .await?;
+        for query in ["Nova Prime Blueprint", "Нова Прайм чертёж"] {
+            assert_eq!(db.search(query, "Components", 0).await?[0].id, blueprint.id);
+        }
+        assert_eq!(db.item(&blueprint.id).await?.name, "Blueprint");
+        Ok(())
+    }
+    #[tokio::test]
+    async fn unicode_exact_name_precedes_components_across_pages_and_library() -> Result<()> {
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let frame = CatalogItem {
+            id: "nova-prime".into(),
+            name: "Nova Prime".into(),
+            name_ru: "Нова Прайм".into(),
+            category: "Warframes".into(),
+            description: "A Warframe with control over antimatter.".into(),
+            description_ru: "Варфрейм. Управляет антиматерией.".into(),
+            data: serde_json::json!({}),
+        };
+        let mut entries = vec![frame.clone()];
+        for i in 0..60 {
+            entries.push(CatalogItem {
+                id: format!("component-{i:02}"),
+                name: format!("Nova Prime Part {i}"),
+                name_ru: format!("Нова Прайм — компонент {i}"),
+                category: "Components".into(),
+                description: "Nova Prime".into(),
+                description_ru: "Нова Прайм".into(),
+                data: serde_json::json!({}),
+            });
+        }
+        let mut sagek = frame.clone();
+        sagek.id = "sagek".into();
+        sagek.name = "Sagek Prime".into();
+        sagek.name_ru = "Сагек Прайм".into();
+        sagek.category = "Primary".into();
+        entries.push(sagek.clone());
+        let mut barrel = sagek.clone();
+        barrel.id = "sagek-barrel".into();
+        barrel.name = "Sagek Prime Barrel Blueprint".into();
+        barrel.name_ru = "Сагек Прайм — ствол (чертёж)".into();
+        barrel.category = "Components".into();
+        entries.push(barrel);
+        db.replace_catalog(&entries, 1).await?;
+        for query in ["Нова Прайм", "НОВА ПРАЙМ", "Нова-прайм", "Nova Prime"]
+        {
+            let first = db.search(query, "", 0).await?;
+            assert_eq!(first.len(), 49);
+            assert_eq!(first[0].id, frame.id, "{query}");
+            let second = db.search(query, "", 49).await?;
+            assert_eq!(second.len(), 12);
+            assert!(second.iter().all(|i| first.iter().all(|f| f.id != i.id)));
+            let library = db
+                .search_library(crate::library::LibraryShelf::All, query, "", 0)
+                .await?;
+            assert_eq!(library[0].id, frame.id);
+        }
+        for query in ["Сагек Прайм", "сагек-прайм", "Sagek Prime"] {
+            assert_eq!(db.search(query, "", 0).await?[0].id, sagek.id, "{query}");
+        }
+        let only_components = db.search("Нова Прайм", "Components", 0).await?;
+        assert!(only_components.iter().all(|i| i.category == "Components"));
+        Ok(())
+    }
     #[tokio::test]
     async fn localized_names_exclude_ambiguous_and_inactive_catalog_entries() -> Result<()> {
         let db = Database::init(
@@ -461,6 +747,76 @@ mod tests {
         assert_eq!(first[48].id, second[0].id);
         assert_eq!(second[0].name, "Axi A13 Intact");
         assert_eq!(db.search("", "Relics", 0).await?[0].name, "Lith A1 Intact");
+        Ok(())
+    }
+    #[tokio::test]
+    async fn relic_search_matches_reward_and_localized_parent_part_without_guessing() -> Result<()>
+    {
+        let db = Database::init(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .connect("sqlite::memory:")
+                .await?,
+        )
+        .await?;
+        let item =
+            |id: &str, name: &str, ru: &str, category: &str, data: serde_json::Value| CatalogItem {
+                id: id.into(),
+                name: name.into(),
+                name_ru: ru.into(),
+                category: category.into(),
+                description: String::new(),
+                description_ru: String::new(),
+                data,
+            };
+        let r = |id: &str, name: &str, reward_id: &str, reward_name: &str| {
+            item(
+                id,
+                name,
+                "",
+                "Relics",
+                serde_json::json!({"rewards":[{"item":{"uniqueName":reward_id,"name":reward_name},"chance":100}]}),
+            )
+        };
+        db.replace_catalog(&[
+            item("nova","Nova Prime","Нова Прайм","Warframes",serde_json::json!({})),
+            item("partComponent","Neuroptics","Нейрооптика","Components",serde_json::json!({"parentUniqueNames":["nova"],"drops":[{"type":"Nova Prime Neuroptics Blueprint"}]})),
+            item("otherComponent","Neuroptics","Нейрооптика","Components",serde_json::json!({"parentUniqueNames":["nova"],"drops":[{"type":"Different Reward"}]})),
+            r("lithBronze","Lith A2 Intact","partBlueprint","Nova Prime Neuroptics Blueprint"),
+            r("lithGold","Lith A2 Flawless","partBlueprint","Nova Prime Neuroptics Blueprint"),
+            r("falseBronze","Lith A5 Intact","otherBlueprint","Unrelated Neuroptics Blueprint"),
+        ], 1).await?;
+        for query in [
+            "Nova Prime",
+            "Нова Прайм",
+            "нова прайм нейрооптика",
+            "Nova Prime Neuroptics Blueprint",
+        ] {
+            let found = db.search(query, "Relics", 0).await?;
+            assert_eq!(found.len(), 2, "query: {query}");
+            assert_eq!(found[0].id, "lithBronze");
+            assert_eq!(found[1].id, "lithGold");
+            assert_eq!(
+                found[0].data["_relicSearchMatches"][0]["id"],
+                "partBlueprint"
+            );
+        }
+        assert_eq!(
+            db.search("Unrelated Neuroptics", "Relics", 0).await?[0].id,
+            "falseBronze"
+        );
+        assert_eq!(db.search("Lith A2", "Relics", 0).await?.len(), 2);
+        assert!(db.search("Nova Prime", "Relics", 2).await?.is_empty());
+        let exact = format!(
+            "{}partBlueprint",
+            nexus_domain::relic::EXACT_REWARD_QUERY_PREFIX
+        );
+        assert_eq!(db.search(&exact, "Relics", 0).await?.len(), 2);
+        let absent = format!(
+            "{}Nova Prime",
+            nexus_domain::relic::EXACT_REWARD_QUERY_PREFIX
+        );
+        assert!(db.search(&absent, "Relics", 0).await?.is_empty());
         Ok(())
     }
     #[tokio::test]

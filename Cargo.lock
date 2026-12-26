@@ -3033,7 +3033,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nexus-data-sync"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "httpdate",
@@ -3048,7 +3048,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-database"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "nexus-domain",
@@ -3060,7 +3060,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-desktop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -3077,6 +3077,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "time",
  "tokio",
  "unicode-segmentation",
  "windows 0.62.2",
@@ -3084,7 +3085,7 @@ dependencies = [
 
 [[package]]
 name = "nexus-domain"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3093,14 +3094,14 @@ dependencies = [
 
 [[package]]
 name = "nexus-glass"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gpui",
 ]
 
 [[package]]
 name = "nexus-installer"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "embed-resource",
  "windows 0.62.2",
@@ -3267,6 +3268,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "91df4bbde75afed763b708b7eee1e8e7651e02d97f6d5dd763e89367e957b23b"
 dependencies = [
  "hermit-abi",
+ "libc",
+]
+
+[[package]]
+name = "num_threads"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cabcc654086861f9e1bc5115258de62ef92c79b20f4615a1b0cc57c4e82027d4"
+dependencies = [
  "libc",
 ]
 
@@ -5309,7 +5319,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cdb87b95ec50ddfa440816d227a17b2ccbdda963a316a727fda0fc4334f7d134"
 dependencies = [
  "deranged",
+ "libc",
  "num-conv",
+ "num_threads",
  "powerfmt",
  "serde_core",
  "time-core",

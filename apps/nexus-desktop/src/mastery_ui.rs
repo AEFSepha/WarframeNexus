@@ -20,6 +20,7 @@ pub struct MasteryState {
     pub editing: Option<MasteryEntry>,
     pub gilded: bool,
     pub settings_open: bool,
+    pub(crate) categories_open: bool,
     selected: BTreeSet<String>,
     pending: Option<(bool, Vec<String>, i64)>,
 }
@@ -82,7 +83,10 @@ impl Nexus {
     }
     pub(crate) fn collection_mastery_summary(&self, cx: &mut Context<Self>) -> Div {
         let t = THEMES[self.theme];
-        let mut summary = panel(t).p_3().gap_2();
+        let mut summary = panel(t)
+            .p_3()
+            .gap_2()
+            .when(self.compact, |el| el.p_2().gap_1());
         let Some(view) = &self.profile.view else {
             return summary.child(tr("Загружаем локальный прогресс…"));
         };
@@ -121,15 +125,20 @@ impl Nexus {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .min_w(px(96.))
+                .min_w(px(if self.compact { 65. } else { 96. }))
                 .child(div().text_xs().text_color(rgb(t.muted)).child(heading))
-                .child(div().text_lg().child(tr(value)))
+                .child(
+                    div()
+                        .when(self.compact, |el| el.text_sm())
+                        .when(!self.compact, |el| el.text_lg())
+                        .child(tr(value)),
+                )
         };
         summary
             .child(
                 div()
                     .flex()
-                    .gap_4()
+                    .gap_2()
                     .flex_wrap()
                     .child(stat(
                         label("Пройденный ранг", "Passed rank"),
@@ -151,7 +160,12 @@ impl Nexus {
                             .gap_1()
                             .text_xs()
                             .child(label("Не в коллекции →", "Not in collection →"))
-                            .child(div().text_lg().child(format!("{missing} / {active}")))
+                            .child(
+                                div()
+                                    .when(self.compact, |el| el.text_sm())
+                                    .when(!self.compact, |el| el.text_lg())
+                                    .child(format!("{missing} / {active}")),
+                            )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.open_mastery(cx);
                                 this.mastery.filter = 5;
@@ -171,7 +185,12 @@ impl Nexus {
                             .gap_1()
                             .text_xs()
                             .child(label("Можно докачать →", "Can rank up →"))
-                            .child(div().text_lg().child(needs_rank.to_string()))
+                            .child(
+                                div()
+                                    .when(self.compact, |el| el.text_sm())
+                                    .when(!self.compact, |el| el.text_lg())
+                                    .child(needs_rank.to_string()),
+                            )
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.open_mastery(cx);
                                 this.mastery.filter = 1;
@@ -417,19 +436,49 @@ impl Nexus {
                             key.clone()
                         };
                         this.mastery.offset = 0;
+                        this.mastery.categories_open = false;
                         this.mastery.clear_selection();
                         cx.notify();
                     })),
             );
         }
         root = root
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(t.muted))
-                    .child(label("Прогресс по категориям", "Category progress")),
-            )
-            .child(categories)
+            .when(self.compact, |el| {
+                el.child(
+                    button(t, self.mastery.categories_open)
+                        .id("mastery-categories-toggle")
+                        .text_xs()
+                        .child(format!(
+                            "{}: {} {}",
+                            label("Категории", "Categories"),
+                            if self.mastery.category.is_empty() {
+                                label("Все", "All")
+                            } else {
+                                crate::i18n::text(category(&self.mastery.category))
+                            },
+                            if self.mastery.categories_open {
+                                "↑"
+                            } else {
+                                "↓"
+                            }
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.mastery.categories_open = !this.mastery.categories_open;
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(!self.compact, |el| {
+                el.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(t.muted))
+                        .child(label("Прогресс по категориям", "Category progress")),
+                )
+            })
+            .when(!self.compact || self.mastery.categories_open, |el| {
+                el.child(categories)
+            })
             .child(
                 div()
                     .border_1()
@@ -495,36 +544,67 @@ impl Nexus {
             })
             .collect::<Vec<_>>();
         let count = entries.len();
+        if count == 0 {
+            root = root.child(
+                panel(t)
+                    .p_3()
+                    .gap_1()
+                    .child(div().text_sm().child(if report.entries.is_empty() {
+                        label(
+                            "В каталоге пока нет данных мастерства",
+                            "No mastery catalogue data yet",
+                        )
+                    } else {
+                        label(
+                            "Нет предметов по выбранным фильтрам",
+                            "No gear matches the selected filters",
+                        )
+                    }))
+                    .child(div().text_xs().text_color(rgb(t.muted)).child(label(
+                        "Измени категорию, поиск или фильтр освоения.",
+                        "Change the category, search, or mastery filter.",
+                    ))),
+            );
+            return root;
+        }
         let offset = self.mastery.offset.min(count.saturating_sub(1) / 24 * 24);
-        root =
-            root.child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .child(button(t, false).id("mastery-prev").child(tr("←")).on_click(
-                        cx.listener(move |this, _, _, cx| {
+        root = root.child(
+            div()
+                .flex()
+                .gap_2()
+                .items_center()
+                .flex_wrap()
+                .child(
+                    button(t, false)
+                        .when(offset == 0, |el| el.opacity(0.45))
+                        .id("mastery-prev")
+                        .child(tr("←"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             this.mastery.offset = offset.saturating_sub(24);
                             this.mastery.clear_selection();
                             cx.notify();
-                        }),
-                    ))
-                    .child(tr(format!(
-                        "Страница {} / {} · найдено {}",
-                        offset / 24 + 1,
-                        count.div_ceil(24).max(1),
-                        count
-                    )))
-                    .child(button(t, false).id("mastery-next").child(tr("→")).on_click(
-                        cx.listener(move |this, _, _, cx| {
+                        })),
+                )
+                .child(tr(format!(
+                    "Страница {} / {} · найдено {}",
+                    offset / 24 + 1,
+                    count.div_ceil(24).max(1),
+                    count
+                )))
+                .child(
+                    button(t, false)
+                        .when(offset + 24 >= count, |el| el.opacity(0.45))
+                        .id("mastery-next")
+                        .child(tr("→"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
                             if offset + 24 < count {
                                 this.mastery.offset = offset + 24;
                                 this.mastery.clear_selection();
                                 cx.notify();
                             }
-                        }),
-                    )),
-            );
+                        })),
+                ),
+        );
         let current_page = entries
             .into_iter()
             .skip(offset)
@@ -606,8 +686,9 @@ impl Nexus {
                                 .on_click(cx.listener(|this,_,_,cx| { this.mastery.pending=None; cx.notify(); })))))
                 }));
         }
-        for (index, e) in current_page.into_iter().enumerate() {
+        for e in current_page {
             let item = e.item.identity.clone();
+            let key = item.id.clone();
             let owned = item.id.clone();
             let detail = item.id.clone();
             let entry = e.clone();
@@ -621,6 +702,7 @@ impl Nexus {
                             .items_center()
                             .justify_between()
                             .gap_2()
+                            .child(self.item_image(&key, if self.compact { 32. } else { 40. }))
                             .child(
                                 div().flex_1().min_w_0().text_sm().line_clamp(2).child(tr(
                                     crate::i18n::choose(&e.item.identity.name, &e.item.name_en)
@@ -632,7 +714,9 @@ impl Nexus {
                                 let selected = self.mastery.selected.contains(&id);
                                 r.child(
                                     button(t, selected)
-                                        .id(("mastery-select", index))
+                                        .id(gpui::SharedString::from(format!(
+                                            "mastery-select-{key}"
+                                        )))
                                         .text_xs()
                                         .child(if selected {
                                             label("Выбрано", "Selected")
@@ -685,7 +769,7 @@ impl Nexus {
                             .flex_wrap()
                             .child(
                                 button(t, false)
-                                    .id(("mastery-detail", index))
+                                    .id(gpui::SharedString::from(format!("mastery-detail-{key}")))
                                     .text_xs()
                                     .child(tr("Карточка →"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -694,7 +778,7 @@ impl Nexus {
                             )
                             .child(
                                 button(t, false)
-                                    .id(("mastery-owned", index))
+                                    .id(gpui::SharedString::from(format!("mastery-owned-{key}")))
                                     .text_xs()
                                     .child(tr("В коллекцию →"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -705,7 +789,7 @@ impl Nexus {
                             )
                             .child(
                                 button(t, false)
-                                    .id(("mastery-goal", index))
+                                    .id(gpui::SharedString::from(format!("mastery-goal-{key}")))
                                     .text_xs()
                                     .child(tr("В цели →"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -714,7 +798,7 @@ impl Nexus {
                             )
                             .child(
                                 button(t, false)
-                                    .id(("mastery-record", index))
+                                    .id(gpui::SharedString::from(format!("mastery-record-{key}")))
                                     .text_xs()
                                     .child(tr("История XP"))
                                     .on_click(cx.listener(move |this, _, _, cx| {

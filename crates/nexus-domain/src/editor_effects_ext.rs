@@ -41,6 +41,9 @@ pub(crate) fn supports(name: &str, arcane: bool) -> bool {
                 | "Galvanized Elementalist"
                 | "Motus Setup"
                 | "Proton Jet"
+                | "Galvanized Acceleration"
+                | "Adaptation"
+                | "Evasive Recovery"
         )
     }
 }
@@ -108,6 +111,46 @@ pub(crate) fn conditions(
     };
     use Mode::{Flat, Percent};
     match name {
+        "Adaptation" => {
+            // Damage-type-specific resistance, not a global DR multiplier.
+            let value = before(&text, "Resistance to that Damage Type");
+            let cap = after(&text, "Stacks up to ");
+            if let (Some(value), Some(cap)) = (value, cap)
+                && value > 0.
+                && cap > 0.
+                && cap <= 100.
+            {
+                let hits = (cap / value).ceil().clamp(1., 100.) as u32;
+                add(
+                    "Adaptation Resistance",
+                    Some(value),
+                    hits,
+                    "Получение урона одного типа",
+                    Percent,
+                );
+            }
+        }
+        "Galvanized Acceleration" => {
+            if let Some((_, active)) = text.split_once("On Kill:") {
+                let cap = after(active, "Stacks up to ")
+                    .filter(|n| *n >= 1. && *n <= 8.)
+                    .unwrap_or(0.) as u32;
+                add(
+                    "Projectile Speed",
+                    before(active, "Projectile Speed"),
+                    cap,
+                    "Убийство",
+                    Percent,
+                );
+                add(
+                    "Beam Range",
+                    before(active, "Beam Range"),
+                    cap,
+                    "Убийство",
+                    Percent,
+                );
+            }
+        }
         "Arcane Tanker" | "Arcane Ultimatum" => add(
             "Armor",
             before(&text, "Armor"),
@@ -320,6 +363,24 @@ pub(crate) fn conditions(
             "Сфера энергии · следующий каст",
             Percent,
         ),
+        // DE U45; export lists the exact amount of armor and health regeneration
+        // at every rank. Activation is an explicit manual post-parkour scenario.
+        "Evasive Recovery" => {
+            add(
+                "Armor",
+                before(&text, "Armor"),
+                1,
+                "После паркура · 5 с",
+                Flat,
+            );
+            add(
+                "Health Regen",
+                before(&text, "Health Regen"),
+                1,
+                "После паркура · 5 с",
+                Flat,
+            );
+        }
         "Health Conversion" => add(
             "Armor",
             before(&text, "Armor"),

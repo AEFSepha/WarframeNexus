@@ -22,13 +22,15 @@ pub(crate) struct FarmState {
     pub(crate) steel_path: bool,
     other_path_constraints: Constraints,
     pub(crate) access_error: Option<String>,
-    opened: bool,
-    access_expanded: bool,
-    region: Option<String>,
-    node_offset: usize,
-    party: usize,
+    pub(crate) opened: bool,
+    pub(crate) access_expanded: bool,
+    pub(crate) region: Option<String>,
+    pub(crate) node_offset: usize,
+    pub(crate) party: usize,
+    pub(crate) mode_open: bool,
+    saved_remove_confirmation: Option<u64>,
     saved: Option<saved::Store>,
-    saved_open: Option<u64>,
+    pub(crate) saved_open: Option<u64>,
     saved_error: Option<String>,
 }
 impl FarmState {
@@ -71,6 +73,7 @@ impl FarmState {
                 self.saved = Some(store);
                 // Saving changes the button state, but does not expand the long archive.
                 self.saved_open = None;
+                self.saved_remove_confirmation = None;
                 self.saved_error = None;
             }
             Err(e) => self.saved_error = Some(format!("{e}")),
@@ -94,6 +97,7 @@ impl FarmState {
             std::mem::swap(&mut self.constraints, &mut self.other_path_constraints);
             self.region = None;
             self.node_offset = 0;
+            self.mode_open = false;
         }
     }
 }
@@ -147,9 +151,9 @@ impl Nexus {
             )
     }
     pub(crate) fn open_farm_routes(&mut self, cx: &mut Context<Self>) {
+        self.navigate(6, cx);
         self.farm.opened = true;
         self.farm.load_saved();
-        self.navigate(6, cx);
         cx.notify();
     }
 
@@ -162,12 +166,13 @@ impl Nexus {
             .filter(|(id, q)| id.as_str() != nexus_database::profile::CREDITS && **q > 0)
             .map(|(id, q)| (id.clone(), *q))
             .collect();
-        let mut root = panel(t).gap_3().child(
+        let mut root = panel(t).gap_2().when(self.compact, |el| el.p_2()).child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap_3()
+                .flex_wrap()
+                .gap_2()
                 .child(
                     div()
                         .flex()
@@ -240,15 +245,18 @@ impl Nexus {
             .child(div().flex().flex_wrap().gap_2()
                 .child(button(t,self.farm.constraints.include_unknown).id("farm-unknown").text_xs().child(if self.farm.constraints.include_unknown {choose("Неизвестные: показать варианты","Unknown: included for exploration")} else {choose("Неизвестные: исключены","Unknown: excluded")})
                     .on_click(cx.listener(|this,_,_,cx|{this.farm.constraints.include_unknown = !this.farm.constraints.include_unknown;cx.notify();})))
-                .child(button(t,self.farm.party>0).id("farm-party").text_xs().child(match self.farm.party {1=>choose("Соло","Solo"),2=>choose("Отряд","Squad"),_=>choose("Любая группа","Any party")})
-                    .on_click(cx.listener(|this,_,_,cx|{this.farm.party=(this.farm.party+1)%3;cx.notify();})))
-                .child(button(t,self.farm.constraints.preferred_mode.is_some()).id("farm-mode").text_xs().child(format!("{}: {}",choose("Режим","Mode"),self.farm.constraints.preferred_mode.as_deref().map(|m|if crate::i18n::is_english(){m.to_owned()}else{crate::live_ui::world_ru_word(m).unwrap_or(m).into()}).unwrap_or_else(||choose("Любой","Any").into())))
-                    .on_click(cx.listener(|this,_,_,cx|{
-                        if let Some(view)=&this.profile.view {
-                            let options=farm::suggest(&view.farm,&view.plan.missing,&this.farm.constraints).available_modes.into_iter().collect::<Vec<_>>();
-                            this.farm.constraints.preferred_mode=match this.farm.constraints.preferred_mode.as_ref().and_then(|m|options.iter().position(|v|v==m)) {Some(i)=>options.get(i+1).cloned(),None=>options.first().cloned()};
-                        } cx.notify();
-                    }))))
+                .children([choose("Любая группа", "Any party"), choose("Соло", "Solo"), choose("Отряд", "Squad")].into_iter().enumerate().map(|(index, name)| button(t,self.farm.party==index).id(("farm-party",index)).text_xs().child(name).on_click(cx.listener(move |this,_,_,cx| {this.farm.party=index;cx.notify();}))))
+                .child(button(t,self.farm.mode_open).id("farm-mode").text_xs().child(format!("{}: {} {}",choose("Режим","Mode"),self.farm.constraints.preferred_mode.as_deref().map(|m|if crate::i18n::is_english(){m.to_owned()}else{crate::live_ui::world_ru_word(m).unwrap_or(m).into()}).unwrap_or_else(||choose("Любой","Any").into()), if self.farm.mode_open {"↑"}else{"↓"}))
+                    .on_click(cx.listener(|this,_,_,cx|{this.farm.mode_open = !this.farm.mode_open;cx.notify();}))))
+            .when(self.farm.mode_open, |el| {
+                let mut modes=div().flex().flex_wrap().gap_1().child(button(t,self.farm.constraints.preferred_mode.is_none()).id("farm-mode-any").text_xs().child(choose("Любой режим","Any mode")).on_click(cx.listener(|this,_,_,cx|{this.farm.constraints.preferred_mode=None;this.farm.mode_open=false;cx.notify();})));
+                for value in &suggestions.available_modes {
+                    let mode=value.clone();
+                    let display=if crate::i18n::is_english(){value.as_str()}else{crate::live_ui::world_ru_word(value).unwrap_or(value)};
+                    modes=modes.child(button(t,self.farm.constraints.preferred_mode.as_ref()==Some(value)).id(SharedString::from(format!("farm-mode-{value}"))).text_xs().child(display.to_owned()).on_click(cx.listener(move |this,_,_,cx|{this.farm.constraints.preferred_mode=Some(mode.clone());this.farm.mode_open=false;cx.notify();})));
+                }
+                el.child(modes)
+            })
             .child(div().text_xs().text_color(rgb(t.muted)).child(choose("Соло/отряд — только ваше предпочтение: состав и время не меняют указанные шансы.","Party is a preference only: no inferred squad scaling or timing.")));
         let open_nodes = self
             .farm
@@ -300,7 +308,7 @@ impl Nexus {
                 .as_ref()
                 .filter(|r| suggestions.available_regions.contains(*r))
                 .or_else(|| suggestions.available_regions.first());
-            for (i, area) in suggestions.available_regions.iter().enumerate() {
+            for area in &suggestions.available_regions {
                 let state = self
                     .farm
                     .constraints
@@ -316,7 +324,7 @@ impl Nexus {
                         .gap_1()
                         .child(
                             button(t, selected == Some(area))
-                                .id(SharedString::from(format!("farm-region-{i}")))
+                                .id(SharedString::from(format!("farm-region-{area}")))
                                 .text_xs()
                                 .child(area_label(area))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -327,7 +335,7 @@ impl Nexus {
                         )
                         .child(
                             button(t, state == Access::Open)
-                                .id(SharedString::from(format!("farm-region-access-{i}")))
+                                .id(SharedString::from(format!("farm-region-access-{area}")))
                                 .text_xs()
                                 .child(access_label(&state))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -356,8 +364,9 @@ impl Nexus {
                         .farm
                         .node_offset
                         .min(nodes.len().saturating_sub(1) / 12 * 12);
+                    let has_next = offset + 12 < nodes.len();
                     let mut controls = div().flex().flex_wrap().gap_2();
-                    for (i, (id, node)) in nodes.iter().skip(offset).take(12).enumerate() {
+                    for (id, node) in nodes.iter().skip(offset).take(12) {
                         let state = self
                             .farm
                             .constraints
@@ -368,7 +377,7 @@ impl Nexus {
                         let id = (*id).clone();
                         controls = controls.child(
                             button(t, state == Access::Open)
-                                .id(SharedString::from(format!("farm-node-{i}")))
+                                .id(SharedString::from(format!("farm-node-{id}")))
                                 .text_xs()
                                 .child(format!("{} · {}", node.node, access_label(&state)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -386,6 +395,8 @@ impl Nexus {
                                 .flex()
                                 .items_center()
                                 .justify_between()
+                                .flex_wrap()
+                                .gap_1()
                                 .child(div().text_sm().child(format!(
                                     "{} · {}",
                                     area_label(area),
@@ -397,6 +408,7 @@ impl Nexus {
                                         .gap_1()
                                         .child(
                                             button(t, false)
+                                                .when(offset == 0, |el| el.opacity(0.45))
                                                 .id("farm-nodes-prev")
                                                 .text_xs()
                                                 .child("‹")
@@ -414,11 +426,16 @@ impl Nexus {
                                         )))
                                         .child(
                                             button(t, false)
+                                                .when(offset + 12 >= nodes.len(), |el| {
+                                                    el.opacity(0.45)
+                                                })
                                                 .id("farm-nodes-next")
                                                 .text_xs()
                                                 .child("›")
                                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                                    this.farm.node_offset = offset + 12;
+                                                    if has_next {
+                                                        this.farm.node_offset = offset + 12;
+                                                    }
                                                     cx.notify();
                                                 })),
                                         ),
@@ -814,6 +831,7 @@ impl Nexus {
                             } else {
                                 Some(id)
                             };
+                            this.farm.saved_remove_confirmation = None;
                             cx.notify();
                         })),
                 )
@@ -974,10 +992,17 @@ impl Nexus {
                         .text_xs()
                         .child(choose("Убрать из сохранённых", "Remove from saved"))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.farm.remove_saved(id);
+                            this.farm.saved_remove_confirmation = Some(id);
                             cx.notify();
                         })),
                 );
+            }
+            if open && self.farm.saved_remove_confirmation == Some(id) {
+                card = card.child(div().flex().flex_col().gap_1()
+                    .child(div().text_xs().text_color(rgb(t.accent)).child(choose("Удалить этот маршрут из локального архива? Цели и запасы не изменятся.", "Remove this route from the local archive? Goals and inventory will not change.")))
+                    .child(div().flex().flex_wrap().gap_1()
+                        .child(button(t,false).id("farm-remove-confirm").text_xs().child(choose("Да, удалить", "Yes, remove")).on_click(cx.listener(move |this,_,_,cx| {if this.farm.saved_remove_confirmation == Some(id) {this.farm.remove_saved(id);this.farm.saved_remove_confirmation=None;}cx.notify();})))
+                        .child(button(t,false).id("farm-remove-cancel").text_xs().child(choose("Отмена", "Cancel")).on_click(cx.listener(|this,_,_,cx|{this.farm.saved_remove_confirmation=None;cx.notify();})))));
             }
             panel = panel.child(card);
         }

@@ -222,6 +222,105 @@ impl Database {
         Ok(())
     }
 
+    /// A reward search indexes the source's exact reward IDs and names. The
+    /// blueprint-to-component association is the same verified presentation-only
+    /// alias as the detail page: exact expected ID *and* matching source drop name.
+    pub(super) async fn relic_reward_matches(
+        &self,
+        query: &str,
+    ) -> Result<std::collections::BTreeMap<String, Vec<serde_json::Value>>> {
+        let exact_id = query.strip_prefix(nexus_domain::relic::EXACT_REWARD_QUERY_PREFIX);
+        let query = normalize(query);
+        let alias = aliases(&query);
+        let rows = sqlx::query(r#"
+            WITH reward_rows AS MATERIALIZED (
+                SELECT relic.id AS relic_id,
+                    json_extract(reward.value,'$.item.uniqueName') AS reward_id,
+                    COALESCE(json_extract(reward.value,'$.item.name'),'') AS reward_name
+                FROM items relic JOIN json_each(relic.data,'$.rewards') reward
+                WHERE relic.active=1 AND relic.category='Relics'
+            ), identities AS MATERIALIZED (
+                SELECT DISTINCT reward_id,reward_name FROM reward_rows
+            ), labels AS MATERIALIZED (
+                SELECT identities.reward_id,identities.reward_name,
+                    COALESCE(exact.name,fallback.name,'') AS part,
+                    COALESCE(exact.name_ru,fallback.name_ru,'') AS part_ru,
+                    COALESCE(parent.name,'') AS parent,
+                    COALESCE(parent.name_ru,'') AS parent_ru,
+                    COALESCE(parent.id,'') AS parent_id,
+                    COALESCE(json_extract(exact.data,'$._recipeResultId'),'') AS crafted_id
+                FROM identities
+                LEFT JOIN items exact ON exact.active=1 AND exact.id=identities.reward_id
+                LEFT JOIN items fallback ON exact.id IS NULL AND fallback.active=1
+                    AND fallback.category='Components'
+                    AND substr(identities.reward_id,-9)='Blueprint'
+                    AND fallback.id=substr(identities.reward_id,1,length(identities.reward_id)-9)||'Component'
+                    AND EXISTS(SELECT 1 FROM json_each(fallback.data,'$.drops') drop_row
+                        WHERE json_extract(drop_row.value,'$.type')=identities.reward_name)
+                LEFT JOIN json_each(COALESCE(exact.data,fallback.data),'$.parentUniqueNames') link
+                LEFT JOIN items parent ON parent.active=1 AND parent.id=link.value
+            ) SELECT relic_id,reward_rows.reward_id,reward_rows.reward_name,part,part_ru,parent,parent_ru,parent_id,crafted_id
+              FROM reward_rows JOIN labels ON labels.reward_id=reward_rows.reward_id
+                AND labels.reward_name=reward_rows.reward_name
+            "#)
+            .fetch_all(&self.pool)
+            .await?;
+        let matches = |s: &str, q: &str| {
+            let name = normalize(s);
+            q.split_whitespace()
+                .all(|word| name.split_whitespace().any(|token| token.starts_with(word)))
+        };
+        let mut result = std::collections::BTreeMap::<String, Vec<serde_json::Value>>::new();
+        for row in rows {
+            let relic: String = row.try_get("relic_id")?;
+            let id: String = row.try_get("reward_id")?;
+            let name: String = row.try_get("reward_name")?;
+            let part: String = row.try_get("part")?;
+            let part_ru: String = row.try_get("part_ru")?;
+            let parent: String = row.try_get("parent")?;
+            let parent_ru: String = row.try_get("parent_ru")?;
+            let crafted_id: String = row.try_get("crafted_id")?;
+            let parent_id: String = row.try_get("parent_id")?;
+            // Never match a part to an unrelated parent merely by a similar name.
+            let localized = if name == part && !part_ru.is_empty() {
+                Some(part_ru)
+            } else if !parent.is_empty() && !parent_ru.is_empty() {
+                name.strip_prefix(&parent)
+                    .and_then(|s| s.strip_prefix(' '))
+                    .and_then(|suffix| {
+                        if suffix == part && !part_ru.is_empty() {
+                            Some(format!("{parent_ru} · {part_ru}"))
+                        } else if suffix == format!("{part} Blueprint") && !part_ru.is_empty() {
+                            Some(format!("{parent_ru} · {part_ru} (чертёж)"))
+                        } else if suffix == "Blueprint" && part == "Blueprint" {
+                            Some(format!("{parent_ru} · Чертёж"))
+                        } else {
+                            None
+                        }
+                    })
+            } else {
+                None
+            };
+            let matched = if let Some(exact_id) = exact_id {
+                exact_id == id || exact_id == crafted_id || exact_id == parent_id
+            } else {
+                matches(&name, &query)
+                    || matches(&name, &alias)
+                    || localized.as_ref().is_some_and(|ru| matches(ru, &query))
+            };
+            if !matched {
+                continue;
+            }
+            let entries = result.entry(relic).or_default();
+            if !entries
+                .iter()
+                .any(|v| v["id"].as_str() == Some(id.as_str()))
+            {
+                entries.push(serde_json::json!({"id":id,"name":name,"name_ru":localized}));
+            }
+        }
+        Ok(result)
+    }
     pub async fn relic_family(&self, id: &str) -> Result<Vec<CatalogItem>> {
         let item = self.item(id).await?;
         ensure!(item.category == "Relics", "Это не реликвия");

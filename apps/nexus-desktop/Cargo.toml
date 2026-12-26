@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+# Optimized development previews keep the diagnostic list on the startup splash.
+# The stable installer intentionally builds without this feature.
+preview-startup-details = []
+
 [dependencies]
 gpui.workspace = true
 gpui_platform.workspace = true
@@ -21,9 +27,10 @@ raw-window-handle = "0.6"
 reqwest.workspace = true
 semver = "1"
 sha2 = "0.11"
+time = { workspace = true, features = ["local-offset"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Globalization"] }
+windows = { version = "0.62", features = ["Wdk_System_SystemServices", "Win32_System_SystemInformation", "Foundation", "Foundation_Collections", "Globalization", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_Globalization"] }
 
 [build-dependencies]
 embed-resource = "3"

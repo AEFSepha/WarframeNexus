@@ -1,0 +1,98 @@
+[
+  {
+    "id": "/Lotus/Types/Recipes/WarframeRecipes/AnimaChassisComponent",
+    "aspect_id": "/Lotus/Types/Recipes/WarframeRecipes/AnimaComponent",
+    "blueprint_id": "/Lotus/Types/Recipes/WarframeRecipes/AnimaChassisBlueprint",
+    "name": "Equinox Night Chassis",
+    "name_ru": "Эквинокс ночи: Каркас",
+    "description": "Chassis component of the Equinox Night Aspect.",
+    "description_ru": "Компонент варфрейма Эквинокс - Ночная Форма: Каркас.",
+    "image_name": "GenericWarframeChassis.png",
+    "drop": {
+      "location": "Uranus/Titania (Assassination), Rotation B",
+      "type": "Equinox Night Chassis Blueprint",
+      "chance": 25.81,
+      "rarity": "Uncommon"
+    }
+  },
+  {
+    "id": "/Lotus/Types/Recipes/WarframeRecipes/AnimaHelmetComponent",
+    "aspect_id": "/Lotus/Types/Recipes/WarframeRecipes/AnimaComponent",
+    "blueprint_id": "/Lotus/Types/Recipes/WarframeRecipes/AnimaHelmetBlueprint",
+    "name": "Equinox Night Neuroptics",
+    "name_ru": "Эквинокс ночи: Нейрооптика",
+    "description": "Neuroptics component of the Equinox Night Aspect.",
+    "description_ru": "Компонент варфрейма Эквинокс - Ночная Форма: нейрооптика.",
+    "image_name": "GenericWarframeHelmet.png",
+    "drop": {
+      "location": "Uranus/Titania (Assassination), Rotation B",
+      "type": "Equinox Night Neuroptics Blueprint",
+      "chance": 25.81,
+      "rarity": "Uncommon"
+    }
+  },
+  {
+    "id": "/Lotus/Types/Recipes/WarframeRecipes/AnimaSystemsComponent",
+    "aspect_id": "/Lotus/Types/Recipes/WarframeRecipes/AnimaComponent",
+    "blueprint_id": "/Lotus/Types/Recipes/WarframeRecipes/AnimaSystemsBlueprint",
+    "name": "Equinox Night Systems",
+    "name_ru": "Эквинокс ночи: Система",
+    "description": "Systems component of the Equinox Night Aspect.",
+    "description_ru": "Компонент варфрейма Эквинокс - Ночная Форма: Система.",
+    "image_name": "GenericWarframeSystem.png",
+    "drop": {
+      "location": "Uranus/Titania (Assassination), Rotation B",
+      "type": "Equinox Night Systems Blueprint",
+      "chance": 25.81,
+      "rarity": "Uncommon"
+    }
+  },
+  {
+    "id": "/Lotus/Types/Recipes/WarframeRecipes/AnimusChassisComponent",
+    "aspect_id": "/Lotus/Types/Recipes/WarframeRecipes/AnimusComponent",
+    "blueprint_id": "/Lotus/Types/Recipes/WarframeRecipes/AnimusChassisBlueprint",
+    "name": "Equinox Day Chassis",
+    "name_ru": "Эквинокс дня: Каркас",
+    "description": "Chassis component of the Equinox Day Aspect.",
+    "description_ru": "Компонент варфрейма Эквинокс - Дневная Форма: Каркас.",
+    "image_name": "GenericWarframeChassis.png",
+    "drop": {
+      "location": "Uranus/Titania (Assassination), Rotation A",
+      "type": "Equinox Day Chassis Blueprint",
+      "chance": 25.81,
+      "rarity": "Uncommon"
+    }
+  },
+  {
+    "id": "/Lotus/Types/Recipes/WarframeRecipes/AnimusHelmetComponent",
+    "aspect_id": "/Lotus/Types/Recipes/WarframeRecipes/AnimusComponent",
+    "blueprint_id": "/Lotus/Types/Recipes/WarframeRecipes/AnimusHelmetBlueprint",
+    "name": "Equinox Day Neuroptics",
+    "name_ru": "Эквинокс дня: Нейрооптика",
+    "description": "Neuroptics component of the Equinox Day Aspect.",
+    "description_ru": "Компонент варфрейма Эквинокс - Дневная Форма: нейрооптика.",
+    "image_name": "GenericWarframeHelmet.png",
+    "drop": {
+      "location": "Uranus/Titania (Assassination), Rotation A",
+      "type": "Equinox Day Neuroptics Blueprint",
+      "chance": 25.81,
+      "rarity": "Uncommon"
+    }
+  },
+  {
+    "id": "/Lotus/Types/Recipes/WarframeRecipes/AnimusSystemsComponent",
+    "aspect_id": "/Lotus/Types/Recipes/WarframeRecipes/AnimusComponent",
+    "blueprint_id": "/Lotus/Types/Recipes/WarframeRecipes/AnimusSystemsBlueprint",
+    "name": "Equinox Day Systems",
+    "name_ru": "Эквинокс дня: Система",
+    "description": "Systems component of the Equinox Day Aspect.",
+    "description_ru": "Компонент варфрейма Эквинокс - Дневная Форма: Система.",
+    "image_name": "GenericWarframeSystem.png",
+    "drop": {
+      "location": "Uranus/Titania (Assassination), Rotation A",
+      "type": "Equinox Day Systems Blueprint",
+      "chance": 25.81,
+      "rarity": "Uncommon"
+    }
+  }
+]

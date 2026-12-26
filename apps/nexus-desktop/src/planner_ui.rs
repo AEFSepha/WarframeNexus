@@ -56,7 +56,7 @@ fn generic_component(name: &str, english: bool) -> Option<&'static str> {
 pub(crate) fn planner_item_label(view: &ProfileView, id: &str) -> String {
     let name = view.recipes.get(id).map(|r| r.name.as_str()).unwrap_or(id);
     let Some(component) = generic_component(name, crate::i18n::is_english()) else {
-        return name.to_owned();
+        return crate::i18n::item_label(id, name);
     };
     // Only attach a parent if the current plan really uses this exact component ID.
     let mut parents = std::collections::BTreeSet::new();
@@ -69,7 +69,7 @@ pub(crate) fn planner_item_label(view: &ProfileView, id: &str) -> String {
                     .any(|ingredient| ingredient.id == id)
                 && recipe.name != name
             {
-                parents.insert(recipe.name.as_str());
+                parents.insert(crate::i18n::item_label(&need.id, &recipe.name));
             }
         }
     }
@@ -79,7 +79,7 @@ pub(crate) fn planner_item_label(view: &ProfileView, id: &str) -> String {
     let mut label = parents
         .iter()
         .take(2)
-        .copied()
+        .cloned()
         .collect::<Vec<_>>()
         .join(" / ");
     if parents.len() > 2 {

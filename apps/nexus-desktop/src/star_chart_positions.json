@@ -1,0 +1,2487 @@
+{
+  "provenance": "Manually measured from live Warframe navigation screens on 2026-12-25; approximate positions and original factual transcription. Catalogue IDs checked against exact names and regions. Non-catalogue markers are local informational labels, not game IDs.",
+  "regions": {
+    "Earth": {
+      "center": [
+        1110,
+        579
+      ],
+      "radius": 318,
+      "nodes": {
+        "SolNode27": {
+          "name": "E Prime",
+          "point": [
+            829,
+            519
+          ]
+        },
+        "SolNode89": {
+          "name": "Mariana",
+          "point": [
+            922,
+            423
+          ]
+        },
+        "SolNode26": {
+          "name": "Lith",
+          "point": [
+            1072,
+            345
+          ]
+        },
+        "SolNode59": {
+          "name": "Eurasia",
+          "point": [
+            1219,
+            330
+          ]
+        },
+        "SolNode228": {
+          "name": "Plains Of Eidolon",
+          "point": [
+            1147,
+            454
+          ]
+        },
+        "SolNode451": {
+          "name": "Saya's Visions",
+          "point": [
+            1104,
+            554
+          ]
+        },
+        "SolNode63": {
+          "name": "Mantle",
+          "point": [
+            962,
+            563
+          ]
+        },
+        "SolNode85": {
+          "name": "Gaia",
+          "point": [
+            1043,
+            692
+          ]
+        },
+        "SolNode79": {
+          "name": "Cambria",
+          "point": [
+            964,
+            791
+          ]
+        },
+        "SolNode15": {
+          "name": "Pacific",
+          "point": [
+            1358,
+            889
+          ]
+        },
+        "SolNode39": {
+          "name": "Everest",
+          "point": [
+            1308,
+            484
+          ]
+        },
+        "ClanNode2": {
+          "name": "Coba",
+          "point": [
+            1381,
+            418
+          ]
+        },
+        "SolNode75": {
+          "name": "Cervantes",
+          "point": [
+            1411,
+            542
+          ]
+        },
+        "SolNode903": {
+          "name": "Erpo",
+          "point": [
+            1478,
+            649
+          ]
+        },
+        "SolNode24": {
+          "name": "Oro",
+          "point": [
+            1361,
+            711
+          ]
+        },
+        "ClanNode3": {
+          "name": "Tikal",
+          "point": [
+            1201,
+            677
+          ]
+        }
+      },
+      "refs": {
+        "observed:Earth:Cetus": {
+          "name": "Cetus",
+          "point": [
+            1033,
+            480
+          ]
+        },
+        "observed:Earth:Venus Junction": {
+          "name": "Venus Junction",
+          "point": [
+            1039,
+            990
+          ]
+        },
+        "observed:Earth:Mars Junction": {
+          "name": "Mars Junction",
+          "point": [
+            1134,
+            147
+          ]
+        },
+        "observed:Earth:Lua": {
+          "name": "Lua",
+          "point": [
+            1622,
+            549
+          ]
+        }
+      },
+      "landmarks": {
+        "observed:Earth:Strata Relay": {
+          "name": "Strata Relay",
+          "point": [
+            781,
+            246
+          ]
+        },
+        "observed:Earth:Orbiter": {
+          "name": "Orbiter",
+          "point": [
+            697,
+            345
+          ]
+        },
+        "observed:Earth:Drifter Camp": {
+          "name": "Drifter Camp",
+          "point": [
+            845,
+            612
+          ]
+        },
+        "observed:Earth:Iron Wake": {
+          "name": "Iron Wake",
+          "point": [
+            876,
+            684
+          ]
+        }
+      }
+    },
+    "Mars": {
+      "center": [
+        965,
+        545
+      ],
+      "radius": 232,
+      "nodes": {
+        "SolNode904": {
+          "name": "Syrtis",
+          "point": [
+            789,
+            316
+          ]
+        },
+        "SolNode14": {
+          "name": "Ultor",
+          "point": [
+            971,
+            315
+          ]
+        },
+        "ClanNode9": {
+          "name": "Wahiba",
+          "point": [
+            1136,
+            272
+          ]
+        },
+        "SolNode106": {
+          "name": "Alator",
+          "point": [
+            891,
+            356
+          ]
+        },
+        "ClanNode8": {
+          "name": "Kadesh",
+          "point": [
+            1074,
+            352
+          ]
+        },
+        "SolNode45": {
+          "name": "Ara",
+          "point": [
+            828,
+            435
+          ]
+        },
+        "SolNode450": {
+          "name": "Tyana Pass",
+          "point": [
+            929,
+            433
+          ]
+        },
+        "SolNode46": {
+          "name": "Spear",
+          "point": [
+            879,
+            503
+          ]
+        },
+        "SolNode58": {
+          "name": "Hellas",
+          "point": [
+            1052,
+            469
+          ]
+        },
+        "SolNode30": {
+          "name": "Olympus",
+          "point": [
+            1134,
+            511
+          ]
+        },
+        "SolNode65": {
+          "name": "Gradivus",
+          "point": [
+            1202,
+            398
+          ]
+        },
+        "SolNode68": {
+          "name": "Vallis",
+          "point": [
+            631,
+            576
+          ]
+        },
+        "SolNode36": {
+          "name": "Martialis",
+          "point": [
+            779,
+            569
+          ]
+        },
+        "SolNode41": {
+          "name": "Arval",
+          "point": [
+            970,
+            575
+          ]
+        },
+        "SolNode99": {
+          "name": "War",
+          "point": [
+            849,
+            663
+          ]
+        },
+        "SolNode16": {
+          "name": "Augustus",
+          "point": [
+            962,
+            709
+          ]
+        },
+        "SolNode113": {
+          "name": "Ares",
+          "point": [
+            1086,
+            716
+          ]
+        },
+        "SolNode11": {
+          "name": "Tharsis",
+          "point": [
+            1168,
+            613
+          ]
+        }
+      },
+      "refs": {
+        "observed:Mars:Maroo's Bazaar": {
+          "name": "Maroo's Bazaar",
+          "point": [
+            1243,
+            563
+          ]
+        },
+        "observed:Mars:Ceres": {
+          "name": "Ceres",
+          "point": [
+            595,
+            345
+          ]
+        },
+        "observed:Mars:Deimos": {
+          "name": "Deimos",
+          "point": [
+            713,
+            699
+          ]
+        },
+        "observed:Mars:Earth": {
+          "name": "Earth",
+          "point": [
+            1207,
+            817
+          ]
+        },
+        "observed:Mars:Phobos": {
+          "name": "Phobos",
+          "point": [
+            1345,
+            305
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Venus": {
+      "center": [
+        1068,
+        640
+      ],
+      "radius": 374,
+      "nodes": {
+        "SolNode902": {
+          "name": "Montes",
+          "point": [
+            845,
+            152
+          ]
+        },
+        "ClanNode1": {
+          "name": "Malva",
+          "point": [
+            689,
+            197
+          ]
+        },
+        "SolNode61": {
+          "name": "Ishtar",
+          "point": [
+            838,
+            263
+          ]
+        },
+        "SolNode109": {
+          "name": "Linea",
+          "point": [
+            1101,
+            306
+          ]
+        },
+        "SolNode107": {
+          "name": "Venera",
+          "point": [
+            1044,
+            405
+          ]
+        },
+        "SolNode22": {
+          "name": "Tessera",
+          "point": [
+            1268,
+            443
+          ]
+        },
+        "SolNode66": {
+          "name": "Unda",
+          "point": [
+            812,
+            510
+          ]
+        },
+        "SolNode128": {
+          "name": "E Gate",
+          "point": [
+            1397,
+            581
+          ]
+        },
+        "SolNode129": {
+          "name": "Orb Vallis",
+          "point": [
+            959,
+            634
+          ]
+        },
+        "SolNode104": {
+          "name": "Fossa",
+          "point": [
+            559,
+            638
+          ]
+        },
+        "ClanNode0": {
+          "name": "Romula",
+          "point": [
+            391,
+            783
+          ]
+        },
+        "SolNode2": {
+          "name": "Aphrodite",
+          "point": [
+            950,
+            822
+          ]
+        },
+        "SolNode101": {
+          "name": "Kiliken",
+          "point": [
+            1255,
+            789
+          ]
+        },
+        "SolNode23": {
+          "name": "Cytherean",
+          "point": [
+            679,
+            861
+          ]
+        },
+        "SolNode123": {
+          "name": "V Prime",
+          "point": [
+            427,
+            960
+          ]
+        },
+        "SolNode239": {
+          "name": "Vesper Relay",
+          "point": [
+            1425,
+            301
+          ]
+        }
+      },
+      "refs": {
+        "observed:Venus:Fortuna": {
+          "name": "Fortuna",
+          "point": [
+            1157,
+            618
+          ]
+        },
+        "observed:Venus:Mercury": {
+          "name": "Mercury",
+          "point": [
+            174,
+            499
+          ]
+        },
+        "observed:Venus:Earth": {
+          "name": "Earth",
+          "point": [
+            1618,
+            497
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Mercury": {
+      "center": [
+        761,
+        581
+      ],
+      "radius": 241,
+      "nodes": {
+        "SolNode108": {
+          "name": "Tolstoj",
+          "point": [
+            626,
+            293
+          ]
+        },
+        "SolNode224": {
+          "name": "Odin",
+          "point": [
+            501,
+            359
+          ]
+        },
+        "SolNode225": {
+          "name": "Suisei",
+          "point": [
+            504,
+            460
+          ]
+        },
+        "SolNode12": {
+          "name": "Elion",
+          "point": [
+            605,
+            588
+          ]
+        },
+        "SolNode119": {
+          "name": "Caloris",
+          "point": [
+            701,
+            760
+          ]
+        },
+        "SolNode226": {
+          "name": "Pantheon",
+          "point": [
+            933,
+            808
+          ]
+        },
+        "SolNode103": {
+          "name": "M Prime",
+          "point": [
+            897,
+            670
+          ]
+        },
+        "SolNode28": {
+          "name": "Terminus",
+          "point": [
+            1054,
+            559
+          ]
+        },
+        "SolNode130": {
+          "name": "Lares",
+          "point": [
+            1027,
+            404
+          ]
+        },
+        "SolNode223": {
+          "name": "Boethius",
+          "point": [
+            945,
+            515
+          ]
+        },
+        "SolNode94": {
+          "name": "Apollodorus",
+          "point": [
+            893,
+            316
+          ]
+        }
+      },
+      "refs": {
+        "observed:Mercury:Larunda Relay": {
+          "name": "Larunda Relay",
+          "point": [
+            1068,
+            719
+          ]
+        },
+        "observed:Mercury:Venus": {
+          "name": "Venus",
+          "point": [
+            1042,
+            829
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Ceres": {
+      "center": [
+        690,
+        577
+      ],
+      "radius": 261,
+      "nodes": {
+        "SolNode146": {
+          "name": "Draco",
+          "point": [
+            372,
+            351
+          ]
+        },
+        "SolNode141": {
+          "name": "Ker",
+          "point": [
+            500,
+            439
+          ]
+        },
+        "SolNode140": {
+          "name": "Kiste",
+          "point": [
+            693,
+            347
+          ]
+        },
+        "SolNode135": {
+          "name": "Thon",
+          "point": [
+            861,
+            292
+          ]
+        },
+        "SolNode147": {
+          "name": "Cinxia",
+          "point": [
+            867,
+            413
+          ]
+        },
+        "SolNode137": {
+          "name": "Nuovo",
+          "point": [
+            737,
+            519
+          ]
+        },
+        "SolNode144": {
+          "name": "Exta",
+          "point": [
+            570,
+            569
+          ]
+        },
+        "SolNode131": {
+          "name": "Pallas",
+          "point": [
+            936,
+            550
+          ]
+        },
+        "SolNode132": {
+          "name": "Bode",
+          "point": [
+            909,
+            661
+          ]
+        },
+        "SolNode138": {
+          "name": "Ludi",
+          "point": [
+            481,
+            678
+          ]
+        },
+        "ClanNode22": {
+          "name": "Seimeni",
+          "point": [
+            715,
+            707
+          ]
+        },
+        "SolNode149": {
+          "name": "Casta",
+          "point": [
+            824,
+            769
+          ]
+        },
+        "SolNode139": {
+          "name": "Lex",
+          "point": [
+            656,
+            798
+          ]
+        },
+        "ClanNode23": {
+          "name": "Gabii",
+          "point": [
+            589,
+            886
+          ]
+        }
+      },
+      "refs": {
+        "observed:Ceres:Mars": {
+          "name": "Mars",
+          "point": [
+            1029,
+            466
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Jupiter": {
+      "center": [
+        771,
+        525
+      ],
+      "radius": 353,
+      "nodes": {
+        "SolNode74": {
+          "name": "Carme",
+          "point": [
+            628,
+            233
+          ]
+        },
+        "SolNode126": {
+          "name": "Metis",
+          "point": [
+            960,
+            255
+          ]
+        },
+        "SolNode73": {
+          "name": "Ananke",
+          "point": [
+            729,
+            340
+          ]
+        },
+        "ClanNode5": {
+          "name": "Cameria",
+          "point": [
+            922,
+            426
+          ]
+        },
+        "SolNode121": {
+          "name": "Carpo",
+          "point": [
+            452,
+            455
+          ]
+        },
+        "SolNode25": {
+          "name": "Callisto",
+          "point": [
+            797,
+            463
+          ]
+        },
+        "SolNode100": {
+          "name": "Elara",
+          "point": [
+            1096,
+            460
+          ]
+        },
+        "SolNode97": {
+          "name": "Amalthea",
+          "point": [
+            658,
+            554
+          ]
+        },
+        "SolNode740": {
+          "name": "The Ropalolyst",
+          "point": [
+            917,
+            579
+          ]
+        },
+        "SolNode88": {
+          "name": "Adrastea",
+          "point": [
+            1207,
+            618
+          ]
+        },
+        "ClanNode4": {
+          "name": "Sinai",
+          "point": [
+            735,
+            645
+          ]
+        },
+        "SolNode87": {
+          "name": "Ganymede",
+          "point": [
+            873,
+            717
+          ]
+        },
+        "SolNode10": {
+          "name": "Thebe",
+          "point": [
+            516,
+            712
+          ]
+        },
+        "SolNode53": {
+          "name": "Themisto",
+          "point": [
+            723,
+            822
+          ]
+        },
+        "SolNode125": {
+          "name": "Io",
+          "point": [
+            966,
+            789
+          ]
+        },
+        "SolNode905": {
+          "name": "Galilea",
+          "point": [
+            414,
+            851
+          ]
+        }
+      },
+      "refs": {
+        "observed:Jupiter:Europa": {
+          "name": "Europa",
+          "point": [
+            289,
+            542
+          ]
+        },
+        "observed:Jupiter:Deimos": {
+          "name": "Deimos",
+          "point": [
+            1175,
+            325
+          ]
+        },
+        "observed:Jupiter:Saturn": {
+          "name": "Saturn",
+          "point": [
+            811,
+            962
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Saturn": {
+      "center": [
+        790,
+        605
+      ],
+      "radius": 277,
+      "nodes": {
+        "SolNode70": {
+          "name": "Cassini",
+          "point": [
+            941,
+            329
+          ]
+        },
+        "SolNode50": {
+          "name": "Numa",
+          "point": [
+            1102,
+            491
+          ]
+        },
+        "SolNode906": {
+          "name": "Pandora",
+          "point": [
+            1290,
+            473
+          ]
+        },
+        "ClanNode12": {
+          "name": "Caracol",
+          "point": [
+            1396,
+            545
+          ]
+        },
+        "SolNode19": {
+          "name": "Enceladus",
+          "point": [
+            1240,
+            606
+          ]
+        },
+        "SolNode96": {
+          "name": "Titan",
+          "point": [
+            1401,
+            647
+          ]
+        },
+        "SolNode42": {
+          "name": "Helene",
+          "point": [
+            1146,
+            745
+          ]
+        },
+        "SolNode32": {
+          "name": "Tethys",
+          "point": [
+            873,
+            810
+          ]
+        },
+        "SolNode93": {
+          "name": "Keeler",
+          "point": [
+            513,
+            805
+          ]
+        },
+        "SolNode82": {
+          "name": "Calypso",
+          "point": [
+            269,
+            759
+          ]
+        },
+        "ClanNode13": {
+          "name": "Piscinas",
+          "point": [
+            166,
+            681
+          ]
+        },
+        "SolNode18": {
+          "name": "Rhea",
+          "point": [
+            204,
+            583
+          ]
+        },
+        "SolNode31": {
+          "name": "Anthe",
+          "point": [
+            364,
+            509
+          ]
+        },
+        "SolNode67": {
+          "name": "Dione",
+          "point": [
+            527,
+            437
+          ]
+        },
+        "SolNode20": {
+          "name": "Telesto",
+          "point": [
+            429,
+            641
+          ]
+        }
+      },
+      "refs": {
+        "observed:Saturn:Kronia Relay": {
+          "name": "Kronia Relay",
+          "point": [
+            812,
+            215
+          ]
+        },
+        "observed:Saturn:Jupiter": {
+          "name": "Jupiter",
+          "point": [
+            519,
+            311
+          ]
+        },
+        "observed:Saturn:Uranus": {
+          "name": "Uranus",
+          "point": [
+            1113,
+            935
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Uranus": {
+      "center": [
+        818,
+        626
+      ],
+      "radius": 329,
+      "nodes": {
+        "ClanNode16": {
+          "name": "Ur",
+          "point": [
+            880,
+            188
+          ]
+        },
+        "SolNode907": {
+          "name": "Caelus",
+          "point": [
+            1090,
+            308
+          ]
+        },
+        "SolNode83": {
+          "name": "Cressida",
+          "point": [
+            951,
+            367
+          ]
+        },
+        "SolNode33": {
+          "name": "Ariel",
+          "point": [
+            663,
+            359
+          ]
+        },
+        "SolNode98": {
+          "name": "Desdemona",
+          "point": [
+            721,
+            443
+          ]
+        },
+        "SolNode9": {
+          "name": "Rosalind",
+          "point": [
+            931,
+            456
+          ]
+        },
+        "SolNode34": {
+          "name": "Sycorax",
+          "point": [
+            511,
+            579
+          ]
+        },
+        "SolNode105": {
+          "name": "Titania",
+          "point": [
+            1124,
+            594
+          ]
+        },
+        "SolNode64": {
+          "name": "Umbriel",
+          "point": [
+            782,
+            634
+          ]
+        },
+        "SolNode122": {
+          "name": "Stephano",
+          "point": [
+            646,
+            699
+          ]
+        },
+        "SolNode69": {
+          "name": "Ophelia",
+          "point": [
+            904,
+            742
+          ]
+        },
+        "SolNode114": {
+          "name": "Puck",
+          "point": [
+            1012,
+            815
+          ]
+        },
+        "SolNode60": {
+          "name": "Caliban",
+          "point": [
+            623,
+            842
+          ]
+        },
+        "ClanNode17": {
+          "name": "Assur",
+          "point": [
+            1156,
+            862
+          ]
+        }
+      },
+      "refs": {
+        "observed:Uranus:Brutus": {
+          "name": "Brutus",
+          "point": [
+            846,
+            541
+          ]
+        },
+        "observed:Uranus:Neptune": {
+          "name": "Neptune",
+          "point": [
+            1389,
+            697
+          ]
+        }
+      },
+      "landmarks": {
+        "observed:Uranus:Saturn": {
+          "name": "Saturn",
+          "point": [
+            291,
+            599
+          ]
+        }
+      }
+    },
+    "Neptune": {
+      "center": [
+        1110,
+        565
+      ],
+      "radius": 344,
+      "nodes": {
+        "SolNode17": {
+          "name": "Proteus",
+          "point": [
+            1249,
+            211
+          ]
+        },
+        "ClanNode21": {
+          "name": "Kelashin",
+          "point": [
+            1393,
+            224
+          ]
+        },
+        "SolNode127": {
+          "name": "Psamathe",
+          "point": [
+            1072,
+            307
+          ]
+        },
+        "SolNode6": {
+          "name": "Despina",
+          "point": [
+            912,
+            374
+          ]
+        },
+        "SolNode1": {
+          "name": "Galatea",
+          "point": [
+            804,
+            523
+          ]
+        },
+        "SolNode118": {
+          "name": "Laomedeia",
+          "point": [
+            1200,
+            480
+          ]
+        },
+        "SolNode57": {
+          "name": "Sao",
+          "point": [
+            1392,
+            529
+          ]
+        },
+        "SolNode84": {
+          "name": "Nereid",
+          "point": [
+            1223,
+            714
+          ]
+        },
+        "ClanNode20": {
+          "name": "Yursa",
+          "point": [
+            1520,
+            699
+          ]
+        },
+        "SolNode78": {
+          "name": "Triton",
+          "point": [
+            698,
+            727
+          ]
+        },
+        "SolNode62": {
+          "name": "Neso",
+          "point": [
+            999,
+            805
+          ]
+        },
+        "SolNode908": {
+          "name": "Salacia",
+          "point": [
+            1340,
+            895
+          ]
+        },
+        "SolNode49": {
+          "name": "Larissa",
+          "point": [
+            785,
+            928
+          ]
+        }
+      },
+      "refs": {
+        "observed:Neptune:Index Endurance": {
+          "name": "Index Endurance",
+          "point": [
+            977,
+            554
+          ]
+        },
+        "observed:Neptune:Uranus": {
+          "name": "Uranus",
+          "point": [
+            647,
+            591
+          ]
+        },
+        "observed:Neptune:Pluto": {
+          "name": "Pluto",
+          "point": [
+            1586,
+            263
+          ]
+        },
+        "observed:Neptune:Void": {
+          "name": "Void",
+          "point": [
+            610,
+            1039
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Pluto": {
+      "center": [
+        1226,
+        566
+      ],
+      "radius": 278,
+      "nodes": {
+        "ClanNode25": {
+          "name": "Hieracon",
+          "point": [
+            1189,
+            328
+          ]
+        },
+        "SolNode51": {
+          "name": "Hades",
+          "point": [
+            1350,
+            358
+          ]
+        },
+        "SolNode48": {
+          "name": "Regna",
+          "point": [
+            1124,
+            407
+          ]
+        },
+        "SolNode4": {
+          "name": "Acheron",
+          "point": [
+            999,
+            450
+          ]
+        },
+        "SolNode81": {
+          "name": "Palus",
+          "point": [
+            1510,
+            456
+          ]
+        },
+        "ClanNode24": {
+          "name": "Sechura",
+          "point": [
+            1353,
+            489
+          ]
+        },
+        "SolNode72": {
+          "name": "Outer Terminus",
+          "point": [
+            1267,
+            569
+          ]
+        },
+        "SolNode43": {
+          "name": "Cerberus",
+          "point": [
+            1457,
+            579
+          ]
+        },
+        "SolNode102": {
+          "name": "Oceanum",
+          "point": [
+            1121,
+            611
+          ]
+        },
+        "SolNode56": {
+          "name": "Cypress",
+          "point": [
+            1516,
+            705
+          ]
+        },
+        "SolNode21": {
+          "name": "Narcissus",
+          "point": [
+            1328,
+            743
+          ]
+        },
+        "SolNode38": {
+          "name": "Minthe",
+          "point": [
+            1060,
+            739
+          ]
+        },
+        "SolNode76": {
+          "name": "Hydra",
+          "point": [
+            1232,
+            870
+          ]
+        }
+      },
+      "refs": {
+        "observed:Pluto:Orcus Relay": {
+          "name": "Orcus Relay",
+          "point": [
+            896,
+            673
+          ]
+        },
+        "observed:Pluto:Eris Mortem": {
+          "name": "Eris Mortem",
+          "point": [
+            865,
+            256
+          ]
+        },
+        "observed:Pluto:Neptune": {
+          "name": "Neptune",
+          "point": [
+            1035,
+            930
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Sedna": {
+      "center": [
+        997,
+        659
+      ],
+      "radius": 287,
+      "nodes": {
+        "ClanNode14": {
+          "name": "Amarna",
+          "point": [
+            1246,
+            250
+          ]
+        },
+        "SolNode177": {
+          "name": "Kappa",
+          "point": [
+            1394,
+            292
+          ]
+        },
+        "SolNode195": {
+          "name": "Hydron",
+          "point": [
+            1244,
+            381
+          ]
+        },
+        "SolNode193": {
+          "name": "Merrow",
+          "point": [
+            1010,
+            420
+          ]
+        },
+        "SolNode199": {
+          "name": "Yam",
+          "point": [
+            848,
+            481
+          ]
+        },
+        "SolNode183": {
+          "name": "Vodyanoi",
+          "point": [
+            755,
+            559
+          ]
+        },
+        "SolNode190": {
+          "name": "Nakki",
+          "point": [
+            909,
+            602
+          ]
+        },
+        "SolNode185": {
+          "name": "Berehynia",
+          "point": [
+            1142,
+            511
+          ]
+        },
+        "SolNode184": {
+          "name": "Rusalka",
+          "point": [
+            1326,
+            559
+          ]
+        },
+        "ClanNode15": {
+          "name": "Sangeru",
+          "point": [
+            1068,
+            675
+          ]
+        },
+        "SolNode189": {
+          "name": "Naga",
+          "point": [
+            1368,
+            695
+          ]
+        },
+        "SolNode181": {
+          "name": "Adaro",
+          "point": [
+            1179,
+            765
+          ]
+        },
+        "SolNode187": {
+          "name": "Selkie",
+          "point": [
+            1066,
+            887
+          ]
+        },
+        "SolNode196": {
+          "name": "Charybdis",
+          "point": [
+            799,
+            909
+          ]
+        },
+        "SolNode188": {
+          "name": "Kelpie",
+          "point": [
+            684,
+            789
+          ]
+        },
+        "SolNode191": {
+          "name": "Marid",
+          "point": [
+            864,
+            751
+          ]
+        }
+      },
+      "refs": {
+        "observed:Sedna:Void": {
+          "name": "Void",
+          "point": [
+            523,
+            699
+          ]
+        },
+        "observed:Sedna:Eris Mortem": {
+          "name": "Eris Mortem",
+          "point": [
+            1514,
+            775
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Phobos": {
+      "center": [
+        1085,
+        568
+      ],
+      "radius": 245,
+      "nodes": {
+        "SettlementNode3": {
+          "name": "Stickney",
+          "point": [
+            811,
+            297
+          ]
+        },
+        "SettlementNode12": {
+          "name": "Monolith",
+          "point": [
+            983,
+            227
+          ]
+        },
+        "SettlementNode20": {
+          "name": "Iliad",
+          "point": [
+            1202,
+            212
+          ]
+        },
+        "SettlementNode2": {
+          "name": "Skyresh",
+          "point": [
+            901,
+            398
+          ]
+        },
+        "ClanNode10": {
+          "name": "Memphis",
+          "point": [
+            1198,
+            408
+          ]
+        },
+        "ClanNode11": {
+          "name": "Zeugma",
+          "point": [
+            1262,
+            493
+          ]
+        },
+        "SettlementNode10": {
+          "name": "Kepler",
+          "point": [
+            1427,
+            453
+          ]
+        },
+        "SettlementNode14": {
+          "name": "Shklovsky",
+          "point": [
+            928,
+            642
+          ]
+        },
+        "SettlementNode11": {
+          "name": "Gulliver",
+          "point": [
+            1420,
+            666
+          ]
+        },
+        "SettlementNode1": {
+          "name": "Roche",
+          "point": [
+            1033,
+            796
+          ]
+        },
+        "SettlementNode15": {
+          "name": "Sharpless",
+          "point": [
+            1247,
+            827
+          ]
+        }
+      },
+      "refs": {
+        "observed:Phobos:Void": {
+          "name": "Void",
+          "point": [
+            661,
+            234
+          ]
+        },
+        "observed:Phobos:Mars": {
+          "name": "Mars",
+          "point": [
+            920,
+            1010
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Europa": {
+      "center": [
+        727,
+        564
+      ],
+      "radius": 296,
+      "nodes": {
+        "SolNode204": {
+          "name": "Armaros",
+          "point": [
+            535,
+            253
+          ]
+        },
+        "SolNode210": {
+          "name": "Naamah",
+          "point": [
+            733,
+            308
+          ]
+        },
+        "ClanNode7": {
+          "name": "Cholistan",
+          "point": [
+            524,
+            406
+          ]
+        },
+        "SolNode203": {
+          "name": "Abaddon",
+          "point": [
+            756,
+            408
+          ]
+        },
+        "SolNode220": {
+          "name": "Kokabiel",
+          "point": [
+            916,
+            389
+          ]
+        },
+        "SolNode215": {
+          "name": "Valac",
+          "point": [
+            1127,
+            416
+          ]
+        },
+        "ClanNode6": {
+          "name": "Larzac",
+          "point": [
+            652,
+            478
+          ]
+        },
+        "SolNode205": {
+          "name": "Baal",
+          "point": [
+            468,
+            587
+          ]
+        },
+        "SolNode217": {
+          "name": "Orias",
+          "point": [
+            994,
+            574
+          ]
+        },
+        "SolNode216": {
+          "name": "Valefor",
+          "point": [
+            870,
+            600
+          ]
+        },
+        "SolNode212": {
+          "name": "Paimon",
+          "point": [
+            588,
+            657
+          ]
+        },
+        "SolNode209": {
+          "name": "Morax",
+          "point": [
+            918,
+            742
+          ]
+        },
+        "SolNode214": {
+          "name": "Sorath",
+          "point": [
+            598,
+            787
+          ]
+        },
+        "SolNode211": {
+          "name": "Ose",
+          "point": [
+            764,
+            832
+          ]
+        }
+      },
+      "refs": {
+        "observed:Europa:Void": {
+          "name": "Void",
+          "point": [
+            255,
+            609
+          ]
+        },
+        "observed:Europa:Jupiter": {
+          "name": "Jupiter",
+          "point": [
+            1142,
+            565
+          ]
+        }
+      },
+      "landmarks": {
+        "observed:Europa:Leonov Relay": {
+          "name": "Leonov Relay",
+          "point": [
+            862,
+            952
+          ]
+        }
+      }
+    },
+    "Lua": {
+      "center": [
+        1198,
+        548
+      ],
+      "radius": 245,
+      "nodes": {
+        "SolNode307": {
+          "name": "Zeipel",
+          "point": [
+            1221,
+            339
+          ]
+        },
+        "SolNode300": {
+          "name": "Plato",
+          "point": [
+            1020,
+            411
+          ]
+        },
+        "SolNode304": {
+          "name": "Copernicus",
+          "point": [
+            1229,
+            448
+          ]
+        },
+        "SolNode302": {
+          "name": "Tycho",
+          "point": [
+            1405,
+            474
+          ]
+        },
+        "SolNode310": {
+          "name": "Circulus",
+          "point": [
+            978,
+            570
+          ]
+        },
+        "SolNode309": {
+          "name": "Yuvarium",
+          "point": [
+            1135,
+            571
+          ]
+        },
+        "SolNode301": {
+          "name": "Grimaldi",
+          "point": [
+            1282,
+            570
+          ]
+        },
+        "SolNode306": {
+          "name": "Pavlov",
+          "point": [
+            1394,
+            653
+          ]
+        },
+        "SolNode305": {
+          "name": "Stöfler",
+          "point": [
+            1217,
+            690
+          ]
+        },
+        "SolNode308": {
+          "name": "Apollo",
+          "point": [
+            1052,
+            735
+          ]
+        }
+      },
+      "refs": {
+        "observed:Lua:Earth": {
+          "name": "Earth",
+          "point": [
+            678,
+            548
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Deimos": {
+      "center": [
+        913,
+        565
+      ],
+      "radius": 300,
+      "nodes": {
+        "SolNode706": {
+          "name": "Horend",
+          "point": [
+            817,
+            327
+          ]
+        },
+        "SolNode708": {
+          "name": "Phlegyas",
+          "point": [
+            692,
+            379
+          ]
+        },
+        "SolNode710": {
+          "name": "Formido",
+          "point": [
+            628,
+            522
+          ]
+        },
+        "SolNode707": {
+          "name": "Hyf",
+          "point": [
+            717,
+            663
+          ]
+        },
+        "SolNode709": {
+          "name": "Dirus",
+          "point": [
+            852,
+            614
+          ]
+        },
+        "SolNode712": {
+          "name": "Magnacidium",
+          "point": [
+            969,
+            777
+          ]
+        },
+        "SolNode711": {
+          "name": "Terrorem",
+          "point": [
+            1165,
+            825
+          ]
+        },
+        "SolNode713": {
+          "name": "Exequias",
+          "point": [
+            1316,
+            674
+          ]
+        },
+        "SolNode718": {
+          "name": "Cambire",
+          "point": [
+            1151,
+            709
+          ]
+        },
+        "SolNode717": {
+          "name": "Persto",
+          "point": [
+            998,
+            650
+          ]
+        },
+        "SolNode716": {
+          "name": "Nex",
+          "point": [
+            958,
+            542
+          ]
+        },
+        "SolNode719": {
+          "name": "Munio",
+          "point": [
+            1324,
+            601
+          ]
+        },
+        "SolNode715": {
+          "name": "Effervo",
+          "point": [
+            1316,
+            444
+          ]
+        },
+        "SolNode721": {
+          "name": "Armatus",
+          "point": [
+            1136,
+            407
+          ]
+        },
+        "SolNode229": {
+          "name": "Cambion Drift",
+          "point": [
+            822,
+            475
+          ]
+        }
+      },
+      "refs": {
+        "observed:Deimos:Necralisk": {
+          "name": "Necralisk",
+          "point": [
+            947,
+            444
+          ]
+        },
+        "observed:Deimos:Sanctum Anatomica": {
+          "name": "Sanctum Anatomica",
+          "point": [
+            1215,
+            519
+          ]
+        },
+        "observed:Deimos:Mars": {
+          "name": "Mars",
+          "point": [
+            1123,
+            316
+          ]
+        },
+        "observed:Deimos:Jupiter": {
+          "name": "Jupiter",
+          "point": [
+            363,
+            379
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Eris Mortem": {
+      "center": [
+        1020,
+        513
+      ],
+      "radius": 325,
+      "nodes": {
+        "ClanNode18": {
+          "name": "Akkad",
+          "point": [
+            1154,
+            275
+          ]
+        },
+        "SolNode166": {
+          "name": "Nimus",
+          "point": [
+            1307,
+            394
+          ]
+        },
+        "SolNode173": {
+          "name": "Solium",
+          "point": [
+            1410,
+            575
+          ]
+        },
+        "SolNode162": {
+          "name": "Isos",
+          "point": [
+            1300,
+            711
+          ]
+        },
+        "SolNode175": {
+          "name": "Naeglar",
+          "point": [
+            1252,
+            848
+          ]
+        },
+        "SolNode153": {
+          "name": "Brugia",
+          "point": [
+            999,
+            842
+          ]
+        },
+        "SolNode164": {
+          "name": "Kala-Azar",
+          "point": [
+            795,
+            825
+          ]
+        },
+        "SolNode171": {
+          "name": "Saxis",
+          "point": [
+            807,
+            671
+          ]
+        },
+        "SolNode172": {
+          "name": "Xini",
+          "point": [
+            676,
+            679
+          ]
+        },
+        "ClanNode19": {
+          "name": "Zabala",
+          "point": [
+            682,
+            497
+          ]
+        },
+        "SolNode167": {
+          "name": "Oestrus",
+          "point": [
+            1137,
+            493
+          ]
+        }
+      },
+      "refs": {
+        "observed:Eris Mortem:Sedna": {
+          "name": "Sedna",
+          "point": [
+            770,
+            266
+          ]
+        },
+        "observed:Eris Mortem:Pluto": {
+          "name": "Pluto",
+          "point": [
+            1535,
+            665
+          ]
+        }
+      },
+      "landmarks": {
+        "observed:Eris Mortem:Jordas Golem": {
+          "name": "Jordas Golem",
+          "point": [
+            1387,
+            282
+          ]
+        },
+        "observed:Eris Mortem:Mutalist Alad V": {
+          "name": "Mutalist Alad V",
+          "point": [
+            468,
+            358
+          ]
+        },
+        "observed:Eris Mortem:Kuiper Relay": {
+          "name": "Kuiper Relay",
+          "point": [
+            1486,
+            467
+          ]
+        }
+      }
+    },
+    "Void": {
+      "center": [
+        770,
+        580
+      ],
+      "radius": 315,
+      "nodes": {
+        "SolNode410": {
+          "name": "Aten",
+          "point": [
+            371,
+            288
+          ]
+        },
+        "SolNode411": {
+          "name": "Marduk",
+          "point": [
+            423,
+            443
+          ]
+        },
+        "SolNode412": {
+          "name": "Mithra",
+          "point": [
+            563,
+            493
+          ]
+        },
+        "SolNode409": {
+          "name": "Mot",
+          "point": [
+            640,
+            584
+          ]
+        },
+        "SolNode408": {
+          "name": "Belenus",
+          "point": [
+            535,
+            651
+          ]
+        },
+        "SolNode407": {
+          "name": "Oxomoco",
+          "point": [
+            408,
+            737
+          ]
+        },
+        "SolNode406": {
+          "name": "Ukko",
+          "point": [
+            698,
+            774
+          ]
+        },
+        "SolNode400": {
+          "name": "Teshub",
+          "point": [
+            965,
+            274
+          ]
+        },
+        "SolNode401": {
+          "name": "Hepit",
+          "point": [
+            923,
+            420
+          ]
+        },
+        "SolNode402": {
+          "name": "Taranis",
+          "point": [
+            765,
+            443
+          ]
+        },
+        "SolNode403": {
+          "name": "Tiwaz",
+          "point": [
+            1140,
+            624
+          ]
+        },
+        "SolNode404": {
+          "name": "Stribog",
+          "point": [
+            1209,
+            757
+          ]
+        },
+        "SolNode405": {
+          "name": "Ani",
+          "point": [
+            861,
+            686
+          ]
+        }
+      },
+      "refs": {
+        "observed:Void:Sedna": {
+          "name": "Sedna",
+          "point": [
+            546,
+            335
+          ]
+        },
+        "observed:Void:Phobos": {
+          "name": "Phobos",
+          "point": [
+            1123,
+            276
+          ]
+        },
+        "observed:Void:Europa": {
+          "name": "Europa",
+          "point": [
+            1170,
+            508
+          ]
+        },
+        "observed:Void:Neptune": {
+          "name": "Neptune",
+          "point": [
+            865,
+            875
+          ]
+        }
+      },
+      "landmarks": {}
+    },
+    "Kuva Fortress": {
+      "center": [
+        790,
+        450
+      ],
+      "radius": 235,
+      "nodes": {
+        "SolNode745": {
+          "name": "Tamu",
+          "point": [
+            583,
+            182
+          ]
+        },
+        "SolNode748": {
+          "name": "Garus",
+          "point": [
+            697,
+            303
+          ]
+        },
+        "SolNode743": {
+          "name": "Rotuma",
+          "point": [
+            690,
+            459
+          ]
+        },
+        "SolNode746": {
+          "name": "Dakata",
+          "point": [
+            616,
+            626
+          ]
+        },
+        "SolNode741": {
+          "name": "Koro",
+          "point": [
+            873,
+            574
+          ]
+        },
+        "SolNode742": {
+          "name": "Nabuk",
+          "point": [
+            858,
+            431
+          ]
+        },
+        "SolNode747": {
+          "name": "Pago",
+          "point": [
+            920,
+            305
+          ]
+        },
+        "SolNode744": {
+          "name": "Taveuni",
+          "point": [
+            821,
+            188
+          ]
+        }
+      },
+      "refs": {},
+      "landmarks": {}
+    },
+    "Zariman": {
+      "center": [
+        850,
+        590
+      ],
+      "radius": 260,
+      "nodes": {
+        "SolNode230": {
+          "name": "Everview Arc",
+          "point": [
+            877,
+            339
+          ]
+        },
+        "SolNode232": {
+          "name": "Tuvul Commons",
+          "point": [
+            762,
+            453
+          ]
+        },
+        "SolNode231": {
+          "name": "Halako Perimeter",
+          "point": [
+            972,
+            504
+          ]
+        },
+        "SolNode235": {
+          "name": "The Greenway",
+          "point": [
+            767,
+            730
+          ]
+        },
+        "SolNode233": {
+          "name": "Oro Works",
+          "point": [
+            878,
+            839
+          ]
+        }
+      },
+      "refs": {
+        "observed:Zariman:Chrysalith": {
+          "name": "Chrysalith",
+          "point": [
+            830,
+            597
+          ]
+        }
+      },
+      "landmarks": {
+        "observed:Zariman:Dormizone": {
+          "name": "Dormizone",
+          "point": [
+            863,
+            677
+          ]
+        }
+      }
+    },
+    "Duviri": {
+      "center": [
+        960,
+        530
+      ],
+      "radius": 320,
+      "nodes": {
+        "SolNode238": {
+          "name": "The Circuit",
+          "point": [
+            521,
+            680
+          ]
+        },
+        "SolNode236": {
+          "name": "The Duviri Experience",
+          "point": [
+            960,
+            720
+          ]
+        },
+        "SolNode237": {
+          "name": "The Lone Story",
+          "point": [
+            1396,
+            680
+          ]
+        }
+      },
+      "refs": {},
+      "landmarks": {
+        "observed:Duviri:Isleweaver": {
+          "name": "Isleweaver",
+          "point": [
+            309,
+            324
+          ]
+        }
+      }
+    },
+    "Perita": {
+      "center": [
+        960,
+        550
+      ],
+      "radius": 590,
+      "nodes": {
+        "TauNode151": {
+          "name": "Olivine",
+          "point": [
+            510,
+            645
+          ]
+        },
+        "TauNode152": {
+          "name": "Ooid",
+          "point": [
+            517,
+            492
+          ]
+        },
+        "TauNode155": {
+          "name": "Coral",
+          "point": [
+            583,
+            333
+          ]
+        },
+        "TauNode154": {
+          "name": "Silica",
+          "point": [
+            1335,
+            341
+          ]
+        },
+        "TauNode156": {
+          "name": "Basalt",
+          "point": [
+            1402,
+            499
+          ]
+        },
+        "TauNode153": {
+          "name": "Garnet",
+          "point": [
+            1415,
+            643
+          ]
+        }
+      },
+      "refs": {},
+      "landmarks": {
+        "observed:Perita:World-Seeder Oasis": {
+          "name": "World-Seeder Oasis",
+          "point": [
+            960,
+            550
+          ]
+        }
+      }
+    }
+  }
+}

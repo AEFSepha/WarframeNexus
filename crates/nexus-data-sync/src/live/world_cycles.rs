@@ -1,9 +1,9 @@
-//! Independent cycle-only fallback from the public Digital Extremes worldstate.
+//! Independent cycle and Varzia fallback from the public Digital Extremes worldstate.
 //! Timing rules follow the MIT-licensed WFCD worldstate parser (see license below).
-//! Never constructs a complete Worldstate or infers missions/rewards.
+//! Partial official event projection remains source-labelled and omits unconfirmed fields.
 use super::{Http, now};
 use anyhow::{Context, Result, ensure};
-use nexus_domain::live::timestamp;
+use nexus_domain::{live::timestamp, prime_vault::Rotation};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};
@@ -27,6 +27,10 @@ pub struct Cycle {
 pub struct CycleSnapshot {
     pub source_at: i64,
     pub cycles: BTreeMap<String, Cycle>,
+    #[serde(default)]
+    pub prime_rotation: Option<Rotation>,
+    #[serde(default)]
+    pub world_events: Option<Value>,
 }
 impl CycleSnapshot {
     pub fn fresh(&self, current: i64) -> bool {
@@ -42,6 +46,9 @@ pub fn usable_primary(data: &Value, key: &str, fetched_at: i64, current: i64) ->
         .is_some_and(|t| {
             fetched_at.saturating_sub(t) <= 180
                 && t <= fetched_at.saturating_add(60)
+                && t <= current.saturating_add(60)
+                && fetched_at <= current.saturating_add(60)
+                && current.saturating_sub(t) <= 660
                 && current.saturating_sub(fetched_at) <= 660
         })
         && data[key]["state"].as_str().is_some_and(|s| !s.is_empty())
@@ -53,6 +60,7 @@ pub fn usable_primary(data: &Value, key: &str, fetched_at: i64, current: i64) ->
 pub fn needs_fallback(data: &Value, fetched_at: i64, current: i64) -> bool {
     KEYS.iter()
         .any(|key| !usable_primary(data, key, fetched_at, current))
+        || !Rotation::from_wfcd(data, fetched_at).is_some_and(|r| r.current(current))
 }
 
 fn bounty_end_ms(raw: &Value, tag: &str) -> Option<i64> {
@@ -81,8 +89,13 @@ pub fn derive(raw: &Value, current: i64) -> Result<CycleSnapshot> {
         (current.saturating_sub(180)..=current.saturating_add(60)).contains(&source_at),
         "DE Worldstate timestamp is stale or in the future"
     );
+    let prime_rotation = Rotation::from_de_worldstate(raw, current);
+    let world_events = super::world_events::derive(raw, source_at);
     ensure!(
-        raw["SyndicateMissions"].is_array() && raw["BuildLabel"].is_string(),
+        raw["BuildLabel"].is_string()
+            && (raw["SyndicateMissions"].is_array()
+                || prime_rotation.is_some()
+                || world_events.is_some()),
         "invalid DE Worldstate shape"
     );
     // Use the time at which this response was obtained, bounded by the game server clock above.
@@ -140,7 +153,12 @@ pub fn derive(raw: &Value, current: i64) -> Result<CycleSnapshot> {
             );
         }
     }
-    Ok(CycleSnapshot { source_at, cycles })
+    Ok(CycleSnapshot {
+        source_at,
+        cycles,
+        prime_rotation,
+        world_events,
+    })
 }
 
 pub async fn fetch(http: &Http, url: &str) -> Result<CycleSnapshot> {
@@ -214,6 +232,19 @@ mod tests {
                 .cycles
                 .contains_key("cetusCycle")
         );
+    }
+    #[test]
+    fn valid_varzia_survives_missing_cycle_anchors_and_old_cache_decodes() {
+        let t = 1_798_267_200_i64;
+        let date = |s: i64| serde_json::json!({"$date":{"$numberLong":(s*1000).to_string()}});
+        let raw = serde_json::json!({"Time":t,"BuildLabel":"test","PrimeVaultTraders":[{"Node":"TradeHUB1","Activation":date(t-60),"Expiry":date(t+3600),"Manifest":[{"ItemType":"/Lotus/StoreItems/Powersuits/Wraith/SevagothPrime","PrimePrice":3}]}]});
+        let snapshot = derive(&raw, t).unwrap();
+        assert!(snapshot.prime_rotation.as_ref().unwrap().current(t));
+        assert!(!snapshot.cycles.contains_key("cetusCycle"));
+        let old: CycleSnapshot =
+            serde_json::from_value(serde_json::json!({"source_at":t,"cycles":{}})).unwrap();
+        assert!(old.prime_rotation.is_none());
+        assert!(derive(&raw, t + 500).is_err());
     }
     #[test]
     fn primary_requires_fresh_source_and_live_expiry() {

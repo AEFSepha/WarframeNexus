@@ -17,16 +17,19 @@ impl Nexus {
         }
         let key = "shards";
         let slot = self.editor.shard_slot.min(4);
-        let current = &c[key][slot];
+        let imported = &c[key][slot];
+        let normalized = upgrades::normalized_shard(imported);
+        let current = normalized.as_ref().unwrap_or(imported);
         let color = upgrades::COLORS[self.editor.shard_color.min(5)].0;
-        let mut root=div().flex().flex_col().gap_2().text_xs().child(tr("Пять осколков варфрейма. Плоские прибавки применяются после модов; Тау усиливает эффект в 1,5 раза."));
+        let mut root = div().flex().flex_col().gap_2().text_xs().child(crate::i18n::choose("Пять осколков варфрейма. Числа показывают эффект выбранного качества; плоские прибавки применяются после модов.", "Five Warframe shards. Values reflect the selected quality; flat bonuses apply after mods."));
         let mut slots = div().flex().flex_wrap().gap_2();
         for i in 0..5 {
             let v = &c[key][i];
             slots = slots.child(
                 button(t, slot == i)
                     .id(format!("shard-slot-{i}"))
-                    .w(px(136.))
+                    .w(px(112.))
+                    .min_w_0()
                     .p_2()
                     .flex()
                     .flex_col()
@@ -98,11 +101,15 @@ impl Nexus {
         );
         let mut effects = div().flex().flex_col().gap_2();
         for (_, id, label) in upgrades::EFFECTS.iter().filter(|(col, _, _)| *col == color) {
+            let mut candidate = upgrades::shard(color, id);
+            candidate["tauforged"] = (current["tauforged"] == true).into();
+            let label = upgrades::shard_bonus_label(&candidate, crate::i18n::is_english())
+                .unwrap_or_else(|| (*label).into());
             effects = effects.child(
                 button(t, current["effect"] == *id && current["color"] == color)
                     .id(format!("shard-effect-{id}"))
                     .text_xs()
-                    .child(tr(*label))
+                    .child(tr(label))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.editor_change(
                             |item, c| {
@@ -126,24 +133,34 @@ impl Nexus {
             );
         }
         root = root.child(tr(effects));
-        let mut controls = div().flex().gap_2();
+        let mut controls = div().flex().flex_wrap().gap_2();
         if current["nexusShard"] == true {
-            controls = controls.child(
-                button(t, current["tauforged"] == true)
-                    .id("shard-tau")
-                    .text_xs()
-                    .child(tr("Тау-кованый ×1,5"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.editor_change(
-                            |_, c| {
-                                c[key][slot]["tauforged"] =
-                                    (!c[key][slot]["tauforged"].as_bool().unwrap_or(false)).into();
-                                Ok(())
-                            },
-                            cx,
-                        );
-                    })),
-            );
+            for (tau, label) in [(false, "Обычный"), (true, "Тау-кованый")] {
+                controls = controls.child(
+                    button(t, current["tauforged"] == tau)
+                        .id(format!("shard-quality-{tau}"))
+                        .text_xs()
+                        .child(if tau {
+                            crate::i18n::choose("Тау-кованый", "Tauforged")
+                        } else {
+                            crate::i18n::choose(label, "Normal")
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.editor_change(
+                                |_, c| {
+                                    if let Some(mut shard) =
+                                        upgrades::normalized_shard(&c[key][slot])
+                                    {
+                                        shard["tauforged"] = tau.into();
+                                        c[key][slot] = shard;
+                                    }
+                                    Ok(())
+                                },
+                                cx,
+                            );
+                        })),
+                );
+            }
         }
         controls = controls.child(
             button(t, false)

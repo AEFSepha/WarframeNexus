@@ -14,6 +14,26 @@ const URL: &str =
     "https://raw.githubusercontent.com/WFCD/warframe-drop-data/gh-pages/data/all.json";
 type CachedIndex = (Snapshot<Index>, bool);
 
+/// Exact catalogue parent/part names for matching published reward labels.
+/// Avoid duplicating an already-qualified component name or Blueprint suffix.
+fn qualified_part_names(parent: &str, part: &str) -> Vec<String> {
+    let parent_key = acquisition::key(parent);
+    let part_key = acquisition::key(part);
+    if parent_key.is_empty() || part_key.is_empty() {
+        return Vec::new();
+    }
+    let full = if part_key == parent_key || part_key.starts_with(&format!("{parent_key} ")) {
+        part.to_owned()
+    } else {
+        format!("{parent} {part}")
+    };
+    let mut names = vec![full.clone()];
+    if !acquisition::key(&full).ends_with(" blueprint") {
+        names.push(format!("{full} Blueprint"));
+    }
+    names
+}
+
 #[derive(Clone)]
 pub(crate) struct Service {
     db: Database,
@@ -34,6 +54,29 @@ impl Service {
         if let Ok(mut retry) = self.retry_after.try_lock() {
             *retry = now() + 300;
         }
+    }
+    /// A fast restart may reuse both exact current-generation indexes, but
+    /// never a partial/legacy/future-dated cache or mismatched timestamps.
+    pub(crate) async fn reuse_recent(&self, ttl: i64) -> Option<i64> {
+        let snapshot = self.db.cached::<Index>(KEY).await.ok()??;
+        let farm = self
+            .db
+            .cached::<nexus_domain::farm::Index>(nexus_domain::farm::CACHE_KEY)
+            .await
+            .ok()??;
+        let current = now();
+        if snapshot.fetched_at <= 0
+            || snapshot.fetched_at > current
+            || snapshot.stale(current, ttl)
+            || snapshot.data.len() <= 100
+            || farm.data.is_empty()
+            || farm.fetched_at != snapshot.fetched_at
+        {
+            return None;
+        }
+        let time = snapshot.fetched_at;
+        *self.index.lock().await = Some((snapshot, false));
+        Some(time)
     }
     pub(crate) async fn refresh(&self) -> Result<()> {
         let bytes = self.http.get(URL).await?;
@@ -99,7 +142,11 @@ impl Service {
                     .unwrap_or_else(|| "Таблицы временно недоступны; повтор через 5 минут".into())
             );
         };
-        let mut names = vec![item.name.clone()];
+        let mut names = if item.category == "Components" {
+            Vec::new()
+        } else {
+            vec![item.name.clone()]
+        };
         if item.category == "Relics" {
             names.clear();
         } else if acquisition::is_resource(item) {
@@ -117,13 +164,14 @@ impl Service {
                 .flatten()
                 .filter_map(|r| r["type"].as_str())
             {
-                if acquisition::key(reward.split(" (").next().unwrap_or(reward))
-                    == acquisition::key(&item.name)
+                if item.category == "Components"
+                    || acquisition::key(reward.split(" (").next().unwrap_or(reward))
+                        == acquisition::key(&item.name)
                 {
                     names.push(reward.to_owned());
                 }
             }
-            if item.id.contains("Recipes/") {
+            if item.category != "Components" && item.id.contains("Recipes/") {
                 names.push(format!("{} Blueprint", item.name));
             }
             for id in item.data["parentUniqueNames"]
@@ -133,12 +181,14 @@ impl Service {
                 .filter_map(Value::as_str)
             {
                 if let Ok(parent) = self.db.item(id).await {
-                    names.push(format!("{} {}", parent.name, item.name));
-                    names.push(format!("{} {} Blueprint", parent.name, item.name));
+                    names.extend(qualified_part_names(&parent.name, &item.name));
                 }
             }
-            // A crafted frame/weapon can have no direct drop: show its components
-            // as distinct rewards rather than pretending the complete item drops.
+        }
+        // A crafted item may only have published part/blueprint rows. This
+        // applies to resources like Forma as well as equipment. Only follow
+        // exact recipe IDs and known catalogue component relationships.
+        if item.category != "Relics" {
             for id in item.data["components"]
                 .as_array()
                 .into_iter()
@@ -148,6 +198,16 @@ impl Service {
                 if let Ok(child) = self.db.item(id).await
                     && child.category == "Components"
                 {
+                    if child.data["parentUniqueNames"]
+                        .as_array()
+                        .is_some_and(|parents| {
+                            parents
+                                .iter()
+                                .any(|parent| parent.as_str() == Some(item.id.as_str()))
+                        })
+                    {
+                        names.extend(qualified_part_names(&item.name, &child.name));
+                    }
                     names.extend(
                         child.data["drops"]
                             .as_array()
@@ -159,6 +219,8 @@ impl Service {
                 }
             }
         }
+        names.sort_unstable();
+        names.dedup();
         let mut rows = if item.category == "Relics" {
             acquisition::relic_index_sources(&item.name, &snapshot.data)
         } else {
@@ -193,9 +255,9 @@ impl Service {
         // A missing exact match does not erase the existing embedded catalogue.
         if !rows.is_empty() {
             item.data["_acquisition"] = serde_json::to_value(rows)?;
-            item.data["_acquisitionAt"] = snapshot.fetched_at.into();
-            item.data["_acquisitionLegacy"] = (*legacy).into();
         }
+        item.data["_acquisitionAt"] = snapshot.fetched_at.into();
+        item.data["_acquisitionLegacy"] = (*legacy).into();
         if snapshot.stale(now(), 86400) || *legacy {
             item.data["_acquisitionWarning"] = warning
                 .unwrap_or_else(|| {
@@ -213,6 +275,22 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_part_labels_do_not_duplicate_parent_or_blueprint_suffix() {
+        assert_eq!(
+            qualified_part_names("Rhino Prime", "Neuroptics"),
+            vec!["Rhino Prime Neuroptics", "Rhino Prime Neuroptics Blueprint"]
+        );
+        assert_eq!(
+            qualified_part_names("Rhino Prime", "Rhino Prime Blueprint"),
+            vec!["Rhino Prime Blueprint"]
+        );
+        assert_eq!(
+            qualified_part_names("Forma", "Blueprint"),
+            vec!["Forma Blueprint"]
+        );
+    }
+
     use serde_json::json;
     #[tokio::test]
     async fn resource_card_keeps_legacy_cache_offline_without_unscoped_chance() -> Result<()> {
